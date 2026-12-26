@@ -481,6 +481,43 @@ fn malformed_map_json_returns_error() {
 }
 
 #[test]
+fn long_paths_scan_and_validate() {
+    let fixture = TempDir::new("longpath");
+    // Build a 320+ character deep path, creating it through the verbatim prefix.
+    let base = fixture.path().to_string_lossy().to_string();
+    let mut long_path = PathBuf::from(format!(r"\\?\{}", base));
+    for i in 0..5 {
+        long_path.push(format!("long_segment_{}_{}", i, "x".repeat(55)));
+    }
+    fs::create_dir_all(&long_path).expect("create long dir");
+    fs::write(long_path.join("deepfile.txt"), "deep").expect("write long file");
+
+    let db_dir = TempDir::new("db_long");
+    let db = Db::open(db_dir.path().join("long.db")).unwrap();
+    let status = Arc::new(Mutex::new(ScanStatus::default()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let root_str = fixture.path().to_string_lossy().to_string();
+    let summary = scanner::perform_scan(&db, &root_str, &status, &cancel).unwrap();
+    assert_eq!(summary.files, 1);
+    // Display summary path must not contain the verbatim prefix.
+    assert!(!summary.root_path.starts_with(r"\\?\"));
+
+    let hits = db.search("deepfile", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    let entry = &hits[0];
+    assert!(
+        entry.absolute_path.len() > 320,
+        "expected a >320 char stored path, got {}",
+        entry.absolute_path.len()
+    );
+    // Containment validation works for the long path.
+    assert!(is_path_inside_root(
+        fixture.path(),
+        Path::new(&entry.absolute_path)
+    ));
+}
+
+#[test]
 fn path_containment_rejects_outside_paths() {
     let fixture = make_fixture();
     let outside_dir = TempDir::new("outside");

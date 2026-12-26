@@ -89,7 +89,7 @@ export function ScanningScreen({
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="pixel-inset p-3">
-                  <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/60">
+                  <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/75">
                     Folders
                   </div>
                   <div className="font-pixel text-[18px] leading-relaxed text-ink">
@@ -97,7 +97,7 @@ export function ScanningScreen({
                   </div>
                 </div>
                 <div className="pixel-inset p-3">
-                  <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/60">
+                  <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/75">
                     Files
                   </div>
                   <div className="font-pixel text-[18px] leading-relaxed text-ink">
@@ -139,7 +139,7 @@ export function ScanningScreen({
                 Back
               </button>
             ) : (
-              <span className="text-[19px] text-ink/60">
+              <span className="text-[19px] text-ink/75">
                 A large folder can take a little while. You can cancel safely.
               </span>
             )}

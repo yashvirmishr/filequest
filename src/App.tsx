@@ -53,7 +53,7 @@ export default function App() {
         ]);
         if (!alive) return;
         setPersistedWorld(ws);
-        setLastRoot(last);
+        setLastRoot(last ?? ws?.rootPath ?? null);
       } catch (err) {
         if (!alive) return;
         setBootError(errorMessage(err));
@@ -138,6 +138,7 @@ export default function App() {
   }, [notify]);
 
   const clearIndex = useCallback(async () => {
+    const previousRoot = lastRoot ?? chosenPath ?? null;
     try {
       await api.clear_index();
     } catch (err) {
@@ -145,15 +146,17 @@ export default function App() {
       notify("error", msg);
       throw err;
     }
+    const retainedRoot = (await api.get_last_root().catch(() => null)) ?? previousRoot;
     setWorld(null);
     setPersistedWorld(null);
-    setLastRoot(null);
-    setChosenPath(null);
+    // Keep the last folder around so "Change folder" lands on Select prefilled.
+    setLastRoot(retainedRoot);
+    setChosenPath(retainedRoot);
     setScanError(null);
     setSelectError(null);
-    setScreen("welcome");
+    setScreen("select");
     notify("success", "Index cleared. Your files are untouched.");
-  }, [notify]);
+  }, [chosenPath, lastRoot, notify]);
 
   if (!booted) {
     return (

@@ -149,7 +149,7 @@ export function MapOverlay({
       eyebrow={detail.region.name}
       onClose={onClose}
       footer={
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[18px] text-ink/60">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[18px] text-ink/75">
           <span>Travel is always allowed — pick any charted region.</span>
           <span>
             Player tile:{" "}
@@ -187,13 +187,13 @@ export function MapOverlay({
               <span className="inline-block h-3 w-3 border-2 border-ink bg-[#7fb3d1]" /> Terminal
             </span>
           </div>
-          <div className="text-[19px] leading-tight text-ink/60">
+          <div className="text-[19px] leading-tight text-ink/75">
             {detail.region.description}
           </div>
         </div>
 
         <div className="flex w-full flex-col gap-2 lg:w-[300px]">
-          <div className="font-pixel text-[9px] uppercase tracking-wider text-ink/60">
+          <div className="font-pixel text-[9px] uppercase tracking-wider text-ink/75">
             Regions &amp; travel
           </div>
           <div className="pixel-scroll flex max-h-[46vh] flex-col gap-2 overflow-y-auto pr-1">
@@ -232,7 +232,7 @@ export function MapOverlay({
                       </button>
                     )}
                   </div>
-                  <div className="mt-1 line-clamp-2 text-[18px] leading-tight text-ink/65">
+                  <div className="mt-1 line-clamp-2 text-[18px] leading-tight text-ink/75">
                     {region.description}
                   </div>
                 </div>

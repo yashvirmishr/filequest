@@ -6,6 +6,7 @@
 //! the identical world.
 
 use std::collections::HashSet;
+use std::path::PathBuf;
 
 use rusqlite::Connection;
 
@@ -859,7 +860,9 @@ pub fn load_world_state(db: &Db) -> Result<Option<WorldState>, String> {
 
     Ok(Some(WorldState {
         root_name,
-        root_path,
+        root_path: crate::scanner::strip_verbatim_prefix(PathBuf::from(&root_path))
+            .to_string_lossy()
+            .to_string(),
         root_entry_id,
         overworld,
         regions,

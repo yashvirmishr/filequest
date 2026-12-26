@@ -20,18 +20,22 @@ export function FilePreviewPanel({
   notify,
   onOpened,
   onBrowseFolder,
+  isFavourite = false,
+  onToggleFavourite,
 }: {
   entryId: number;
   onClose: () => void;
   notify: Notify;
   onOpened?: (entry: FsEntry) => void;
   onBrowseFolder?: (entry: FsEntry) => void;
+  isFavourite?: boolean;
+  onToggleFavourite?: (entry: FsEntry) => void;
 }) {
   const [meta, setMeta] = useState<FileMetadata | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [busy, setBusy] = useState<"open" | "reveal" | null>(null);
+  const [busy, setBusy] = useState<"open" | "reveal" | "copy" | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -93,6 +97,23 @@ export function FilePreviewPanel({
     }
   };
 
+  const handleCopyPath = async () => {
+    if (!entry) return;
+    setBusy("copy");
+    try {
+      const path = entry.absolutePath || entry.relativePath || entry.name;
+      if (!navigator.clipboard || typeof navigator.clipboard.writeText !== "function") {
+        throw new Error("Clipboard is not available in this window.");
+      }
+      await navigator.clipboard.writeText(path);
+      notify("success", "Path copied to clipboard.");
+    } catch (err) {
+      notify("error", `Could not copy path: ${errorMessage(err)}`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
   return (
     <PanelFrame
       title={entry?.name ?? "File details"}
@@ -113,7 +134,7 @@ export function FilePreviewPanel({
               <div className="break-all font-pixel text-[11px] leading-relaxed text-ink">
                 {entry.name}
               </div>
-              <div className="mt-0.5 break-all text-[19px] leading-tight text-ink/65">
+              <div className="mt-0.5 break-all text-[19px] leading-tight text-ink/75">
                 {entry.relativePath || entry.name}
               </div>
             </div>
@@ -183,6 +204,32 @@ export function FilePreviewPanel({
             >
               {busy === "reveal" ? "Revealing..." : "Reveal in file manager"}
             </button>
+            <button
+              type="button"
+              className="px-btn"
+              onClick={() => void handleCopyPath()}
+              disabled={busy != null}
+            >
+              {busy === "copy" ? "Copying..." : "Copy path"}
+            </button>
+            {onToggleFavourite && (
+              <button
+                type="button"
+                className="px-btn"
+                onClick={() => {
+                  const wasFavourite = isFavourite;
+                  onToggleFavourite(entry);
+                  notify(
+                    "info",
+                    wasFavourite
+                      ? `Removed ${entry.name} from favourites.`
+                      : `Added ${entry.name} to favourites.`,
+                  );
+                }}
+              >
+                {isFavourite ? "Remove favourite" : "Add to favourites"}
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -193,7 +240,7 @@ export function FilePreviewPanel({
 function InfoRow({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div>
-      <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/55">
+      <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/75">
         {label}
       </div>
       <div className="break-words text-[20px] leading-tight text-ink/90">{children}</div>

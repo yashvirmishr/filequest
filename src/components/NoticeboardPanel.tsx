@@ -10,10 +10,14 @@ function FileRow({
   entry,
   onOpen,
   onView,
+  onRemove,
+  removeLabel,
 }: {
   entry: FsEntry;
   onOpen: () => void;
   onView: () => void;
+  onRemove?: () => void;
+  removeLabel?: string;
 }) {
   return (
     <div className="flex items-center gap-2.5 border-[3px] border-transparent bg-ink/[0.04] px-2.5 py-2 hover:border-ink/25 hover:bg-amber/15">
@@ -22,7 +26,7 @@ function FileRow({
         <div className="truncate font-pixel text-[10px] leading-relaxed text-ink">
           {entry.name}
         </div>
-        <div className="truncate text-[18px] leading-tight text-ink/60">
+        <div className="truncate text-[18px] leading-tight text-ink/75">
           {entry.relativePath || entry.name}
           {entry.modifiedAt != null ? ` · ${formatDate(entry.modifiedAt)}` : ""}
         </div>
@@ -34,6 +38,11 @@ function FileRow({
         <button type="button" className="px-btn px-btn-xs" onClick={onView}>
           View
         </button>
+        {onRemove && (
+          <button type="button" className="px-btn px-btn-xs" onClick={onRemove}>
+            {removeLabel ?? "Remove"}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -42,17 +51,21 @@ function FileRow({
 export function NoticeboardPanel({
   world,
   recent,
+  favourites,
   onClose,
   notify,
   onOpened,
   onViewEntry,
+  onToggleFavourite,
 }: {
   world: WorldState;
   recent: FsEntry[];
+  favourites: FsEntry[];
   onClose: () => void;
   notify: Notify;
   onOpened?: (entry: FsEntry) => void;
   onViewEntry: (entry: FsEntry) => void;
+  onToggleFavourite?: (entry: FsEntry) => void;
 }) {
   const [busyId, setBusyId] = useState<number | null>(null);
 
@@ -79,7 +92,7 @@ export function NoticeboardPanel({
       eyebrow={`${world.rootName} · pinned notes`}
       onClose={onClose}
       footer={
-        <div className="text-[18px] text-ink/60">
+        <div className="text-[18px] text-ink/75">
           {rootFiles.length} root file{rootFiles.length === 1 ? "" : "s"} ·{" "}
           {world.regions.length} region{world.regions.length === 1 ? "" : "s"} charted
         </div>
@@ -96,6 +109,32 @@ export function NoticeboardPanel({
             building to explore its region, or use the terminal to search everything.
           </p>
         </div>
+
+        {favourites.length > 0 && (
+          <div>
+            <div className="mb-2 flex items-center gap-2">
+              <span className="kind-badge" style={{ background: "#e08a3c", color: "#1b1420" }}>
+                FAV
+              </span>
+              <h3 className="font-pixel text-[10px] uppercase text-ink">Favourites</h3>
+            </div>
+            <div className="space-y-1.5">
+              {favourites.map((entry) => (
+                <div key={entry.id} className={busyId === entry.id ? "opacity-60" : ""}>
+                  <FileRow
+                    entry={entry}
+                    onOpen={() => void openEntry(entry)}
+                    onView={() => onViewEntry(entry)}
+                    onRemove={
+                      onToggleFavourite ? () => onToggleFavourite(entry) : undefined
+                    }
+                    removeLabel="Unstar"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {recent.length > 0 && (
           <div>
@@ -127,7 +166,7 @@ export function NoticeboardPanel({
             <h3 className="font-pixel text-[10px] uppercase text-ink">Pinned at the plaza</h3>
           </div>
           {rootFiles.length === 0 ? (
-            <div className="pixel-inset p-4 text-[21px] leading-tight text-ink/70">
+            <div className="pixel-inset p-4 text-[21px] leading-tight text-ink/75">
               Nothing is pinned here yet. Root-level files from your chosen folder will
               appear on this board.
             </div>

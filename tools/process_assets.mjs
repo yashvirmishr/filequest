@@ -169,13 +169,15 @@ const SRC = {
   tinyTown: loadPng('assets_raw/kenney/tiny-town/Tilemap/tilemap_packed.png'),
   tinyDungeon: loadPng('assets_raw/kenney/tiny-dungeon/Tilemap/tilemap_packed.png'),
   micro: loadPng('assets_raw/kenney/micro-roguelike/Tilemap/colored_tilemap_packed.png'),
+  rpg: loadPng('assets_raw/kenney/roguelike-rpg-pack/Spritesheet/roguelikeSheet_transparent.png'),
 };
 const TT_COLS = 12;
 const TD_COLS = 12;
 const MR_COLS = 8;
+const RPG_COLS = 57;
 
 /* ------------------------------------------------------------------ */
-/*  a) TERRAIN (208x16, 13 frames of 16x16, index == tile id)          */
+/*  a) TERRAIN (256x16, 16 frames of 16x16, index == tile id)          */
 /* ------------------------------------------------------------------ */
 function makePathTile(variant) {
   const c = new Cv(16, 16);
@@ -185,9 +187,12 @@ function makePathTile(variant) {
   const deep = [164, 100, 68];
   const tuft = [128, 192, 96];
   // tileable dirt base with scattered 1px grain (fixed seeds per variant)
-  const grain = variant === 0
-    ? [[1, 2, 0], [5, 1, 2], [9, 3, 1], [13, 2, 0], [3, 6, 1], [7, 7, 2], [11, 5, 0], [14, 8, 1], [0, 10, 2], [4, 11, 0], [8, 12, 1], [12, 12, 2], [2, 14, 1], [6, 15, 0], [10, 14, 2], [14, 15, 1]]
-    : [[2, 1, 1], [6, 2, 0], [10, 1, 2], [14, 3, 1], [1, 5, 0], [5, 6, 2], [9, 8, 1], [13, 7, 0], [3, 9, 2], [7, 10, 0], [11, 11, 1], [0, 13, 2], [4, 14, 0], [8, 15, 2], [12, 14, 1], [15, 10, 0]];
+  const grains = [
+    [[1, 2, 0], [5, 1, 2], [9, 3, 1], [13, 2, 0], [3, 6, 1], [7, 7, 2], [11, 5, 0], [14, 8, 1], [0, 10, 2], [4, 11, 0], [8, 12, 1], [12, 12, 2], [2, 14, 1], [6, 15, 0], [10, 14, 2], [14, 15, 1]],
+    [[2, 1, 1], [6, 2, 0], [10, 1, 2], [14, 3, 1], [1, 5, 0], [5, 6, 2], [9, 8, 1], [13, 7, 0], [3, 9, 2], [7, 10, 0], [11, 11, 1], [0, 13, 2], [4, 14, 0], [8, 15, 2], [12, 14, 1], [15, 10, 0]],
+    [[0, 1, 1], [4, 2, 2], [8, 1, 0], [12, 3, 1], [15, 5, 2], [3, 6, 0], [7, 7, 1], [11, 6, 2], [2, 9, 0], [6, 10, 1], [10, 11, 0], [14, 9, 2], [1, 13, 1], [5, 14, 0], [9, 13, 2], [13, 14, 1]]
+  ];
+  const grain = grains[((variant % 3) + 3) % 3];
   c.rect(0, 0, 16, 16, base);
   // soft horizontal banding for tileable dirt feel
   for (const [x, y, k] of grain) {
@@ -197,37 +202,46 @@ function makePathTile(variant) {
   if (variant === 0) {
     c.set(4, 4, dark); c.set(5, 4, dark); c.set(4, 5, deep);
     c.set(10, 9, light); c.set(11, 9, dark);
-  } else {
+  } else if (variant === 1) {
     c.set(7, 3, deep); c.set(8, 3, dark); c.set(8, 4, dark);
     c.set(12, 11, light); c.set(13, 11, light);
     // tiny moss tuft
     c.set(2, 8, tuft); c.set(3, 8, P.mossDark);
+  } else {
+    c.set(5, 12, dark); c.set(6, 12, deep); c.set(5, 13, deep);
+    c.set(11, 4, light); c.set(12, 4, dark);
+    c.set(1, 6, tuft); c.set(2, 6, P.mossDark);
   }
   return c.png;
 }
 
-function makeWaterTile() {
+function makeWaterTile(phase = 0) {
   const c = new Cv(16, 16);
   // palette anchored to the UI deep-water token (#3f6c8e)
   const w = [63, 108, 142];
   const wd = [50, 90, 122];
   const wl = [92, 144, 174];
   const hi = [166, 212, 224];
+  const ph = phase % 4;
   c.rect(0, 0, 16, 16, w);
-  // gentle horizontal wave bands (tileable, low-contrast)
+  // gentle horizontal wave bands (tileable, low-contrast); shift with phase
   for (let x = 0; x < 16; x++) {
-    c.set(x, 3 + (x % 4 === 3 ? 1 : 0), wd);
-    c.set(x, 10 + (x % 5 === 2 ? 1 : 0), wd);
+    const xs = (x + ph * 2) % 16;
+    c.set(x, 3 + (xs % 4 === 3 ? 1 : 0), wd);
+    c.set(x, 10 + (xs % 5 === 2 ? 1 : 0), wd);
   }
-  // short waves + highlights, upper-left lit
+  // short waves + highlights drift horizontally 2px per frame
   const waves = [
     [1, 5, 3], [8, 1, 3], [11, 6, 2], [3, 12, 3], [10, 13, 3], [6, 8, 2],
   ];
-  for (const [x, y, len] of waves) {
-    for (let i = 0; i < len; i++) c.set(x + i, y, i === 1 ? wl : hi);
+  for (const [bx, y, len] of waves) {
+    const x = (bx + ph * 2) % 16;
+    for (let i = 0; i < len; i++) c.set((x + i) % 16, y, i === 1 ? wl : hi);
   }
-  // tiny sparkle
-  c.set(4, 2, hi); c.set(13, 9, wl); c.set(5, 14, wl);
+  // animated sparkles swap position each phase
+  const sparkles = [[4, 2], [13, 9], [5, 14], [0, 7]];
+  c.set(sparkles[ph][0], sparkles[ph][1], hi);
+  if (ph % 2 === 1) c.set((sparkles[ph][0] + 7) % 16, 11, wl);
   return c.png;
 }
 
@@ -365,7 +379,7 @@ function makeDoorTile(tt) {
 
 function buildTerrain() {
   const tt = SRC.tinyTown;
-  const sheet = new Cv(13 * 16, 16);
+  const sheet = new Cv(16 * 16, 16);
   const place = (idx, png) => sheet.blitRaw(png, 0, 0, 16, 16, idx * 16, 0);
 
   // 0 grass — tiny-town frame 0
@@ -417,6 +431,37 @@ function buildTerrain() {
   // 12 void (composed)
   place(12, makeVoidTile());
 
+  // 13 grass with tufts (composed on tiny-town frame 0)
+  tile = new Cv(16, 16);
+  copyTile(tt, 0, TT_COLS, 0, tile, 0, 0);
+  for (const [x, y] of [[3, 4], [4, 4], [3, 3], [10, 9], [11, 9], [10, 8], [11, 10], [6, 12], [6, 11], [13, 14]]) {
+    tile.set(x, y, [104, 168, 84]);
+  }
+  for (const [x, y] of [[3, 5], [10, 10], [6, 13], [13, 13]]) tile.set(x, y, [96, 152, 76]);
+  for (const [x, y] of [[4, 3], [11, 8], [7, 11]]) tile.set(x, y, [150, 208, 118]);
+  place(13, tile.png);
+
+  // 14 grass with pebbles (composed on tiny-town frame 0)
+  tile = new Cv(16, 16);
+  copyTile(tt, 0, TT_COLS, 0, tile, 0, 0);
+  const peb = [[3, 5], [4, 5], [4, 6], [12, 9], [13, 9], [12, 10], [7, 13]];
+  for (const [x, y] of peb) tile.set(x, y, [166, 168, 188]);
+  for (const [x, y] of [[3, 6], [13, 10], [7, 14]]) tile.set(x, y, [112, 116, 140]);
+  for (const [x, y] of [[3, 4], [12, 8], [7, 12]]) tile.set(x, y, [206, 208, 224]);
+  place(14, tile.png);
+
+  // 15 path variant 3 (composed)
+  place(15, makePathTile(2));
+
+  return sheet.png;
+}
+
+function buildWaterSheet() {
+  const sheet = new Cv(4 * 16, 16);
+  for (let i = 0; i < 4; i++) {
+    const tile = makeWaterTile(i);
+    sheet.blitRaw(tile, 0, 0, 16, 16, i * 16, 0);
+  }
   return sheet.png;
 }
 
@@ -429,6 +474,8 @@ function drawPlayerFrame(dir, col) {
   const O = P.ink;
   const step = col === 1 ? 'A' : col === 3 ? 'B' : null;
   const bob = step ? -1 : 0; // gentle body bob on walk steps
+  const armL = step === 'A' ? -1 : step === 'B' ? 1 : 0; // 1px arm swing
+  const armR = -armL;
 
   const hairD = P.hairDark, hair = P.hair, hairL = P.hairLit;
   const tunic = P.amber, tunicL = P.amberLit, tunicD = P.amberDark;
@@ -438,9 +485,10 @@ function drawPlayerFrame(dir, col) {
 
   // --- Legs (drawn first, no bob; baseline at y=22) ---
   // leg spec: bottom row for left/right leg (22 idle, raised one row on step)
+  // 2px stride: planted foot at y=22, lifted foot at y=20
   let leftBottom = 22, rightBottom = 22;
-  if (step === 'A') { rightBottom = 21; }
-  if (step === 'B') { leftBottom = 21; }
+  if (step === 'A') { rightBottom = 20; }
+  if (step === 'B') { leftBottom = 20; }
 
   const drawLegDown = (lx, bottom) => {
     // leg is 3px wide (outline at lx, fill lx+1, outline/other at lx+2)
@@ -484,10 +532,12 @@ function drawPlayerFrame(dir, col) {
 
   // --- Up-facing: backpack + no face ---
   if (dir === 'up') {
-    // arms
+    // arms (swing 1px opposite each other on walk frames)
     for (const ax of [2, 12]) {
-      c.set(ax, 12 + bob, O); c.set(ax + 1, 12 + bob, tunicL);
-      for (let y = 13 + bob; y <= 15 + bob; y++) { c.set(ax, y, O); c.set(ax + 1, y, dir === 'up' ? tunicD : tunic); }
+      const ay = 12 + bob + (ax === 2 ? armL : armR);
+      c.set(ax, ay, O); c.set(ax + 1, ay, tunicL);
+      for (let y = ay + 1; y <= ay + 3; y++) { c.set(ax, y, O); c.set(ax + 1, y, tunicD); }
+      c.set(ax + 1, ay + 3, P.skin);
     }
     // torso
     c.rect(4, 11 + bob, 8, 6, tunic);
@@ -530,13 +580,14 @@ function drawPlayerFrame(dir, col) {
 
   // --- Side-facing (left); right is mirrored later ---
   if (dir === 'left') {
-    // arm (front, swings 1px with step)
-    const armDy = step === 'A' ? 1 : 0;
-    c.rect(6, 12 + bob, 3, 4, tunic);
-    c.vline(6, 12 + bob, 15 + bob, O);
-    c.set(8, 12 + bob, O);
-    c.set(7, 16 + bob + armDy - 1, O);
-    c.set(7, 15 + bob + armDy, P.skin);
+    // arm (front, swings 1px up/down with step)
+    const armY = 12 + bob + (step === 'A' ? -1 : step === 'B' ? 1 : 0);
+    c.rect(6, armY, 3, 3, tunic);
+    c.vline(6, armY, armY + 2, O);
+    c.set(7, armY, tunicL);
+    c.set(8, armY, O);
+    c.set(7, armY + 3, P.skin);
+    c.set(7, armY + 4, O);
     // backpack on the back (right side)
     c.rect(11, 11 + bob, 3, 5, P.woodDark);
     c.rect(12, 12 + bob, 2, 3, P.wood);
@@ -583,14 +634,15 @@ function drawPlayerFrame(dir, col) {
   }
 
   // --- Down-facing (default) ---
-  // arms
+  // arms (swing 1px opposite each other on walk frames)
   for (const ax of [2, 12]) {
-    for (let y = 12 + bob; y <= 15 + bob; y++) {
+    const dy = ax === 2 ? armL : armR;
+    for (let y = 12 + bob + dy; y <= 15 + bob + dy; y++) {
       if (ax === 2) { c.set(ax, y, O); c.set(ax + 1, y, tunicL); }
       else { c.set(ax, y, tunicD); c.set(ax + 1, y, O); }
     }
-    if (ax === 2) { c.set(3, 12 + bob, O); c.set(3, 15 + bob, O); c.set(3, 14 + bob, P.skin); }
-    else { c.set(12, 12 + bob, O); c.set(12, 15 + bob, O); c.set(12, 14 + bob, P.skin); }
+    if (ax === 2) { c.set(3, 12 + bob + dy, O); c.set(3, 15 + bob + dy, O); c.set(3, 14 + bob + dy, P.skin); }
+    else { c.set(12, 12 + bob + dy, O); c.set(12, 15 + bob + dy, O); c.set(12, 14 + bob + dy, P.skin); }
   }
   // torso
   c.rect(4, 11 + bob, 8, 6, tunic);
@@ -1504,11 +1556,12 @@ function objBench() {
 function buildObjects() {
   const tt = SRC.tinyTown;
   const td = SRC.tinyDungeon;
+  const rpg = SRC.rpg;
   const sheet = new Cv(14 * 16, 16);
   const place = (idx, png) => sheet.blitRaw(png, 0, 0, 16, 16, idx * 16, 0);
-  const fromTile = (src, tileIdx, cols) => {
+  const fromTile = (src, tileIdx, cols, margin = 0) => {
     const c = new Cv(16, 16);
-    copyTile(src, tileIdx, cols, 0, c, 0, 0);
+    copyTile(src, tileIdx, cols, margin, c, 0, 0);
     return c.png;
   };
 
@@ -1517,8 +1570,8 @@ function buildObjects() {
   place(1, fromTile(td, 75, TD_COLS));
   // 2 book — composed (closed red tome)
   place(2, objBook());
-  // 3 noticeboard — composed (pinned notes on wooden board)
-  place(3, objNoticeboard());
+  // 3 noticeboard — tiny-town frame 71 (wooden notice board on post)
+  place(3, fromTile(tt, 71, TT_COLS));
   // 4 computer — tiny-dungeon frame 65 (retro terminal)
   place(4, fromTile(td, 65, TD_COLS));
   // 5 portal — composed (amber ring + teal swirl)
@@ -1527,18 +1580,18 @@ function buildObjects() {
   place(6, fromTile(tt, 4, TT_COLS));
   // 7 bush — tiny-town frame 5 (round shrub)
   place(7, fromTile(tt, 5, TT_COLS));
-  // 8 rock — composed
-  place(8, objRock());
+  // 8 rock — roguelike RPG pack frame 750 (boulder)
+  place(8, fromTile(rpg, 750, RPG_COLS, 1));
   // 9 lantern — composed
   place(9, objLantern());
   // 10 fountain — composed
   place(10, objFountain());
   // 11 sign — tiny-town frame 83 (wooden signpost)
   place(11, fromTile(tt, 83, TT_COLS));
-  // 12 flower — composed
-  place(12, objFlower());
-  // 13 bench — composed
-  place(13, objBench());
+  // 12 flower — roguelike RPG pack frame 543 (purple flower with leaves)
+  place(12, fromTile(rpg, 543, RPG_COLS, 1));
+  // 13 bench — roguelike RPG pack frame 82 (wooden bench)
+  place(13, fromTile(rpg, 82, RPG_COLS, 1));
 
   return sheet.png;
 }
@@ -1552,13 +1605,29 @@ function buildManifest() {
       id: 'terrain',
       file: 'assets/tiles/terrain.png',
       category: 'tiles',
-      width: 208,
+      width: 256,
       height: 16,
       frameWidth: 16,
       frameHeight: 16,
-      frames: 13,
+      frames: 16,
+      frameNames: ['grass', 'grass_alt', 'path', 'path_alt', 'water', 'sand', 'plank_floor', 'stone_floor', 'wall', 'wall_window', 'doorway', 'carpet', 'void', 'grass_tufts', 'grass_pebbles', 'path_alt2'],
       collision: { shape: 'none', width: 0, height: 0, offsetX: 0, offsetY: 0 },
-      source: 'Kenney CC0 tiny-town tilemap_packed.png frames 0,2,40,48,72; Kenney CC0 micro-roguelike tilemap_colored reference frames 30,31 (water palette reference); frames 2,3 (path), 4 (water), 6 (plank floor), 9 (window wall), 10 (doorway), 11 (carpet), 12 (void) composed by tools/process_assets.mjs',
+      source: 'Kenney CC0 tiny-town tilemap_packed.png frames 0,2,40,48,72; Kenney CC0 micro-roguelike tilemap_colored reference frames 30,31 (water palette reference); frames 2,3,15 (path variants), 4 (water), 6 (plank floor), 9 (window wall), 10 (doorway), 11 (carpet), 12 (void), 13 (grass tufts), 14 (grass pebbles) composed by tools/process_assets.mjs from tiny-town palette',
+      licence: 'CC0-1.0',
+    },
+    {
+      id: 'water',
+      file: 'assets/sprites/water.png',
+      category: 'tiles',
+      width: 64,
+      height: 16,
+      frameWidth: 16,
+      frameHeight: 16,
+      frames: 4,
+      frameNames: ['shimmer_0', 'shimmer_1', 'shimmer_2', 'shimmer_3'],
+      animated: { frames: 4, fps: 5 },
+      collision: { shape: 'none', width: 0, height: 0, offsetX: 0, offsetY: 0 },
+      source: 'composed by tools/process_assets.mjs in FileQuest deep-water palette (same palette as terrain frame 4; micro-roguelike water frames 30,31 palette reference)',
       licence: 'CC0-1.0',
     },
     {
@@ -1571,7 +1640,8 @@ function buildManifest() {
       frameHeight: 24,
       frames: 16,
       collision: { shape: 'box', width: 12, height: 10, offsetX: 2, offsetY: 14 },
-      source: 'composed by tools/process_assets.mjs (4-direction top-down adventurer, right derived by horizontal flip of left; walk frames use leg bob)',
+      frameNames: ['down_idle', 'down_step_left', 'down_idle_2', 'down_step_right', 'left_idle', 'left_step_left', 'left_idle_2', 'left_step_right', 'right_idle', 'right_step_left', 'right_idle_2', 'right_step_right', 'up_idle', 'up_step_left', 'up_idle_2', 'up_step_right'],
+      source: 'composed by tools/process_assets.mjs (4-direction top-down adventurer, right derived by horizontal flip of left; walk frames use 1px arm swing + 2px leg stride and 1px body bob)',
       licence: 'CC0-1.0',
     },
     {
@@ -1584,6 +1654,7 @@ function buildManifest() {
       frameHeight: 48,
       frames: 6,
       collision: { shape: 'box', width: 44, height: 26, offsetX: 2, offsetY: 20 },
+      frameNames: ['observatory', 'laboratory', 'archive', 'district', 'garden', 'village'],
       source: 'composed by tools/process_assets.mjs in tiny-town palette (observatory, laboratory, archive, district, garden, village; olive/amber/stone pixel forms inspired by tiny-town building tiles 53-83)',
       licence: 'CC0-1.0',
     },
@@ -1597,7 +1668,8 @@ function buildManifest() {
       frameHeight: 16,
       frames: 14,
       collision: { shape: 'box', width: 12, height: 10, offsetX: 2, offsetY: 5 },
-      source: 'Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); frames 0,2,3,5,8,9,10,12,13 composed by tools/process_assets.mjs',
+      frameNames: ['building', 'cabinet', 'book', 'noticeboard', 'computer', 'portal', 'tree', 'bush', 'rock', 'lantern', 'fountain', 'sign', 'flower', 'bench'],
+      source: 'Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 71 (noticeboard), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); Kenney CC0 roguelike-rpg-pack roguelikeSheet_transparent.png frames 750 (rock), 543 (flower), 82 (bench); frames 0,2,5,9,10 composed by tools/process_assets.mjs',
       licence: 'CC0-1.0',
     },
   ];
@@ -1815,10 +1887,11 @@ the final asset sheets under \`public/assets/\` using nearest-neighbour pixel op
 
 | Output | Composition |
 |---|---|
-| \`public/assets/tiles/terrain.png\` | Grass/sand/stone/wood walls from Kenney Tiny Town frames 0, 2, 40, 48, 72; path, water, plank floor, window wall, doorway, carpet and void tiles composed in the FileQuest palette (water palette informed by Micro Roguelike frames 30–31). |
-| \`public/assets/sprites/player.png\` | Original pixel adventurer composed programmatically; 4 directions (right derived by horizontal flip of left) × 4 walk frames (idle, step-left, idle, step-right). |
+| \`public/assets/tiles/terrain.png\` | 16 frames: grass/sand/stone/wood walls from Kenney Tiny Town frames 0, 2, 40, 48, 72; path variants, water, plank floor, window wall, doorway, carpet, void, grass tufts and grass pebbles composed in the FileQuest palette (water palette informed by Micro Roguelike frames 30–31). Frames 13–15 add grass tufts, grass pebbles and a third path variant. |
+| \`public/assets/sprites/water.png\` | 4-frame 16×16 animated water shimmer composed programmatically in the same palette as terrain frame 4 (5 fps in \`manifest.json\`). |
+| \`public/assets/sprites/player.png\` | Original pixel adventurer composed programmatically; 4 directions (right derived by horizontal flip of left) × 4 walk frames (idle, step-left, idle, step-right). Walk frames now use a 1px arm swing, 2px leg stride and 1px body bob. |
 | \`public/assets/sprites/buildings.png\` | Six original 48×48 building sprites (observatory, laboratory, archive, district, garden, village) composed programmatically in the warm FileQuest palette, inspired by Tiny Town's building tiles. |
-| \`public/assets/sprites/objects.png\` | Tree, bush and sign from Tiny Town frames 4, 5, 83; cabinet and computer terminal from Tiny Dungeon frames 75, 65; the remaining 9 objects composed programmatically. |
+| \`public/assets/sprites/objects.png\` | Tree, bush, noticeboard and sign from Tiny Town frames 4, 5, 71, 83; cabinet and computer terminal from Tiny Dungeon frames 75, 65; rock, flower and bench from the Kenney Roguelike/RPG Pack sheet frames 750, 543, 82; the remaining 5 objects composed programmatically. |
 | \`src-tauri/icons/*\` | Original FileQuest compass + "F" emblem drawn at 32×32 and upscaled nearest-neighbour to 128/256/512; \`icon.ico\` embeds the 256×256 PNG. |
 
 ## Licence
@@ -1835,7 +1908,8 @@ state. You can view the upstream packs at https://kenney.nl/assets.
 /* ------------------------------------------------------------------ */
 function verify() {
   const checks = [
-    { file: 'public/assets/tiles/terrain.png', w: 208, h: 16, fw: 16, fh: 16, frames: 13 },
+    { file: 'public/assets/tiles/terrain.png', w: 256, h: 16, fw: 16, fh: 16, frames: 16 },
+    { file: 'public/assets/sprites/water.png', w: 64, h: 16, fw: 16, fh: 16, frames: 4 },
     { file: 'public/assets/sprites/player.png', w: 64, h: 96, fw: 16, fh: 24, frames: 16 },
     { file: 'public/assets/sprites/buildings.png', w: 288, h: 48, fw: 48, fh: 48, frames: 6 },
     { file: 'public/assets/sprites/objects.png', w: 224, h: 16, fw: 16, fh: 16, frames: 14 },
@@ -1892,14 +1966,14 @@ function verify() {
   }
   // manifest verification
   const mf = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/assets/manifest.json'), 'utf8'));
-  if (!Array.isArray(mf) || mf.length !== 4) { console.error('MANIFEST invalid'); ok = false; }
+  if (!Array.isArray(mf) || mf.length !== 5) { console.error('MANIFEST invalid'); ok = false; }
   else {
     for (const m of mf) {
       const p = path.join(ROOT, 'public', m.file);
       if (!fs.existsSync(p)) { console.error('MANIFEST file missing', m.file); ok = false; }
       if (m.licence !== 'CC0-1.0') { console.error('MANIFEST licence', m.id); ok = false; }
     }
-    console.log('OK public/assets/manifest.json (4 entries)');
+    console.log('OK public/assets/manifest.json (5 entries)');
   }
   if (!ok) {
     process.exitCode = 1;
@@ -1915,6 +1989,7 @@ function main() {
   savePng('public/assets/sprites/player.png', buildPlayer());
   savePng('public/assets/sprites/buildings.png', buildBuildings());
   savePng('public/assets/sprites/objects.png', buildObjects());
+  savePng('public/assets/sprites/water.png', buildWaterSheet());
   writeFile('public/assets/manifest.json', JSON.stringify(buildManifest(), null, 2) + '\n');
   buildIcons();
   writeCredits();

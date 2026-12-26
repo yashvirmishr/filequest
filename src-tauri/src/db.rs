@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
@@ -98,13 +98,23 @@ impl Db {
                     .map_err(|e| format!("Could not create database directory: {}", e))?;
             }
         }
-        let conn = Connection::open(&path)
-            .map_err(|e| format!("Could not open database at {}: {}", path.display(), e))?;
-        conn.pragma_update(None, "journal_mode", "WAL")
-            .map_err(|e| format!("Could not enable WAL mode: {}", e))?;
-        conn.pragma_update(None, "foreign_keys", "ON")
-            .map_err(|e| format!("Could not enable foreign keys: {}", e))?;
-        migrate(&conn)?;
+        let conn = match open_and_check(&path) {
+            Ok(conn) => conn,
+            Err(_) if path.exists() => {
+                // Corrupt database: move it aside so the app can still launch.
+                let stamp = unix_ms();
+                let corrupt = PathBuf::from(format!(
+                    "{}.corrupt-{}",
+                    path.to_string_lossy(),
+                    stamp
+                ));
+                let _ = fs::rename(&path, &corrupt);
+                let _ = fs::remove_file(format!("{}-wal", path.to_string_lossy()));
+                let _ = fs::remove_file(format!("{}-shm", path.to_string_lossy()));
+                open_and_check(&path)?
+            }
+            Err(e) => return Err(e),
+        };
         Ok(Db {
             conn: Mutex::new(conn),
             path,
@@ -333,6 +343,26 @@ impl Db {
         let conn = self.lock()?;
         get_objects_conn(&conn, region_id)
     }
+}
+
+fn open_and_check(path: &Path) -> Result<Connection, String> {
+    let conn = Connection::open(path)
+        .map_err(|e| format!("Could not open database at {}: {}", path.display(), e))?;
+    conn.busy_timeout(Duration::from_secs(5))
+        .map_err(|e| format!("Could not set busy timeout: {}", e))?;
+    conn.pragma_update(None, "journal_mode", "WAL")
+        .map_err(|e| format!("Could not enable WAL mode: {}", e))?;
+    conn.pragma_update(None, "foreign_keys", "ON")
+        .map_err(|e| format!("Could not enable foreign keys: {}", e))?;
+    // Sanity-check an existing database before using it.
+    let check: String = conn
+        .query_row("PRAGMA quick_check", [], |row| row.get(0))
+        .map_err(|e| format!("Database integrity check failed: {}", e))?;
+    if !check.eq_ignore_ascii_case("ok") {
+        return Err(format!("Database integrity check failed: {}", check));
+    }
+    migrate(&conn)?;
+    Ok(conn)
 }
 
 fn migrate(conn: &Connection) -> Result<(), String> {

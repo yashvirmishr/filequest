@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 export function PanelFrame({
   title,
@@ -20,7 +20,7 @@ export function PanelFrame({
       <div className="flex items-center justify-between gap-3 border-b-[3px] border-ink bg-amber px-4 py-3">
         <div className="min-w-0">
           {eyebrow && (
-            <div className="font-pixel text-[8px] uppercase tracking-wider text-deep/70">
+            <div className="font-pixel text-[8px] uppercase tracking-wider text-deep/80">
               {eyebrow}
             </div>
           )}
@@ -47,17 +47,67 @@ export function PanelFrame({
   );
 }
 
+/** Module-level LIFO stack so Escape closes only the topmost modal layer. */
+const escapeStack: symbol[] = [];
+
+function useEscapeLayer(onEscape?: () => void) {
+  const idRef = useRef<symbol | null>(null);
+  if (idRef.current == null) idRef.current = Symbol("modal-layer");
+  const handlerRef = useRef(onEscape);
+  handlerRef.current = onEscape;
+
+  useEffect(() => {
+    const id = idRef.current;
+    if (!id) return;
+    escapeStack.push(id);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (escapeStack[escapeStack.length - 1] !== id) return;
+      if (!handlerRef.current) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      handlerRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      const idx = escapeStack.lastIndexOf(id);
+      if (idx >= 0) escapeStack.splice(idx, 1);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, []);
+}
+
 export function ModalShell({
   children,
   align = "center",
   onBackdrop,
+  onEscape,
   showBackdrop = true,
+  label,
 }: {
   children: ReactNode;
   align?: "center" | "right";
   onBackdrop?: () => void;
+  onEscape?: () => void;
   showBackdrop?: boolean;
+  label?: string;
 }) {
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useEscapeLayer(onEscape ?? onBackdrop);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    const previous = document.activeElement as HTMLElement | null;
+    if (dialog && !dialog.contains(document.activeElement)) {
+      dialog.focus({ preventScroll: true });
+    }
+    return () => {
+      if (previous && typeof previous.focus === "function" && document.contains(previous)) {
+        previous.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
   return (
     <div
       className={`fixed inset-0 z-40 flex justify-center p-4 ${
@@ -72,7 +122,12 @@ export function ModalShell({
         />
       )}
       <div
-        className={`fade-up relative z-10 w-full ${
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={label}
+        tabIndex={-1}
+        className={`fade-up relative z-10 w-full outline-none ${
           showBackdrop ? "" : "pointer-events-auto"
         } ${align === "right" ? "max-w-[460px]" : "max-w-[780px]"}`}
       >

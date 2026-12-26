@@ -79,17 +79,17 @@ export function WelcomeScreen({
           </p>
         )}
 
-        {!persistedWorld && lastRoot && (
-          <p className="mt-4 max-w-lg truncate text-[20px] text-parchment/55">
+        {lastRoot && (
+          <p className="mt-4 max-w-lg truncate text-[20px] text-parchment/75">
             Last folder: {lastRoot}
           </p>
         )}
 
-        <div className="mt-10 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 font-pixel text-[8px] uppercase tracking-wider text-parchment/45">
+        <div className="mt-10 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 font-pixel text-[8px] uppercase tracking-wider text-parchment/75">
           <span>Read-only</span>
-          <span className="text-amber/60">◆</span>
+          <span className="text-amber/85">◆</span>
           <span>Local-only</span>
-          <span className="text-amber/60">◆</span>
+          <span className="text-amber/85">◆</span>
           <span>Your files stay yours</span>
         </div>
       </div>

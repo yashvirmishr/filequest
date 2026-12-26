@@ -88,11 +88,14 @@ export function collectBlockedTiles(objects: readonly WorldObject[]): Set<string
  * for the overworld and the tile just above the portal for interiors, then
  * breadth-first searches outwards for the closest walkable, non-solid tile.
  */
-export function findSpawnTile(detail: RegionDetail): TilePoint {
+export function findSpawnTile(
+  detail: RegionDetail,
+  blockedTiles?: ReadonlySet<string>,
+): TilePoint {
   const { width, height, tileData } = detail.map;
   const w = Math.max(1, width);
   const h = Math.max(1, height);
-  const blocked = collectBlockedTiles(detail.objects);
+  const blocked = blockedTiles ?? collectBlockedTiles(detail.objects);
 
   const tileAt = (x: number, y: number): number => {
     if (x < 0 || y < 0 || x >= w || y >= h) return 12;
@@ -128,8 +131,9 @@ export function findSpawnTile(detail: RegionDetail): TilePoint {
     { x: -1, y: 0 },
   ];
 
-  while (queue.length > 0) {
-    const cur = queue.shift() as TilePoint;
+  let head = 0;
+  while (head < queue.length) {
+    const cur = queue[head++];
     if (isGood(cur.x, cur.y)) return cur;
     for (const d of neighbors) {
       const nx = cur.x + d.x;

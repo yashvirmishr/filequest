@@ -92,7 +92,12 @@ export class WorldScene extends Phaser.Scene {
   private solidCollider: Phaser.Physics.Arcade.Collider | null = null;
 
   private marker!: Phaser.GameObjects.Text;
+  private interactionLabel!: Phaser.GameObjects.Text;
   private currentTarget: WorldObject | null = null;
+  private frameCache: Map<string, Set<string>> = new Map();
+  private keyBindings: Array<{ event: string; handler: (event: KeyboardEvent) => void }> = [];
+  private transitioning = false;
+  private pendingTransition: { detail: RegionDetail; zone?: ZoneRef } | null = null;
 
   constructor() {
     super("World");
@@ -136,6 +141,19 @@ export class WorldScene extends Phaser.Scene {
       .setDepth(1_000_000)
       .setVisible(false);
 
+    this.interactionLabel = this.add
+      .text(0, 0, "", {
+        fontFamily: "VT323, monospace",
+        fontSize: "7px",
+        color: "#f4e4c1",
+        stroke: "#2b1d2a",
+        strokeThickness: 2,
+        align: "center",
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(1_000_001)
+      .setVisible(false);
+
     // --- Camera ---
     this.cameras.main.setZoom(CAMERA_ZOOM);
     this.cameras.main.setRoundPixels(true);
@@ -159,6 +177,7 @@ export class WorldScene extends Phaser.Scene {
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off(Phaser.Scale.Events.RESIZE, this.updateCameraZoom, this);
+      this.removeKeyboardBindings();
       this.bridge?.registerScene(null);
     });
 
@@ -189,33 +208,53 @@ export class WorldScene extends Phaser.Scene {
     // globally so it still works inside React inputs.
     kb.addCapture([Codes.UP, Codes.DOWN, Codes.LEFT, Codes.RIGHT, Codes.SPACE]);
 
-    kb.on("keydown-E", (event: KeyboardEvent) => {
+    this.bindKey(kb, "keydown-E", (event: KeyboardEvent) => {
       if (event?.repeat) return;
-      if (this.isTypingInField()) return;
+      if (!this.inputEnabled || this.isTypingInField()) return;
       event?.preventDefault?.();
       this.handleInteract();
     });
 
-    kb.on("keydown-TAB", (event: KeyboardEvent) => {
-      if (this.isTypingInField()) return;
+    this.bindKey(kb, "keydown-TAB", (event: KeyboardEvent) => {
+      if (!this.inputEnabled || this.isTypingInField()) return;
       event?.preventDefault?.();
       this.emitHotkey("search");
     });
 
-    kb.on("keydown-F", () => {
-      if (this.isTypingInField()) return;
+    this.bindKey(kb, "keydown-F", () => {
+      if (!this.inputEnabled || this.isTypingInField()) return;
       this.emitHotkey("search");
     });
 
-    kb.on("keydown-M", () => {
-      if (this.isTypingInField()) return;
+    this.bindKey(kb, "keydown-M", () => {
+      if (!this.inputEnabled || this.isTypingInField()) return;
       this.emitHotkey("map");
     });
 
-    kb.on("keydown-ESC", () => {
-      if (this.isTypingInField()) return;
+    this.bindKey(kb, "keydown-ESC", () => {
+      if (!this.inputEnabled || this.isTypingInField()) return;
       this.emitHotkey("pause");
     });
+  }
+
+  private bindKey(
+    kb: Phaser.Input.Keyboard.KeyboardPlugin,
+    event: string,
+    handler: (event: KeyboardEvent) => void,
+  ): void {
+    const wrapped = (e: KeyboardEvent): void => handler(e);
+    kb.on(event, wrapped);
+    this.keyBindings.push({ event, handler: wrapped });
+  }
+
+  private removeKeyboardBindings(): void {
+    const kb = this.input.keyboard;
+    if (kb) {
+      for (const binding of this.keyBindings) {
+        kb.off(binding.event, binding.handler);
+      }
+    }
+    this.keyBindings = [];
   }
 
   private isTypingInField(): boolean {
@@ -255,6 +294,7 @@ export class WorldScene extends Phaser.Scene {
     if (!enabled) {
       this.currentTarget = null;
       if (this.marker) this.marker.setVisible(false);
+      if (this.interactionLabel) this.interactionLabel.setVisible(false);
       if (this.player && this.player.body) {
         this.player.setVelocity(0, 0);
         this.player.anims.stop();
@@ -283,11 +323,56 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private applyDetail(detail: RegionDetail, teleport: boolean, zoneOverride?: ZoneRef): void {
+    if (this.transitioning) {
+      this.pendingTransition = { detail, zone: zoneOverride };
+      return;
+    }
+
     const previousZone = this.zone;
     const nextZone: ZoneRef = zoneOverride ?? {
       kind: detail.region.isOverworld ? "overworld" : "region",
       regionId: detail.region.id,
     };
+    const zoneChanged =
+      previousZone === null ||
+      previousZone.kind !== nextZone.kind ||
+      previousZone.regionId !== nextZone.regionId;
+
+    // Fade out -> rebuild -> fade in on real zone changes.
+    if (previousZone !== null && zoneChanged) {
+      this.transitioning = true;
+      if (this.player?.body) {
+        this.player.setVelocity(0, 0);
+      }
+      const cam = this.cameras.main;
+      cam.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+        if (!this.player || !this.scene.isActive()) {
+          this.transitioning = false;
+          return;
+        }
+        this.rebuildDetail(detail, teleport, nextZone, previousZone, zoneChanged);
+        cam.fadeIn(160, 27, 20, 32);
+        this.transitioning = false;
+        const pending = this.pendingTransition;
+        this.pendingTransition = null;
+        if (pending) {
+          this.applyDetail(pending.detail, true, pending.zone);
+        }
+      });
+      cam.fadeOut(160, 27, 20, 32);
+      return;
+    }
+
+    this.rebuildDetail(detail, teleport, nextZone, previousZone, zoneChanged);
+  }
+
+  private rebuildDetail(
+    detail: RegionDetail,
+    teleport: boolean,
+    nextZone: ZoneRef,
+    previousZone: ZoneRef | null,
+    zoneChanged: boolean,
+  ): void {
     this.detail = detail;
     this.zone = nextZone;
     this.player.setVisible(true);
@@ -304,8 +389,9 @@ export class WorldScene extends Phaser.Scene {
     this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
     this.updateCameraZoom();
 
-    if (teleport || !this.isPlayerPositionValid()) {
-      this.teleportToSpawn(detail);
+    const blockedTiles = collectBlockedTiles(detail.objects);
+    if (teleport || !this.isPlayerPositionValid(blockedTiles)) {
+      this.teleportToSpawn(detail, blockedTiles);
     } else {
       // Same region refresh: keep the player where they are, just re-sync depth.
       this.player.setDepth(this.player.y);
@@ -313,15 +399,12 @@ export class WorldScene extends Phaser.Scene {
 
     this.currentTarget = null;
     this.marker.setVisible(false);
+    this.interactionLabel.setVisible(false);
 
-    const zoneChanged =
-      previousZone === null ||
-      previousZone.kind !== nextZone.kind ||
-      previousZone.regionId !== nextZone.regionId;
     if (zoneChanged) {
       this.emit({
         type: "zone_changed",
-        zone: nextZone,
+        zone: this.zone,
       });
     }
   }
@@ -407,7 +490,7 @@ export class WorldScene extends Phaser.Scene {
         const sprite = this.add
           .sprite(x, y, ASSET_KEYS.objects, frame)
           .setOrigin(0.5, 1)
-          .setDepth(y);
+          .setDepth(y - 1);
         this.objectSprites.push(sprite);
       }
 
@@ -443,18 +526,25 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private safeFrame(key: string, frame: number): number {
-    const texture = this.textures.get(key);
-    const frames = texture?.frames as Record<string, Phaser.Textures.Frame> | undefined;
-    if (frames && frames[String(frame)] !== undefined) return frame;
-    return 0;
+    let available = this.frameCache.get(key);
+    if (!available) {
+      available = new Set<string>();
+      const texture = this.textures.get(key);
+      if (texture) {
+        const frames = texture.frames as Record<string, Phaser.Textures.Frame>;
+        for (const name of Object.keys(frames)) available.add(name);
+      }
+      this.frameCache.set(key, available);
+    }
+    return available.has(String(frame)) ? frame : 0;
   }
 
   // ---------------------------------------------------------------------------
   // Spawn / teleport
   // ---------------------------------------------------------------------------
 
-  private teleportToSpawn(detail: RegionDetail): void {
-    const spawn = findSpawnTile(detail);
+  private teleportToSpawn(detail: RegionDetail, blockedTiles?: ReadonlySet<string>): void {
+    const spawn = findSpawnTile(detail, blockedTiles);
     const x = spawn.x * TILE_SIZE + TILE_SIZE / 2;
     const y = (spawn.y + 1) * TILE_SIZE - 1;
     this.player.setPosition(x, y);
@@ -466,15 +556,14 @@ export class WorldScene extends Phaser.Scene {
     this.applyIdleFrame("down");
   }
 
-  private isPlayerPositionValid(): boolean {
+  private isPlayerPositionValid(blockedTiles: ReadonlySet<string>): boolean {
     if (!this.detail) return false;
     const { width, height, tileData } = this.detail.map;
     const tile = this.getPlayerTilePoint();
     if (tile.x < 0 || tile.y < 0 || tile.x >= width || tile.y >= height) return false;
     const id = tileData[tile.y * width + tile.x] ?? 0;
     if (!isWalkableTileId(id)) return false;
-    const blocked = collectBlockedTiles(this.detail.objects);
-    return !blocked.has(`${tile.x},${tile.y}`);
+    return !blockedTiles.has(`${tile.x},${tile.y}`);
   }
 
   private getPlayerTilePoint(): TilePoint {
@@ -546,8 +635,15 @@ export class WorldScene extends Phaser.Scene {
       this.marker.setVisible(true);
       const pulse = 0.7 + 0.3 * Math.sin(time / 180);
       this.marker.setAlpha(pulse);
-    } else if (this.marker) {
-      this.marker.setVisible(false);
+
+      const target = this.currentTarget;
+      const labelText = target.subtitle ? `${target.name} - ${target.subtitle}` : target.name;
+      this.interactionLabel.setText(labelText);
+      this.interactionLabel.setPosition(pos.x, pos.y - 9);
+      this.interactionLabel.setVisible(true);
+    } else {
+      if (this.marker) this.marker.setVisible(false);
+      if (this.interactionLabel) this.interactionLabel.setVisible(false);
     }
   }
 

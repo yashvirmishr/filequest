@@ -281,5 +281,13 @@ pub fn clear_index(state: State<'_, AppState>) -> Result<(), String> {
 
 #[tauri::command]
 pub fn get_last_root(state: State<'_, AppState>) -> Result<Option<String>, String> {
-    Ok(state.db.get_state("root_path")?.filter(|p| !p.is_empty()))
+    Ok(state
+        .db
+        .get_state("root_path")?
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            scanner::strip_verbatim_prefix(PathBuf::from(p))
+                .to_string_lossy()
+                .to_string()
+        }))
 }

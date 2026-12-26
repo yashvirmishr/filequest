@@ -25,10 +25,11 @@ the final asset sheets under `public/assets/` using nearest-neighbour pixel oper
 
 | Output | Composition |
 |---|---|
-| `public/assets/tiles/terrain.png` | Grass/sand/stone/wood walls from Kenney Tiny Town frames 0, 2, 40, 48, 72; path, water, plank floor, window wall, doorway, carpet and void tiles composed in the FileQuest palette (water palette informed by Micro Roguelike frames 30–31). |
-| `public/assets/sprites/player.png` | Original pixel adventurer composed programmatically; 4 directions (right derived by horizontal flip of left) × 4 walk frames (idle, step-left, idle, step-right). |
+| `public/assets/tiles/terrain.png` | 16 frames: grass/sand/stone/wood walls from Kenney Tiny Town frames 0, 2, 40, 48, 72; path variants, water, plank floor, window wall, doorway, carpet, void, grass tufts and grass pebbles composed in the FileQuest palette (water palette informed by Micro Roguelike frames 30–31). Frames 13–15 add grass tufts, grass pebbles and a third path variant. |
+| `public/assets/sprites/water.png` | 4-frame 16×16 animated water shimmer composed programmatically in the same palette as terrain frame 4 (5 fps in `manifest.json`). |
+| `public/assets/sprites/player.png` | Original pixel adventurer composed programmatically; 4 directions (right derived by horizontal flip of left) × 4 walk frames (idle, step-left, idle, step-right). Walk frames now use a 1px arm swing, 2px leg stride and 1px body bob. |
 | `public/assets/sprites/buildings.png` | Six original 48×48 building sprites (observatory, laboratory, archive, district, garden, village) composed programmatically in the warm FileQuest palette, inspired by Tiny Town's building tiles. |
-| `public/assets/sprites/objects.png` | Tree, bush and sign from Tiny Town frames 4, 5, 83; cabinet and computer terminal from Tiny Dungeon frames 75, 65; the remaining 9 objects composed programmatically. |
+| `public/assets/sprites/objects.png` | Tree, bush, noticeboard and sign from Tiny Town frames 4, 5, 71, 83; cabinet and computer terminal from Tiny Dungeon frames 75, 65; rock, flower and bench from the Kenney Roguelike/RPG Pack sheet frames 750, 543, 82; the remaining 5 objects composed programmatically. |
 | `src-tauri/icons/*` | Original FileQuest compass + "F" emblem drawn at 32×32 and upscaled nearest-neighbour to 128/256/512; `icon.ico` embeds the 256×256 PNG. |
 
 ## Licence

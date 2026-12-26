@@ -96,7 +96,7 @@ export function SelectScreen({
                 {chosenPath}
               </div>
             ) : (
-              <div className="text-[21px] text-parchment/60">
+              <div className="text-[21px] text-parchment/75">
                 No folder chosen yet. Nothing will be scanned until you pick one.
               </div>
             )}
@@ -119,7 +119,7 @@ export function SelectScreen({
           </div>
 
           {lastRoot && !chosenPath && (
-            <div className="truncate text-[19px] text-ink/60">Last used: {lastRoot}</div>
+            <div className="truncate text-[19px] text-ink/75">Last used: {lastRoot}</div>
           )}
         </div>
 
@@ -128,7 +128,7 @@ export function SelectScreen({
             Back
           </button>
           <div className="flex items-center gap-3">
-            <span className="hidden text-[19px] text-ink/60 sm:inline">
+            <span className="hidden text-[19px] text-ink/75 sm:inline">
               Next: a quick read-only scan
             </span>
             <button

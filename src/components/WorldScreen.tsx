@@ -3,6 +3,7 @@ import type { GameController, GameEvent, ZoneRef } from "../contracts/game";
 import type { FsEntry, RegionDetail, WorldObject, WorldState } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/format";
+import { addRecent, loadFavourites, loadRecents, toggleFavouriteEntry } from "../lib/storage";
 import { flavourForObject } from "../lib/worldTheme";
 import { PhaserGame } from "../game/PhaserGame";
 import { FilePreviewPanel } from "./FilePreviewPanel";
@@ -15,8 +16,12 @@ import { SearchPalette } from "./SearchPalette";
 import { ThemeBadge } from "./ThemeBadge";
 import { type Notify } from "./Toasts";
 
+type ChildOverlay =
+  | { kind: "file"; entryId: number }
+  | { kind: "folder"; parentId: number | null; folderName: string };
+
 type Overlay =
-  | { kind: "search" }
+  | { kind: "search"; child: ChildOverlay | null }
   | { kind: "map" }
   | { kind: "pause" }
   | { kind: "file"; entryId: number }
@@ -50,7 +55,8 @@ export function WorldScreen({
   });
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [activeObject, setActiveObject] = useState<WorldObject | null>(null);
-  const [recent, setRecent] = useState<FsEntry[]>([]);
+  const [recent, setRecent] = useState<FsEntry[]>(() => loadRecents());
+  const [favourites, setFavourites] = useState<FsEntry[]>(() => loadFavourites());
   const [travelling, setTravelling] = useState(false);
 
   const overlayRef = useRef<Overlay>(null);
@@ -71,8 +77,18 @@ export function WorldScreen({
     setOverlay(null);
   }, []);
 
+  const closeSearchChild = useCallback(() => {
+    setOverlay((prev) =>
+      prev && prev.kind === "search" && prev.child ? { kind: "search", child: null } : prev,
+    );
+  }, []);
+
   const pushRecent = useCallback((entry: FsEntry) => {
-    setRecent((prev) => [entry, ...prev.filter((e) => e.id !== entry.id)].slice(0, 6));
+    setRecent(addRecent(entry));
+  }, []);
+
+  const toggleFavourite = useCallback((entry: FsEntry) => {
+    setFavourites(toggleFavouriteEntry(entry));
   }, []);
 
   const applyOverworld = useCallback(async () => {
@@ -198,7 +214,7 @@ export function WorldScreen({
             setOverlay({ kind: "noticeboard" });
             break;
           case "open_search":
-            setOverlay({ kind: "search" });
+            setOverlay({ kind: "search", child: null });
             break;
           case "inspect":
             notify("info", flavourForObject(obj));
@@ -242,7 +258,7 @@ export function WorldScreen({
       }
       case "hotkey": {
         if (overlayRef.current) break;
-        if (ev.key === "search") setOverlay({ kind: "search" });
+        if (ev.key === "search") setOverlay({ kind: "search", child: null });
         else if (ev.key === "map") setOverlay({ kind: "map" });
         else if (ev.key === "pause") setOverlay({ kind: "pause" });
         break;
@@ -282,14 +298,24 @@ export function WorldScreen({
     const onKey = (e: KeyboardEvent) => {
       const ov = overlayRef.current;
       if (e.key === "Tab") {
-        e.preventDefault();
-        if (ov?.kind === "search") closeOverlay();
+        // Only treat Tab as the search hotkey when the game viewport itself has focus.
+        // Inside modals/panels or on HUD buttons, let the browser move focus normally.
+        const target = e.target as HTMLElement | null;
+        const isGameTarget =
+          !target ||
+          target === document.body ||
+          target === document.documentElement ||
+          target.tagName === "CANVAS" ||
+          Boolean(target.closest?.(".filequest-phaser-root"));
+        if (!ov && isGameTarget) e.preventDefault();
         return;
       }
       if (e.key === "Escape") {
+        // ModalShell's capture handler owns Escape when a modal is open; this is a fallback.
         if (ov) {
           e.preventDefault();
-          closeOverlay();
+          if (ov.kind === "search" && ov.child) closeSearchChild();
+          else closeOverlay();
         }
         return;
       }
@@ -300,7 +326,7 @@ export function WorldScreen({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [closeOverlay]);
+  }, [closeOverlay, closeSearchChild]);
 
   const objective = detail.region.isOverworld
     ? "Explore the campus. Step into a building to enter a region, or use the search terminal."
@@ -361,7 +387,7 @@ export function WorldScreen({
           <button
             type="button"
             className="px-btn px-btn-sm px-btn-primary"
-            onClick={() => setOverlay({ kind: "search" })}
+            onClick={() => setOverlay({ kind: "search", child: null })}
           >
             Use terminal
           </button>
@@ -401,6 +427,11 @@ export function WorldScreen({
       : activeObject.subtitle ?? "A point of interest."
     : "";
 
+  const searchChildFile =
+    overlay?.kind === "search" && overlay.child?.kind === "file" ? overlay.child : null;
+  const searchChildFolder =
+    overlay?.kind === "search" && overlay.child?.kind === "folder" ? overlay.child : null;
+
   return (
     <div className="relative h-full w-full overflow-hidden bg-deep text-parchment">
       {/* Phaser viewport — always mounted, panels overlay it. Zone changes are applied
@@ -438,7 +469,7 @@ export function WorldScreen({
         <button
           type="button"
           className="world-hud-btn"
-          onClick={() => setOverlay({ kind: "search" })}
+          onClick={() => setOverlay({ kind: "search", child: null })}
         >
           Search <span className="keycap">Tab</span>
         </button>
@@ -487,7 +518,7 @@ export function WorldScreen({
           <div className="pixel-frame pointer-events-auto px-4 py-3">
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
-                <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/55">
+                <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/75">
                   {activeObject.interactionType === "open_file"
                     ? "Book"
                     : activeObject.interactionType === "open_folder"
@@ -522,7 +553,7 @@ export function WorldScreen({
               <div className="mt-3 flex flex-wrap gap-2">
                 {promptPrimary()}
                 {activeObject.interactionType === "inspect" && (
-                  <span className="text-[18px] leading-tight text-ink/55">
+                  <span className="text-[18px] leading-tight text-ink/75">
                     Just a quiet detail of the world.
                   </span>
                 )}
@@ -534,23 +565,87 @@ export function WorldScreen({
 
       {/* Overlays */}
       {overlay?.kind === "search" && (
-        <ModalShell onBackdrop={closeOverlay}>
+        <ModalShell
+          label="Search the archive"
+          onBackdrop={overlay.child ? closeSearchChild : closeOverlay}
+          onEscape={overlay.child ? closeSearchChild : closeOverlay}
+        >
           <SearchPalette
             onClose={closeOverlay}
             notify={notify}
             onOpened={pushRecent}
-            onViewEntry={viewEntry}
+            onViewEntry={(entry) =>
+              setOverlay({
+                kind: "search",
+                child:
+                  entry.entryType === "folder"
+                    ? { kind: "folder", parentId: entry.id, folderName: entry.name }
+                    : { kind: "file", entryId: entry.id },
+              })
+            }
+          />
+        </ModalShell>
+      )}
+
+      {searchChildFile && (
+        <ModalShell
+          align="right"
+          showBackdrop={false}
+          label={`Preview ${searchChildFile.entryId}`}
+          onEscape={closeSearchChild}
+        >
+          <FilePreviewPanel
+            entryId={searchChildFile.entryId}
+            onClose={closeSearchChild}
+            notify={notify}
+            onOpened={pushRecent}
+            isFavourite={favourites.some((f) => f.id === searchChildFile.entryId)}
+            onToggleFavourite={toggleFavourite}
+            onBrowseFolder={(entry) =>
+              setOverlay({
+                kind: "search",
+                child: { kind: "folder", parentId: entry.id, folderName: entry.name },
+              })
+            }
+          />
+        </ModalShell>
+      )}
+
+      {searchChildFolder && (
+        <ModalShell
+          label="Folder browser"
+          onBackdrop={closeSearchChild}
+          onEscape={closeSearchChild}
+        >
+          <FolderBrowserPanel
+            key={`${searchChildFolder.parentId ?? "root"}:${searchChildFolder.folderName}`}
+            rootName={world.rootName}
+            startFolderId={searchChildFolder.parentId}
+            startFolderName={searchChildFolder.folderName}
+            onClose={closeSearchChild}
+            notify={notify}
+            onOpened={pushRecent}
+            recents={recent}
+            favourites={favourites}
+            onToggleFavourite={toggleFavourite}
           />
         </ModalShell>
       )}
 
       {overlay?.kind === "file" && (
-        <ModalShell align="right" showBackdrop={false}>
+        <ModalShell
+          align="right"
+          showBackdrop={false}
+          label="File preview"
+          onEscape={closeOverlay}
+        >
           <FilePreviewPanel
             entryId={overlay.entryId}
             onClose={closeOverlay}
             notify={notify}
             onOpened={pushRecent}
+            isFavourite={favourites.some((f) => f.id === overlay.entryId)}
+            onToggleFavourite={toggleFavourite}
             onBrowseFolder={(entry) =>
               setOverlay({ kind: "folder", parentId: entry.id, folderName: entry.name })
             }
@@ -559,7 +654,7 @@ export function WorldScreen({
       )}
 
       {overlay?.kind === "folder" && (
-        <ModalShell onBackdrop={closeOverlay}>
+        <ModalShell label="Folder browser" onBackdrop={closeOverlay} onEscape={closeOverlay}>
           <FolderBrowserPanel
             key={`${overlay.parentId ?? "root"}:${overlay.folderName}`}
             rootName={world.rootName}
@@ -568,19 +663,24 @@ export function WorldScreen({
             onClose={closeOverlay}
             notify={notify}
             onOpened={pushRecent}
+            recents={recent}
+            favourites={favourites}
+            onToggleFavourite={toggleFavourite}
           />
         </ModalShell>
       )}
 
       {overlay?.kind === "noticeboard" && (
-        <ModalShell onBackdrop={closeOverlay}>
+        <ModalShell label="Campus noticeboard" onBackdrop={closeOverlay} onEscape={closeOverlay}>
           <NoticeboardPanel
             world={world}
             recent={recent}
+            favourites={favourites}
             onClose={closeOverlay}
             notify={notify}
             onOpened={pushRecent}
             onViewEntry={viewEntry}
+            onToggleFavourite={toggleFavourite}
           />
         </ModalShell>
       )}

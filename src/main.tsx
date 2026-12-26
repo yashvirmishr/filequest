@@ -28,7 +28,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBoundaryStat
     return (
       <div className="screen-bg scanlines vignette flex h-full w-full items-center justify-center overflow-hidden p-6">
         <div className="fade-up pixel-frame w-full max-w-xl p-6 text-center">
-          <div className="font-pixel text-[8px] uppercase tracking-wider text-deep/60">
+          <div className="font-pixel text-[8px] uppercase tracking-wider text-deep/80">
             An unexpected rift
           </div>
           <h1 className="mt-2 font-pixel text-[18px] uppercase leading-relaxed text-ink">

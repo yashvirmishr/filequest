@@ -34,7 +34,7 @@ export const BUILDING_FRAMES: Record<string, number> = {
 export const OBJECT_FRAMES: Record<ObjectType, number> = {
   building: 0,
   portal: 5,
-  bookshelf: 0,
+  bookshelf: 1,
   cabinet: 1,
   book: 2,
   noticeboard: 3,

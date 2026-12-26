@@ -3,11 +3,29 @@
     "id": "terrain",
     "file": "assets/tiles/terrain.png",
     "category": "tiles",
-    "width": 208,
+    "width": 256,
     "height": 16,
     "frameWidth": 16,
     "frameHeight": 16,
-    "frames": 13,
+    "frames": 16,
+    "frameNames": [
+      "grass",
+      "grass_alt",
+      "path",
+      "path_alt",
+      "water",
+      "sand",
+      "plank_floor",
+      "stone_floor",
+      "wall",
+      "wall_window",
+      "doorway",
+      "carpet",
+      "void",
+      "grass_tufts",
+      "grass_pebbles",
+      "path_alt2"
+    ],
     "collision": {
       "shape": "none",
       "width": 0,
@@ -15,7 +33,36 @@
       "offsetX": 0,
       "offsetY": 0
     },
-    "source": "Kenney CC0 tiny-town tilemap_packed.png frames 0,2,40,48,72; Kenney CC0 micro-roguelike tilemap_colored reference frames 30,31 (water palette reference); frames 2,3 (path), 4 (water), 6 (plank floor), 9 (window wall), 10 (doorway), 11 (carpet), 12 (void) composed by tools/process_assets.mjs",
+    "source": "Kenney CC0 tiny-town tilemap_packed.png frames 0,2,40,48,72; Kenney CC0 micro-roguelike tilemap_colored reference frames 30,31 (water palette reference); frames 2,3,15 (path variants), 4 (water), 6 (plank floor), 9 (window wall), 10 (doorway), 11 (carpet), 12 (void), 13 (grass tufts), 14 (grass pebbles) composed by tools/process_assets.mjs from tiny-town palette",
+    "licence": "CC0-1.0"
+  },
+  {
+    "id": "water",
+    "file": "assets/sprites/water.png",
+    "category": "tiles",
+    "width": 64,
+    "height": 16,
+    "frameWidth": 16,
+    "frameHeight": 16,
+    "frames": 4,
+    "frameNames": [
+      "shimmer_0",
+      "shimmer_1",
+      "shimmer_2",
+      "shimmer_3"
+    ],
+    "animated": {
+      "frames": 4,
+      "fps": 5
+    },
+    "collision": {
+      "shape": "none",
+      "width": 0,
+      "height": 0,
+      "offsetX": 0,
+      "offsetY": 0
+    },
+    "source": "composed by tools/process_assets.mjs in FileQuest deep-water palette (same palette as terrain frame 4; micro-roguelike water frames 30,31 palette reference)",
     "licence": "CC0-1.0"
   },
   {
@@ -34,7 +81,25 @@
       "offsetX": 2,
       "offsetY": 14
     },
-    "source": "composed by tools/process_assets.mjs (4-direction top-down adventurer, right derived by horizontal flip of left; walk frames use leg bob)",
+    "frameNames": [
+      "down_idle",
+      "down_step_left",
+      "down_idle_2",
+      "down_step_right",
+      "left_idle",
+      "left_step_left",
+      "left_idle_2",
+      "left_step_right",
+      "right_idle",
+      "right_step_left",
+      "right_idle_2",
+      "right_step_right",
+      "up_idle",
+      "up_step_left",
+      "up_idle_2",
+      "up_step_right"
+    ],
+    "source": "composed by tools/process_assets.mjs (4-direction top-down adventurer, right derived by horizontal flip of left; walk frames use 1px arm swing + 2px leg stride and 1px body bob)",
     "licence": "CC0-1.0"
   },
   {
@@ -53,6 +118,14 @@
       "offsetX": 2,
       "offsetY": 20
     },
+    "frameNames": [
+      "observatory",
+      "laboratory",
+      "archive",
+      "district",
+      "garden",
+      "village"
+    ],
     "source": "composed by tools/process_assets.mjs in tiny-town palette (observatory, laboratory, archive, district, garden, village; olive/amber/stone pixel forms inspired by tiny-town building tiles 53-83)",
     "licence": "CC0-1.0"
   },
@@ -72,7 +145,23 @@
       "offsetX": 2,
       "offsetY": 5
     },
-    "source": "Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); frames 0,2,3,5,8,9,10,12,13 composed by tools/process_assets.mjs",
+    "frameNames": [
+      "building",
+      "cabinet",
+      "book",
+      "noticeboard",
+      "computer",
+      "portal",
+      "tree",
+      "bush",
+      "rock",
+      "lantern",
+      "fountain",
+      "sign",
+      "flower",
+      "bench"
+    ],
+    "source": "Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 71 (noticeboard), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); Kenney CC0 roguelike-rpg-pack roguelikeSheet_transparent.png frames 750 (rock), 543 (flower), 82 (bench); frames 0,2,5,9,10 composed by tools/process_assets.mjs",
     "licence": "CC0-1.0"
   }
 ]

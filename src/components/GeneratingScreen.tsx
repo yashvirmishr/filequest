@@ -71,14 +71,14 @@ export function GeneratingScreen({
                     key={region.id}
                     className="fade-up pixel-inset flex items-center gap-3 px-3 py-2"
                   >
-                    <span className="font-pixel text-[9px] text-ink/50">
+                    <span className="font-pixel text-[9px] text-ink/75">
                       {String(i + 1).padStart(2, "0")}
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="truncate font-pixel text-[10px] leading-relaxed text-ink">
                         {region.name}
                       </div>
-                      <div className="truncate text-[18px] leading-tight text-ink/65">
+                      <div className="truncate text-[18px] leading-tight text-ink/75">
                         {region.description}
                       </div>
                     </div>

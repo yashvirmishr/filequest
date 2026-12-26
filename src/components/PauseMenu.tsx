@@ -39,7 +39,7 @@ export function PauseMenu({
       eyebrow="Traveller's rest"
       onClose={onResume}
       footer={
-        <div className="text-[18px] text-ink/60">
+        <div className="text-[18px] text-ink/75">
           FileQuest only reads folder and file names. Your files are never changed.
         </div>
       }
@@ -67,8 +67,8 @@ export function PauseMenu({
               Clear index and change folder?
             </div>
             <p className="mt-1 text-[20px] leading-tight text-ink/85">
-              This wipes the local index and returns you to the title screen so you can
-              choose a different folder. Nothing on disk is touched.
+              This wipes the local index and takes you to the folder picker with your
+              previous folder filled in. Nothing on disk is touched.
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <button
@@ -92,7 +92,7 @@ export function PauseMenu({
         )}
 
         <div className="pixel-inset p-3">
-          <div className="font-pixel text-[9px] uppercase tracking-wider text-ink/60">
+          <div className="font-pixel text-[9px] uppercase tracking-wider text-ink/75">
             Controls
           </div>
           <div className="mt-2 space-y-1.5">

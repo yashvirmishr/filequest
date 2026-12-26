@@ -378,20 +378,22 @@ pub fn perform_scan(
         s.message = Some("Scanning folder...".to_string());
     });
 
+    let internal_abs = root.to_string_lossy().to_string();
     let result = db.with_connection_mut(|conn| -> Result<(ScanOutcome, u32), String> {
         let tx = conn
             .transaction()
             .map_err(|e| format!("Could not start scan transaction: {}", e))?;
         db::clear_all_conn(&tx)?;
-        let outcome = scan_into(&tx, &root, &root_abs, status, cancel)?;
+        let outcome = scan_into(&tx, &root, &internal_abs, status, cancel)?;
         let regions = world::generate_world_into(
             &tx,
-            &root_abs,
+            &internal_abs,
             &outcome.summary.root_name,
             outcome.root_entry_id,
         )?;
         tx.commit()
             .map_err(|e| format!("Could not save scan results: {}", e))?;
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
         Ok((outcome, regions))
     });
 
@@ -441,11 +443,12 @@ pub fn scan_root(
             return Err(e);
         }
     };
+    let internal_abs = root.to_string_lossy().to_string();
     let result = db.with_connection_mut(|conn| -> Result<ScanOutcome, String> {
         let tx = conn
             .transaction()
             .map_err(|e| format!("Could not start scan transaction: {}", e))?;
-        let outcome = scan_into(&tx, &root, &root_abs, status, cancel)?;
+        let outcome = scan_into(&tx, &root, &internal_abs, status, cancel)?;
         tx.commit()
             .map_err(|e| format!("Could not save scan results: {}", e))?;
         Ok(outcome)
