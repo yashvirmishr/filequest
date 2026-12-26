@@ -1,12 +1,23 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import type {
+  AiConfig,
+  AiStatus,
+  AssistantAnswer,
+  ContentHit,
+  ContentStatus,
+  DocumentInsight,
   FileMetadata,
+  FilePreview,
   FileQuestApi,
+  FileQuestApiV2,
   FsEntry,
+  PlayerState,
   RegionDetail,
+  RelatedFile,
   ScanStatus,
   ScanSummary,
+  VirtualCollection,
   WorldState,
 } from "../contracts/types";
 import { mockApi } from "./mockApi";
@@ -15,7 +26,9 @@ import { mockApi } from "./mockApi";
 export const isTauri: boolean =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-const tauriApi: FileQuestApi = {
+export type FileQuestApiFull = FileQuestApi & FileQuestApiV2;
+
+const tauriApi: FileQuestApiFull = {
   async select_root_directory(): Promise<string | null> {
     const selected = await open({
       directory: true,
@@ -74,10 +87,80 @@ const tauriApi: FileQuestApi = {
   get_last_root(): Promise<string | null> {
     return invoke<string | null>("get_last_root");
   },
+
+  // --- v0.2.0 intelligence commands ---
+
+  get_file_preview(entryId: number): Promise<FilePreview> {
+    return invoke<FilePreview>("get_file_preview", { entryId });
+  },
+
+  search_content(query: string, limit: number): Promise<ContentHit[]> {
+    return invoke<ContentHit[]>("search_content", { query, limit });
+  },
+
+  start_content_index(): Promise<void> {
+    return invoke<void>("start_content_index");
+  },
+
+  cancel_content_index(): Promise<void> {
+    return invoke<void>("cancel_content_index");
+  },
+
+  get_content_status(): Promise<ContentStatus> {
+    return invoke<ContentStatus>("get_content_status");
+  },
+
+  get_ai_status(): Promise<AiStatus> {
+    return invoke<AiStatus>("get_ai_status");
+  },
+
+  set_ai_config(config: AiConfig): Promise<AiStatus> {
+    return invoke<AiStatus>("set_ai_config", { config });
+  },
+
+  test_ai_connection(): Promise<AiStatus> {
+    return invoke<AiStatus>("test_ai_connection");
+  },
+
+  delete_ai_data(): Promise<void> {
+    return invoke<void>("delete_ai_data");
+  },
+
+  get_document_insight(entryId: number): Promise<DocumentInsight | null> {
+    return invoke<DocumentInsight | null>("get_document_insight", { entryId });
+  },
+
+  summarize_file(entryId: number): Promise<DocumentInsight> {
+    return invoke<DocumentInsight>("summarize_file", { entryId });
+  },
+
+  get_related_files(entryId: number, limit: number): Promise<RelatedFile[]> {
+    return invoke<RelatedFile[]>("get_related_files", { entryId, limit });
+  },
+
+  semantic_search(query: string, limit: number): Promise<ContentHit[]> {
+    return invoke<ContentHit[]>("semantic_search", { query, limit });
+  },
+
+  get_virtual_collections(): Promise<VirtualCollection[]> {
+    return invoke<VirtualCollection[]>("get_virtual_collections");
+  },
+
+  ask_assistant(question: string): Promise<AssistantAnswer> {
+    return invoke<AssistantAnswer>("ask_assistant", { question });
+  },
+
+  get_player_state(): Promise<PlayerState> {
+    return invoke<PlayerState>("get_player_state");
+  },
+
+  save_player_state(state: PlayerState): Promise<void> {
+    return invoke<void>("save_player_state", { state });
+  },
 };
 
 /**
  * The single API entry point used by the UI. In Tauri this invokes the Rust
  * backend; in a plain browser it delegates to the deterministic mock.
  */
-export const api: FileQuestApi = isTauri ? tauriApi : mockApi;
+export const api: FileQuestApiFull = isTauri ? tauriApi : mockApi;

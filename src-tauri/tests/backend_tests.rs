@@ -558,3 +558,4 @@ fn theme_detection_and_kind_classification() {
     assert_eq!(classify_kind("file", Some("rs")), "code");
     assert_eq!(classify_kind("file", Some("xyz")), "other");
 }
+

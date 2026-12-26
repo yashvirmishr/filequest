@@ -82,7 +82,11 @@ export type ObjectType =
   | "fountain"
   | "sign"
   | "flower"
-  | "bench";
+  | "bench"
+  | "npc"
+  | "study_desk"
+  | "shrine"
+  | "cabinet_virtual";
 
 export type InteractionType =
   | "enter_region"
@@ -91,6 +95,8 @@ export type InteractionType =
   | "open_folder"
   | "open_noticeboard"
   | "open_search"
+  | "open_assistant"
+  | "open_collection"
   | "inspect";
 
 export interface WorldObject {
@@ -111,6 +117,8 @@ export interface WorldObject {
   subtitle: string | null;
   /** Optional per-object variant/theme token for rendering. */
   variant: string | null;
+  /** For `open_collection` objects: the virtual collection they represent. */
+  collectionId?: number | null;
 }
 
 /** A region map: tiles stored row-major, width * height entries. */
@@ -184,6 +192,134 @@ export interface FileQuestApi {
   get_region(regionId: number): Promise<RegionDetail>;
   clear_index(): Promise<void>;
   get_last_root(): Promise<string | null>;
+}
+
+/* ------------------------------------------------------------------ */
+/* v0.2.0 enhancement additions (additive; existing commands unchanged) */
+/* ------------------------------------------------------------------ */
+
+/** Inline preview payload for a single file. */
+export interface FilePreview {
+  entryId: number;
+  kind: "text" | "image" | "pdf" | "docx" | "binary" | "too_large" | "error";
+  /** Extracted text snippet (text/code/pdf/docx). */
+  text: string | null;
+  truncated: boolean;
+  /** Data URL (base64) for image previews under the size cap. */
+  imageDataUrl: string | null;
+  message: string | null;
+}
+
+/** A content-search hit (FTS5 or semantic). */
+export interface ContentHit {
+  entry: FsEntry;
+  snippet: string;
+  score: number;
+  source: "content" | "name" | "semantic";
+}
+
+export type ContentState = "idle" | "indexing" | "done" | "error" | "cancelled";
+
+/** Live status of the document extraction / content index job. */
+export interface ContentStatus {
+  state: ContentState;
+  totalFiles: number;
+  indexedFiles: number;
+  skippedFiles: number;
+  failedFiles: number;
+  currentPath: string | null;
+  errors: string[];
+  message: string | null;
+}
+
+export type AiProviderId = "none" | "local" | "openai-compatible";
+
+export interface AiStatus {
+  enabled: boolean;
+  provider: AiProviderId;
+  endpoint: string | null;
+  model: string | null;
+  hasApiKey: boolean;
+  connected: boolean | null;
+  message: string | null;
+}
+
+/** Config sent from the UI. `apiKey` is write-only (never returned). */
+export interface AiConfig {
+  enabled: boolean;
+  provider: AiProviderId;
+  endpoint: string | null;
+  model: string | null;
+  apiKey: string | null;
+}
+
+/** Structured understanding of one document (deterministic + optional AI). */
+export interface DocumentInsight {
+  entryId: number;
+  summary: string | null;
+  subject: string | null;
+  docType: string | null;
+  topics: string[];
+  keyPoints: string[];
+  provider: string | null;
+  generatedAt: number | null;
+}
+
+export interface RelatedFile {
+  entry: FsEntry;
+  score: number;
+  reason: string;
+}
+
+export interface VirtualCollection {
+  id: number;
+  title: string;
+  description: string;
+  entryIds: number[];
+  model: string;
+  createdAt: number;
+}
+
+export interface AssistantSource {
+  entryId: number;
+  name: string;
+  relativePath: string;
+  snippet: string;
+}
+
+export interface AssistantAnswer {
+  answer: string;
+  sources: AssistantSource[];
+  usedAi: boolean;
+}
+
+/** Persisted player/world state (per-root). */
+export interface PlayerState {
+  regionId: number | null;
+  tileX: number | null;
+  tileY: number | null;
+  discoveredRegionIds: number[];
+}
+
+/** Additive v0.2.0 commands. All existing FileQuestApi methods stay unchanged. */
+export interface FileQuestApiV2 {
+  get_file_preview(entryId: number): Promise<FilePreview>;
+  search_content(query: string, limit: number): Promise<ContentHit[]>;
+  start_content_index(): Promise<void>;
+  cancel_content_index(): Promise<void>;
+  get_content_status(): Promise<ContentStatus>;
+  get_ai_status(): Promise<AiStatus>;
+  set_ai_config(config: AiConfig): Promise<AiStatus>;
+  test_ai_connection(): Promise<AiStatus>;
+  delete_ai_data(): Promise<void>;
+  get_document_insight(entryId: number): Promise<DocumentInsight | null>;
+  summarize_file(entryId: number): Promise<DocumentInsight>;
+  get_related_files(entryId: number, limit: number): Promise<RelatedFile[]>;
+  semantic_search(query: string, limit: number): Promise<ContentHit[]>;
+  get_virtual_collections(): Promise<VirtualCollection[]>;
+  ask_assistant(question: string): Promise<AssistantAnswer>;
+  get_player_state(): Promise<PlayerState>;
+  save_player_state(state: PlayerState): Promise<void>;
 }
 
 export type ScreenId =

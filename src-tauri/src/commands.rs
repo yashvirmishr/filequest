@@ -11,9 +11,13 @@ use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
+use crate::ai;
+use crate::content;
 use crate::db::Db;
 use crate::models::{
-    FileMetadata, FsEntry, RegionDetail, ScanStatus, ScanSummary, WorldState,
+    AiConfig, AiStatus, AssistantAnswer, ContentHit, ContentStatus, DocumentInsight, FileMetadata,
+    FilePreview, FsEntry, PlayerState, RegionDetail, RelatedFile, ScanStatus, ScanSummary,
+    VirtualCollection, WorldState,
 };
 use crate::scanner;
 use crate::world;
@@ -178,9 +182,31 @@ pub async fn scan_directory(
     });
 
     match handle.await {
-        Ok(result) => result,
+        Ok(Ok(summary)) => {
+            // Kick off content indexing in the background (never blocks the scan).
+            let _ = spawn_content_index(&state);
+            Ok(summary)
+        }
+        Ok(Err(e)) => Err(e),
         Err(e) => Err(format!("The scan task failed: {}", e)),
     }
+}
+
+/// Start the background content indexing job if none is running.
+fn spawn_content_index(state: &AppState) -> bool {
+    if state.content_running.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    state.content_cancel.store(false, Ordering::SeqCst);
+    let db_path = state.db.path().to_path_buf();
+    let status = state.content_status.clone();
+    let cancel = state.content_cancel.clone();
+    let running = state.content_running.clone();
+    std::thread::spawn(move || {
+        content::run_content_index(db_path, status, cancel);
+        running.store(false, Ordering::SeqCst);
+    });
+    true
 }
 
 #[tauri::command]
@@ -290,4 +316,132 @@ pub fn get_last_root(state: State<'_, AppState>) -> Result<Option<String>, Strin
                 .to_string_lossy()
                 .to_string()
         }))
+}
+
+// ------------------------------------------------------------------ v0.2.0 commands
+
+#[tauri::command]
+pub fn get_file_preview(
+    state: State<'_, AppState>,
+    entry_id: i64,
+) -> Result<FilePreview, String> {
+    let entry = state
+        .db
+        .get_entry(entry_id)?
+        .ok_or_else(|| "The selected entry was not found.".to_string())?;
+    Ok(content::build_preview(&entry))
+}
+
+#[tauri::command]
+pub fn search_content(
+    state: State<'_, AppState>,
+    query: String,
+    limit: u32,
+) -> Result<Vec<ContentHit>, String> {
+    state
+        .db
+        .with_connection_mut(|conn| content::search_content_conn(conn, &query, limit))
+}
+
+#[tauri::command]
+pub fn start_content_index(state: State<'_, AppState>) -> Result<(), String> {
+    let _ = spawn_content_index(&state);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_content_index(state: State<'_, AppState>) -> Result<(), String> {
+    state.content_cancel.store(true, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_content_status(state: State<'_, AppState>) -> Result<ContentStatus, String> {
+    state
+        .content_status
+        .lock()
+        .map(|s| s.clone())
+        .map_err(|_| "Content status is unavailable.".to_string())
+}
+
+#[tauri::command]
+pub fn get_ai_status(state: State<'_, AppState>) -> Result<AiStatus, String> {
+    ai::get_ai_status(&state.db)
+}
+
+#[tauri::command]
+pub fn set_ai_config(state: State<'_, AppState>, config: AiConfig) -> Result<AiStatus, String> {
+    ai::set_ai_config(&state.db, &config)
+}
+
+#[tauri::command]
+pub fn test_ai_connection(state: State<'_, AppState>) -> Result<AiStatus, String> {
+    ai::test_ai_connection(&state.db)
+}
+
+#[tauri::command]
+pub fn delete_ai_data(state: State<'_, AppState>) -> Result<(), String> {
+    ai::delete_ai_data(&state.db)
+}
+
+#[tauri::command]
+pub fn get_document_insight(
+    state: State<'_, AppState>,
+    entry_id: i64,
+) -> Result<Option<DocumentInsight>, String> {
+    ai::get_document_insight(&state.db, entry_id)
+}
+
+#[tauri::command]
+pub fn summarize_file(
+    state: State<'_, AppState>,
+    entry_id: i64,
+) -> Result<DocumentInsight, String> {
+    ai::summarize_file(&state.db, entry_id)
+}
+
+#[tauri::command]
+pub fn get_related_files(
+    state: State<'_, AppState>,
+    entry_id: i64,
+    limit: u32,
+) -> Result<Vec<RelatedFile>, String> {
+    ai::get_related_files(&state.db, entry_id, limit)
+}
+
+#[tauri::command]
+pub fn semantic_search(
+    state: State<'_, AppState>,
+    query: String,
+    limit: u32,
+) -> Result<Vec<ContentHit>, String> {
+    ai::semantic_search(&state.db, &query, limit)
+}
+
+#[tauri::command]
+pub fn get_virtual_collections(
+    state: State<'_, AppState>,
+) -> Result<Vec<VirtualCollection>, String> {
+    content::get_virtual_collections(&state.db)
+}
+
+#[tauri::command]
+pub fn ask_assistant(
+    state: State<'_, AppState>,
+    question: String,
+) -> Result<AssistantAnswer, String> {
+    ai::ask_assistant(&state.db, &question)
+}
+
+#[tauri::command]
+pub fn get_player_state(state: State<'_, AppState>) -> Result<PlayerState, String> {
+    crate::db::get_player_state_db(&state.db)
+}
+
+#[tauri::command]
+pub fn save_player_state(
+    app_state: State<'_, AppState>,
+    state: PlayerState,
+) -> Result<(), String> {
+    crate::db::save_player_state_db(&app_state.db, &state)
 }

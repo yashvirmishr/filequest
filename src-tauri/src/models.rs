@@ -96,6 +96,9 @@ pub struct WorldObject {
     pub interaction_type: String,
     pub subtitle: Option<String>,
     pub variant: Option<String>,
+    /// For `cabinet_virtual` overlay objects: the virtual collection id.
+    #[serde(default)]
+    pub collection_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -142,4 +145,155 @@ pub struct WorldState {
     pub regions: Vec<WorldRegion>,
     pub root_files: Vec<FsEntry>,
     pub seed: i64,
+}
+
+// ------------------------------------------------------------------ v0.2.0
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FilePreview {
+    pub entry_id: i64,
+    pub kind: String,
+    pub text: Option<String>,
+    pub truncated: bool,
+    pub image_data_url: Option<String>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentHit {
+    pub entry: FsEntry,
+    pub snippet: String,
+    pub score: f64,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ContentState {
+    Idle,
+    Indexing,
+    Done,
+    Error,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentStatus {
+    pub state: ContentState,
+    pub total_files: u32,
+    pub indexed_files: u32,
+    pub skipped_files: u32,
+    pub failed_files: u32,
+    pub current_path: Option<String>,
+    pub errors: Vec<String>,
+    pub message: Option<String>,
+}
+
+impl Default for ContentStatus {
+    fn default() -> Self {
+        ContentStatus {
+            state: ContentState::Idle,
+            total_files: 0,
+            indexed_files: 0,
+            skipped_files: 0,
+            failed_files: 0,
+            current_path: None,
+            errors: Vec::new(),
+            message: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiStatus {
+    pub enabled: bool,
+    pub provider: String,
+    pub endpoint: Option<String>,
+    pub model: Option<String>,
+    pub has_api_key: bool,
+    pub connected: Option<bool>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConfig {
+    pub enabled: bool,
+    pub provider: String,
+    pub endpoint: Option<String>,
+    pub model: Option<String>,
+    pub api_key: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentInsight {
+    pub entry_id: i64,
+    pub summary: Option<String>,
+    pub subject: Option<String>,
+    pub doc_type: Option<String>,
+    pub topics: Vec<String>,
+    pub key_points: Vec<String>,
+    pub provider: Option<String>,
+    pub generated_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RelatedFile {
+    pub entry: FsEntry,
+    pub score: f64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct VirtualCollection {
+    pub id: i64,
+    pub title: String,
+    pub description: String,
+    pub entry_ids: Vec<i64>,
+    pub model: String,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantSource {
+    pub entry_id: i64,
+    pub name: String,
+    pub relative_path: String,
+    pub snippet: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantAnswer {
+    pub answer: String,
+    pub sources: Vec<AssistantSource>,
+    pub used_ai: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerState {
+    pub region_id: Option<i64>,
+    pub tile_x: Option<i32>,
+    pub tile_y: Option<i32>,
+    pub discovered_region_ids: Vec<i64>,
+}
+
+impl Default for PlayerState {
+    fn default() -> Self {
+        PlayerState {
+            region_id: None,
+            tile_x: None,
+            tile_y: None,
+            discovered_region_ids: Vec::new(),
+        }
+    }
 }

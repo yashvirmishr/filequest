@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { FsEntry, WorldState } from "../contracts/types";
+import type { FsEntry, VirtualCollection, WorldState } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage, formatDate } from "../lib/format";
 import { EntryKindBadge } from "./KindBadge";
@@ -52,6 +52,8 @@ export function NoticeboardPanel({
   world,
   recent,
   favourites,
+  collections = [],
+  onOpenCollection,
   onClose,
   notify,
   onOpened,
@@ -61,6 +63,8 @@ export function NoticeboardPanel({
   world: WorldState;
   recent: FsEntry[];
   favourites: FsEntry[];
+  collections?: VirtualCollection[];
+  onOpenCollection?: (collectionId: number) => void;
   onClose: () => void;
   notify: Notify;
   onOpened?: (entry: FsEntry) => void;
@@ -152,6 +156,41 @@ export function NoticeboardPanel({
                     onOpen={() => void openEntry(entry)}
                     onView={() => onViewEntry(entry)}
                   />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {collections.length > 0 && (
+          <div>
+            <div className="mb-2 flex items-center gap-2">
+              <span className="kind-badge" style={{ background: "#3f6c8e", color: "#f4e4c1" }}>
+                AI
+              </span>
+              <h3 className="font-pixel text-[10px] uppercase text-ink">AI Collections</h3>
+            </div>
+            <div className="space-y-1.5">
+              {collections.map((collection) => (
+                <div
+                  key={collection.id}
+                  className="flex items-center gap-2.5 border-[3px] border-transparent bg-ink/[0.04] px-2.5 py-2 hover:border-ink/25 hover:bg-amber/15"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-pixel text-[10px] leading-relaxed text-ink">
+                      {collection.title}
+                    </div>
+                    <div className="line-clamp-2 text-[18px] leading-tight text-ink/75">
+                      {collection.description || `${collection.entryIds.length} files`}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="px-btn px-btn-xs px-btn-primary shrink-0"
+                    onClick={() => onOpenCollection?.(collection.id)}
+                  >
+                    Open
+                  </button>
                 </div>
               ))}
             </div>

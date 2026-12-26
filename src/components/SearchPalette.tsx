@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import type { FsEntry } from "../contracts/types";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import type { ContentHit, FsEntry } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage, formatDate } from "../lib/format";
 import { EntryKindBadge } from "./KindBadge";
@@ -8,20 +8,30 @@ import { ErrorBanner, type Notify } from "./Toasts";
 
 const SUGGESTIONS = ["ia", "revision", "pdf", "notes", "draft"];
 const INITIAL_VISIBLE = 50;
+const FETCH_LIMIT = 200;
+
+type SearchTab = "names" | "contents";
+
+interface ResultRow extends ContentHit {}
 
 export function SearchPalette({
   onClose,
   notify,
   onOpened,
   onViewEntry,
+  onRevealInWorld,
 }: {
   onClose: () => void;
   notify: Notify;
   onOpened?: (entry: FsEntry) => void;
   onViewEntry: (entry: FsEntry) => void;
+  onRevealInWorld?: (entryId: number) => void;
 }) {
   const [query, setQuery] = useState("");
-  const [allResults, setAllResults] = useState<FsEntry[]>([]);
+  const [tab, setTab] = useState<SearchTab>("names");
+  const [aiMode, setAiMode] = useState(false);
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [allResults, setAllResults] = useState<ResultRow[]>([]);
   const [showAll, setShowAll] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -35,6 +45,18 @@ export function SearchPalette({
 
   useEffect(() => {
     inputRef.current?.focus();
+    let alive = true;
+    api
+      .get_ai_status()
+      .then((st) => {
+        if (alive) setAiEnabled(st.enabled);
+      })
+      .catch(() => {
+        if (alive) setAiEnabled(false);
+      });
+    return () => {
+      alive = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -52,8 +74,22 @@ export function SearchPalette({
     const reqId = ++requestRef.current;
     let alive = true;
     const timer = setTimeout(() => {
-      api
-        .search_files(q, 200)
+      let promise: Promise<ResultRow[]>;
+      if (aiMode) {
+        promise = api.semantic_search(q, 50);
+      } else if (tab === "contents") {
+        promise = api.search_content(q, FETCH_LIMIT);
+      } else {
+        promise = api.search_files(q, FETCH_LIMIT).then((entries) =>
+          entries.map((entry) => ({
+            entry,
+            snippet: entry.relativePath || entry.name,
+            score: 0,
+            source: "name" as const,
+          })),
+        );
+      }
+      promise
         .then((res) => {
           if (!alive || reqId !== requestRef.current) return;
           setAllResults(res);
@@ -75,18 +111,24 @@ export function SearchPalette({
       clearTimeout(timer);
       requestRef.current++;
     };
-  }, [query, attempt]);
+  }, [query, tab, aiMode, attempt]);
 
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>(`[data-idx="${index}"]`);
     el?.scrollIntoView({ block: "nearest" });
   }, [index, showAll]);
 
+  const viewResult = (entry: FsEntry) => {
+    onRevealInWorld?.(entry.id);
+    onViewEntry(entry);
+  };
+
   const activate = async (entry: FsEntry) => {
     if (entry.entryType === "folder") {
-      onViewEntry(entry);
+      viewResult(entry);
       return;
     }
+    onRevealInWorld?.(entry.id);
     try {
       await api.open_file(entry.id);
       onOpened?.(entry);
@@ -96,7 +138,7 @@ export function SearchPalette({
     }
   };
 
-  const reveal = async (entry: FsEntry) => {
+  const revealInOs = async (entry: FsEntry) => {
     try {
       await api.reveal_file(entry.id);
       notify("info", `Revealed ${entry.name} in your file manager.`);
@@ -114,9 +156,14 @@ export function SearchPalette({
       if (visible.length > 0) setIndex((i) => (i - 1 + visible.length) % visible.length);
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const entry = visible[index];
-      if (entry) void activate(entry);
+      const row = visible[index];
+      if (row) void activate(row.entry);
     }
+  };
+
+  const switchTab = (next: SearchTab) => {
+    setTab(next);
+    setAiMode(false);
   };
 
   const trimmed = query.trim();
@@ -124,9 +171,52 @@ export function SearchPalette({
   return (
     <PanelFrame title="Search the archive" eyebrow="Search terminal" onClose={onClose}>
       <div className="space-y-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            className={`border-[3px] px-3 py-1.5 font-pixel text-[9px] uppercase leading-none ${
+              tab === "names" && !aiMode
+                ? "border-ink bg-amber text-deep"
+                : "border-ink/40 bg-ink/5 text-ink/85 hover:bg-amber/20"
+            }`}
+            onClick={() => switchTab("names")}
+          >
+            Names
+          </button>
+          <button
+            type="button"
+            className={`border-[3px] px-3 py-1.5 font-pixel text-[9px] uppercase leading-none ${
+              tab === "contents" && !aiMode
+                ? "border-ink bg-amber text-deep"
+                : "border-ink/40 bg-ink/5 text-ink/85 hover:bg-amber/20"
+            }`}
+            onClick={() => switchTab("contents")}
+          >
+            Contents
+          </button>
+          {aiEnabled && (
+            <button
+              type="button"
+              className={`ml-auto border-[3px] px-3 py-1.5 font-pixel text-[9px] uppercase leading-none ${
+                aiMode
+                  ? "border-ink bg-moss text-deep"
+                  : "border-ink/50 bg-ink/5 text-ink/85 hover:bg-moss/25"
+              }`}
+              onClick={() => {
+                setTab("contents");
+                setAiMode((v) => !v);
+                inputRef.current?.focus();
+              }}
+              title="Run AI semantic search"
+            >
+              AI Search
+            </button>
+          )}
+        </div>
+
         <div className="flex items-center gap-2">
           <span className="kind-badge" style={{ background: "#3f6c8e", color: "#f4e4c1" }}>
-            SRC
+            {aiMode ? "AI" : tab === "contents" ? "TXT" : "SRC"}
           </span>
           <input
             ref={inputRef}
@@ -138,7 +228,13 @@ export function SearchPalette({
               setShowAll(false);
             }}
             onKeyDown={onInputKeyDown}
-            placeholder="Search file and folder names..."
+            placeholder={
+              aiMode
+                ? "Ask semantically: e.g. 'experiments about acids'..."
+                : tab === "contents"
+                  ? "Search inside document text..."
+                  : "Search file and folder names..."
+            }
             aria-label="Search files"
             spellCheck={false}
             autoComplete="off"
@@ -168,22 +264,26 @@ export function SearchPalette({
         {loading && (
           <div className="flex items-center gap-2 font-pixel text-[9px] uppercase text-ink/75">
             <span className="blink-slow inline-block h-2.5 w-2.5 bg-amber" />
-            Searching the stacks...
+            {aiMode ? "Consulting the AI index..." : "Searching the stacks..."}
           </div>
         )}
 
         {!loading && !error && trimmed.length > 0 && allResults.length === 0 && (
           <div className="pixel-inset p-4 text-[21px] text-ink/75">
-            No files or folders match <span className="font-bold">“{trimmed}”</span>. Try a
-            shorter word, or browse everything from the Files panel.
+            No results for <span className="font-bold">“{trimmed}”</span> in{" "}
+            {aiMode ? "semantic search" : tab === "contents" ? "document contents" : "names"}.
+            {tab === "names" && !aiMode
+              ? " Try the Contents tab, or browse everything from the Files panel."
+              : ""}
           </div>
         )}
 
         {!loading && trimmed.length === 0 && (
           <div className="pixel-inset p-4 text-[21px] leading-tight text-ink/75">
-            Type part of a file or folder name. Use the arrow keys to pick a result,{" "}
-            <span className="font-bold">Enter</span> opens it with your system app, and{" "}
-            <span className="font-bold">View</span> inspects it here first.
+            {tab === "contents"
+              ? "Search inside documents. Results include snippets from file contents."
+              : "Type part of a file or folder name. Use the arrow keys to pick a result, Enter opens it with your system app, and View inspects it here first."}
+            {aiMode ? " AI semantic search is active." : ""}
           </div>
         )}
 
@@ -212,11 +312,12 @@ export function SearchPalette({
             role="listbox"
             aria-label="Search results"
           >
-            {visible.map((entry, i) => {
+            {visible.map((row, i) => {
+              const entry = row.entry;
               const active = i === index;
               return (
                 <div
-                  key={entry.id}
+                  key={`${row.source}-${entry.id}`}
                   data-idx={i}
                   role="option"
                   aria-selected={active}
@@ -229,20 +330,44 @@ export function SearchPalette({
                   onMouseEnter={() => setIndex(i)}
                   onClick={() => {
                     setIndex(i);
-                    onViewEntry(entry);
+                    viewResult(entry);
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      onViewEntry(entry);
+                      viewResult(entry);
                     }
                   }}
                 >
                   <EntryKindBadge entry={entry} />
                   <div className="min-w-0 flex-1">
-                    <div className="truncate font-pixel text-[10px] leading-relaxed text-ink">
-                      {entry.name}
+                    <div className="flex items-center gap-2">
+                      <span className="truncate font-pixel text-[10px] leading-relaxed text-ink">
+                        {entry.name}
+                      </span>
+                      <span
+                        className="shrink-0 border-2 border-ink/50 px-1.5 py-0.5 font-pixel text-[7px] uppercase leading-none text-ink"
+                        style={{
+                          background:
+                            row.source === "semantic"
+                              ? "#8fbf6a"
+                              : row.source === "content"
+                                ? "#7fb3d1"
+                                : "#e2cfa6",
+                        }}
+                      >
+                        {row.source === "semantic"
+                          ? "AI match"
+                          : row.source === "content"
+                            ? "Content"
+                            : "Name"}
+                      </span>
                     </div>
+                    {tab === "contents" || aiMode ? (
+                      <div className="mt-0.5 line-clamp-2 text-[18px] leading-tight text-ink/80">
+                        {highlightSnippet(row.snippet, trimmed)}
+                      </div>
+                    ) : null}
                     <div className="truncate text-[18px] leading-tight text-ink/75">
                       {entry.relativePath || entry.name}
                     </div>
@@ -268,7 +393,7 @@ export function SearchPalette({
                           className="px-btn px-btn-xs"
                           onClick={(e) => {
                             e.stopPropagation();
-                            void reveal(entry);
+                            void revealInOs(entry);
                           }}
                         >
                           Reveal
@@ -280,7 +405,7 @@ export function SearchPalette({
                       className="px-btn px-btn-xs"
                       onClick={(e) => {
                         e.stopPropagation();
-                        onViewEntry(entry);
+                        viewResult(entry);
                       }}
                     >
                       View
@@ -307,5 +432,27 @@ export function SearchPalette({
         </div>
       </div>
     </PanelFrame>
+  );
+}
+
+function highlightSnippet(text: string, query: string): ReactNode {
+  const trimmed = query.trim();
+  const clipped = text.length > 200 ? `${text.slice(0, 200)}...` : text;
+  if (!trimmed) return clipped;
+  const tokens = trimmed
+    .split(/\s+/)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .filter((t) => t.length > 0);
+  if (tokens.length === 0) return clipped;
+  const regex = new RegExp(`(${tokens.join("|")})`, "gi");
+  const parts = clipped.split(regex);
+  return parts.map((part, i) =>
+    regex.test(part) ? (
+      <mark key={i} className="bg-amber/70 px-0.5 text-deep">
+        {part}
+      </mark>
+    ) : (
+      <span key={i}>{part}</span>
+    ),
   );
 }

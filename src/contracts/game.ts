@@ -47,6 +47,11 @@ export const OBJECT_FRAMES: Record<ObjectType, number> = {
   sign: 11,
   flower: 12,
   bench: 13,
+  // v0.2.0 additions (objects.png has 18 frames = 288x16)
+  npc: 14,
+  study_desk: 15,
+  shrine: 16,
+  cabinet_virtual: 17,
 };
 
 export type ZoneKind = "overworld" | "region";
@@ -65,6 +70,7 @@ export type GameEvent =
   | { type: "exit_region" }
   | { type: "zone_changed"; zone: ZoneRef }
   | { type: "hotkey"; key: "search" | "map" | "pause" }
+  | { type: "player_moved"; tileX: number; tileY: number }
   | { type: "error"; message: string };
 
 /** Imperative handle React uses to drive the game. */
@@ -77,5 +83,9 @@ export interface GameController {
   getPlayerTile(): { x: number; y: number } | null;
   /** Pause/resume input (e.g. when a modal is open). */
   setInputEnabled(enabled: boolean): void;
+  /** Pulse/highlight the object linked to a filesystem entry. Returns false if not on this map. */
+  highlightEntry(entryId: number): boolean;
+  /** Remove any active highlight. */
+  clearHighlight(): void;
   destroy(): void;
 }

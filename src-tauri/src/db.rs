@@ -68,6 +68,73 @@ CREATE INDEX IF NOT EXISTS idx_obj_entry ON world_objects(linked_entry_id);
 CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 "#;
 
+const SCHEMA_V2: &str = r#"
+ALTER TABLE world_objects ADD COLUMN collection_id INTEGER;
+
+CREATE TABLE IF NOT EXISTS document_content (
+  entry_id INTEGER PRIMARY KEY REFERENCES filesystem_entries(id) ON DELETE CASCADE,
+  content_hash TEXT,
+  mime TEXT,
+  text TEXT,
+  char_count INTEGER,
+  file_size INTEGER,
+  modified_at INTEGER,
+  extracted_at INTEGER NOT NULL,
+  state TEXT NOT NULL DEFAULT 'ok'
+);
+
+CREATE TABLE IF NOT EXISTS document_chunks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  entry_id INTEGER NOT NULL REFERENCES filesystem_entries(id) ON DELETE CASCADE,
+  chunk_index INTEGER NOT NULL,
+  text TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_chunks_entry ON document_chunks(entry_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS document_chunks_fts USING fts5(
+  text,
+  content='document_chunks',
+  content_rowid='id',
+  tokenize='unicode61'
+);
+
+CREATE TRIGGER IF NOT EXISTS document_chunks_ai AFTER INSERT ON document_chunks BEGIN
+  INSERT INTO document_chunks_fts(rowid, text) VALUES (new.id, new.text);
+END;
+CREATE TRIGGER IF NOT EXISTS document_chunks_ad AFTER DELETE ON document_chunks BEGIN
+  INSERT INTO document_chunks_fts(document_chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+END;
+CREATE TRIGGER IF NOT EXISTS document_chunks_au AFTER UPDATE ON document_chunks BEGIN
+  INSERT INTO document_chunks_fts(document_chunks_fts, rowid, text) VALUES ('delete', old.id, old.text);
+  INSERT INTO document_chunks_fts(rowid, text) VALUES (new.id, new.text);
+END;
+
+CREATE TABLE IF NOT EXISTS document_classifications (
+  entry_id INTEGER PRIMARY KEY REFERENCES filesystem_entries(id) ON DELETE CASCADE,
+  doc_type TEXT,
+  subject TEXT,
+  topics_json TEXT,
+  summary TEXT,
+  key_points_json TEXT,
+  provider TEXT,
+  generated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS virtual_collections (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL,
+  model TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS virtual_collection_items (
+  collection_id INTEGER NOT NULL REFERENCES virtual_collections(id) ON DELETE CASCADE,
+  entry_id INTEGER NOT NULL REFERENCES filesystem_entries(id) ON DELETE CASCADE,
+  PRIMARY KEY (collection_id, entry_id)
+);
+"#;
+
 /// A new filesystem entry to be inserted by the scanner.
 #[derive(Debug, Clone)]
 pub struct NewEntry {
@@ -365,6 +432,11 @@ fn open_and_check(path: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
+/// Public wrapper so background jobs can migrate a connection they opened themselves.
+pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
+    migrate(conn)
+}
+
 fn migrate(conn: &Connection) -> Result<(), String> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
@@ -373,6 +445,12 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(SCHEMA_V1)
             .map_err(|e| format!("Could not create schema: {}", e))?;
         conn.pragma_update(None, "user_version", 1)
+            .map_err(|e| format!("Could not record schema version: {}", e))?;
+    }
+    if version < 2 {
+        conn.execute_batch(SCHEMA_V2)
+            .map_err(|e| format!("Could not create v2 schema: {}", e))?;
+        conn.pragma_update(None, "user_version", 2)
             .map_err(|e| format!("Could not record schema version: {}", e))?;
     }
     Ok(())
@@ -401,6 +479,8 @@ pub fn clear_all_conn(conn: &Connection) -> Result<(), String> {
         "DELETE FROM world_objects;
          DELETE FROM world_maps;
          DELETE FROM world_regions;
+         DELETE FROM document_classifications;
+         DELETE FROM virtual_collections;
          DELETE FROM filesystem_entries;
          DELETE FROM app_state;",
     )
@@ -676,11 +756,42 @@ pub fn insert_object_conn(
     subtitle: Option<&str>,
     variant: Option<&str>,
 ) -> Result<i64, String> {
+    insert_object_full_conn(
+        conn,
+        region_id,
+        linked_entry_id,
+        target_region_id,
+        object_type,
+        name,
+        position_x,
+        position_y,
+        interaction_type,
+        subtitle,
+        variant,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_object_full_conn(
+    conn: &Connection,
+    region_id: i64,
+    linked_entry_id: Option<i64>,
+    target_region_id: Option<i64>,
+    object_type: &str,
+    name: &str,
+    position_x: i32,
+    position_y: i32,
+    interaction_type: &str,
+    subtitle: Option<&str>,
+    variant: Option<&str>,
+    collection_id: Option<i64>,
+) -> Result<i64, String> {
     conn.execute(
         "INSERT INTO world_objects
             (region_id, linked_entry_id, target_region_id, object_type, name,
-             position_x, position_y, interaction_type, subtitle, variant)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+             position_x, position_y, interaction_type, subtitle, variant, collection_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
             region_id,
             linked_entry_id,
@@ -691,7 +802,8 @@ pub fn insert_object_conn(
             position_y,
             interaction_type,
             subtitle,
-            variant
+            variant,
+            collection_id
         ],
     )
     .map_err(|e| format!("Could not insert world object: {}", e))?;
@@ -738,7 +850,7 @@ pub fn get_objects_conn(conn: &Connection, region_id: i64) -> Result<Vec<WorldOb
     let mut stmt = conn
         .prepare(
             "SELECT id, region_id, linked_entry_id, target_region_id, object_type,
-                    name, position_x, position_y, interaction_type, subtitle, variant
+                    name, position_x, position_y, interaction_type, subtitle, variant, collection_id
              FROM world_objects WHERE region_id = ?1 ORDER BY id ASC",
         )
         .map_err(|e| format!("Could not prepare object query: {}", e))?;
@@ -756,6 +868,7 @@ pub fn get_objects_conn(conn: &Connection, region_id: i64) -> Result<Vec<WorldOb
                 interaction_type: row.get(8)?,
                 subtitle: row.get(9)?,
                 variant: row.get(10)?,
+                collection_id: row.get(11)?,
             })
         })
         .map_err(|e| format!("Could not read objects: {}", e))?;
@@ -764,6 +877,55 @@ pub fn get_objects_conn(conn: &Connection, region_id: i64) -> Result<Vec<WorldOb
         out.push(row.map_err(|e| format!("Could not read object row: {}", e))?);
     }
     Ok(out)
+}
+
+/// Read the persisted player state from app_state.
+pub fn get_player_state_db(db: &Db) -> Result<crate::models::PlayerState, String> {
+    let region_id = db
+        .get_state("player_region")?
+        .and_then(|v| v.parse::<i64>().ok());
+    let tile_x = db
+        .get_state("player_x")?
+        .and_then(|v| v.parse::<i32>().ok());
+    let tile_y = db
+        .get_state("player_y")?
+        .and_then(|v| v.parse::<i32>().ok());
+    let discovered_region_ids: Vec<i64> = db
+        .get_state("discovered_regions")?
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default();
+    Ok(crate::models::PlayerState {
+        region_id,
+        tile_x,
+        tile_y,
+        discovered_region_ids,
+    })
+}
+
+/// Persist the player state into app_state.
+pub fn save_player_state_db(
+    db: &Db,
+    player: &crate::models::PlayerState,
+) -> Result<(), String> {
+    db.set_state(
+        "player_region",
+        &player
+            .region_id
+            .map(|v| v.to_string())
+            .unwrap_or_default(),
+    )?;
+    db.set_state(
+        "player_x",
+        &player.tile_x.map(|v| v.to_string()).unwrap_or_default(),
+    )?;
+    db.set_state(
+        "player_y",
+        &player.tile_y.map(|v| v.to_string()).unwrap_or_default(),
+    )?;
+    let discovered = serde_json::to_string(&player.discovered_region_ids)
+        .map_err(|e| format!("Could not serialize discovered regions: {}", e))?;
+    db.set_state("discovered_regions", &discovered)?;
+    Ok(())
 }
 
 pub fn unix_ms() -> i64 {

@@ -92,6 +92,10 @@ export function PhaserGame({
       loadDetail: (d: RegionDetail) => withScene((scene) => scene.loadDetail(d)),
       setZone: (zone, d) => withScene((scene) => scene.setZone(zone, d)),
       getPlayerTile: () => holder.scene?.getPlayerTile() ?? null,
+      highlightEntry: (entryId: number) => holder.scene?.highlightEntry(entryId) ?? false,
+      clearHighlight: () => {
+        holder.scene?.clearHighlight();
+      },
       setInputEnabled: (enabled: boolean) => {
         inputEnabledRef.current = enabled;
         holder.scene?.setInputEnabled(enabled);

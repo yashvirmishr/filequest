@@ -7,17 +7,29 @@
  * that mirrors the backend's shape (overworld + interior regions with objects).
  */
 import type {
+  AiConfig,
+  AiStatus,
+  AssistantAnswer,
+  AssistantSource,
+  ContentHit,
+  ContentStatus,
+  DocumentInsight,
   EntryType,
   FileMetadata,
+  FilePreview,
   FileQuestApi,
+  FileQuestApiV2,
   FsEntry,
   InteractionType,
   ObjectType,
+  PlayerState,
   RegionDetail,
+  RelatedFile,
   ScanError,
   ScanState,
   ScanStatus,
   ScanSummary,
+  VirtualCollection,
   WorldMapData,
   WorldObject,
   WorldRegion,
@@ -80,6 +92,162 @@ let scanStatus: ScanStatus = {
 
 let scanTimer: ReturnType<typeof setInterval> | null = null;
 let pendingResolve: ((summary: ScanSummary) => void) | null = null;
+
+/* ---------------------------- v0.2.0 mock state --------------------------- */
+
+let aiConfig: AiConfig = {
+  enabled: false,
+  provider: "none",
+  endpoint: null,
+  model: null,
+  apiKey: null,
+};
+let aiHasKey = false;
+let aiConnected: boolean | null = null;
+let aiMessage: string | null = null;
+
+const insights = new Map<number, DocumentInsight>();
+let virtualCollections: VirtualCollection[] = [];
+let playerState: PlayerState = {
+  regionId: null,
+  tileX: null,
+  tileY: null,
+  discoveredRegionIds: [],
+};
+
+let contentStatus: ContentStatus = {
+  state: "idle",
+  totalFiles: 0,
+  indexedFiles: 0,
+  skippedFiles: 0,
+  failedFiles: 0,
+  currentPath: null,
+  errors: [],
+  message: null,
+};
+let contentTimer: ReturnType<typeof setInterval> | null = null;
+
+const TEXT_PREVIEW_EXT = new Set([
+  "txt",
+  "md",
+  "markdown",
+  "csv",
+  "json",
+  "log",
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "py",
+  "css",
+  "scss",
+  "html",
+  "xml",
+  "yml",
+  "yaml",
+  "toml",
+  "sql",
+  "sh",
+  "bat",
+  "ps1",
+  "c",
+  "cc",
+  "cpp",
+  "h",
+  "hpp",
+  "java",
+  "rs",
+  "go",
+  "rb",
+  "php",
+  "swift",
+  "kt",
+  "lua",
+  "dart",
+]);
+const IMAGE_PREVIEW_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"]);
+const STOP_WORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "what",
+  "which",
+  "have",
+  "been",
+  "this",
+  "that",
+  "from",
+  "about",
+  "find",
+  "documents",
+  "discuss",
+  "recently",
+  "working",
+  "sources",
+]);
+
+function currentAiStatus(): AiStatus {
+  const enabled = aiConfig.enabled && aiConfig.provider !== "none";
+  return {
+    enabled,
+    provider: aiConfig.provider,
+    endpoint: aiConfig.endpoint,
+    model: aiConfig.model,
+    hasApiKey: aiHasKey,
+    connected: aiConnected,
+    message: aiMessage,
+  };
+}
+
+function clearContentTimer(): void {
+  if (contentTimer != null) {
+    clearInterval(contentTimer);
+    contentTimer = null;
+  }
+}
+
+function resetContentStatus(): void {
+  clearContentTimer();
+  contentStatus = {
+    state: "idle",
+    totalFiles: 0,
+    indexedFiles: 0,
+    skippedFiles: 0,
+    failedFiles: 0,
+    currentPath: null,
+    errors: [],
+    message: null,
+  };
+}
+
+function mockDocumentText(entry: FsEntry): string {
+  const words = entry.name
+    .replace(/\.[^.]+$/, "")
+    .replace(/[_\-.]+/g, " ")
+    .trim();
+  return `# ${entry.name}\n\nPath: ${entry.relativePath}\n\nThis is a mock preview generated because FileQuest is running in browser mode. The document "${words}" contains study notes, data tables and reflections related to ${words.toLowerCase()}.\n\nKey ideas:\n- Overview of ${words}\n- Notes and worked examples\n- Questions for revision\n\n(End of mock preview.)`;
+}
+
+function mockSnippet(entry: FsEntry, query: string): string {
+  const words = entry.name
+    .replace(/\.[^.]+$/, "")
+    .replace(/[_\-.]+/g, " ")
+    .trim();
+  const base = `${words} — study notes and revision material covering ${words.toLowerCase()}.`;
+  const q = query.trim();
+  if (q && base.toLowerCase().includes(q.toLowerCase())) return base;
+  return `${base} Related to "${q}".`;
+}
+
+function tokenizeQuery(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 3 && !STOP_WORDS.has(t));
+}
 
 function buildTree(rootName: string): void {
   entries = [];
@@ -455,6 +623,11 @@ function buildOverworld(
     }),
   );
   objects.push(
+    makeObject(1, "npc", "Archivist Wren", 19, 12, "open_assistant", {
+      subtitle: "Keeper of the archive — ask about your files",
+    }),
+  );
+  objects.push(
     makeObject(1, "lantern", "Plaza Lantern", 16, 10, "inspect", {
       subtitle: "A warm lantern keeps the plaza glowing.",
     }),
@@ -789,7 +962,7 @@ function beginScan(rootName: string, rootPath: string): Promise<ScanSummary> {
 /* API implementation                                                          */
 /* -------------------------------------------------------------------------- */
 
-export const mockApi: FileQuestApi = {
+export const mockApi: FileQuestApi & FileQuestApiV2 = {
   async select_root_directory(): Promise<string | null> {
     return "C:/School";
   },
@@ -896,6 +1069,10 @@ export const mockApi: FileQuestApi = {
     childrenByParent = new Map();
     world = null;
     lastRoot = null;
+    insights.clear();
+    virtualCollections = [];
+    resetContentStatus();
+    playerState = { regionId: null, tileX: null, tileY: null, discoveredRegionIds: [] };
     scanStatus = {
       state: "idle",
       rootPath: null,
@@ -910,4 +1087,348 @@ export const mockApi: FileQuestApi = {
   async get_last_root(): Promise<string | null> {
     return lastRoot;
   },
+
+  // --- v0.2.0 intelligence commands (mock) ---
+
+  async get_file_preview(entryId: number): Promise<FilePreview> {
+    const entry = entryById.get(entryId);
+    if (!entry) {
+      return {
+        entryId,
+        kind: "error",
+        text: null,
+        truncated: false,
+        imageDataUrl: null,
+        message: "That file is no longer in the index.",
+      };
+    }
+    if (entry.entryType === "folder") {
+      return {
+        entryId,
+        kind: "error",
+        text: null,
+        truncated: false,
+        imageDataUrl: null,
+        message: "Folders cannot be previewed as files. Use the browser instead.",
+      };
+    }
+    const ext = (entry.extension ?? "").toLowerCase();
+    if (TEXT_PREVIEW_EXT.has(ext)) {
+      const full = mockDocumentText(entry);
+      const truncated = full.length > 8000;
+      return {
+        entryId,
+        kind: "text",
+        text: full.slice(0, 8000),
+        truncated,
+        imageDataUrl: null,
+        message: null,
+      };
+    }
+    if (IMAGE_PREVIEW_EXT.has(ext)) {
+      return {
+        entryId,
+        kind: "image",
+        text: null,
+        truncated: false,
+        imageDataUrl: null,
+        message: "Image previews are not available in browser mock mode.",
+      };
+    }
+    if ((entry.fileSize ?? 0) > 20_000_000) {
+      return {
+        entryId,
+        kind: "too_large",
+        text: null,
+        truncated: false,
+        imageDataUrl: null,
+        message: "This file is too large to preview here. Open it with your system app instead.",
+      };
+    }
+    return {
+      entryId,
+      kind: "binary",
+      text: null,
+      truncated: false,
+      imageDataUrl: null,
+      message: "No inline preview is available for this file type in browser mock mode.",
+    };
+  },
+
+  async search_content(query: string, limit: number): Promise<ContentHit[]> {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    const hits: ContentHit[] = [];
+    for (const entry of entries) {
+      if (entry.parentId == null || entry.entryType !== "file") continue;
+      const nameHit = entry.name.toLowerCase().includes(q);
+      const body = mockDocumentText(entry).toLowerCase();
+      if (nameHit || body.includes(q)) {
+        hits.push({
+          entry,
+          snippet: mockSnippet(entry, q),
+          score: nameHit ? 1 : 0.6,
+          source: "content",
+        });
+      }
+    }
+    hits.sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name));
+    return hits.slice(0, Math.max(0, limit));
+  },
+
+  async start_content_index(): Promise<void> {
+    clearContentTimer();
+    const files = entries.filter((e) => e.parentId != null && e.entryType === "file");
+    const total = files.length;
+    contentStatus = {
+      state: "indexing",
+      totalFiles: total,
+      indexedFiles: 0,
+      skippedFiles: 0,
+      failedFiles: 0,
+      currentPath: files[0]?.relativePath ?? null,
+      errors: [],
+      message: "Indexing document contents (mock)...",
+    };
+    if (total === 0) {
+      contentStatus = { ...contentStatus, state: "done", message: "No files to index." };
+      return;
+    }
+    const steps = 8;
+    let step = 0;
+    contentTimer = setInterval(() => {
+      step++;
+      const frac = Math.min(1, step / steps);
+      const indexed = Math.round(total * frac);
+      contentStatus = {
+        ...contentStatus,
+        indexedFiles: indexed,
+        currentPath: files[Math.min(total - 1, indexed - 1)]?.relativePath ?? null,
+      };
+      if (frac >= 1) {
+        clearContentTimer();
+        contentStatus = {
+          ...contentStatus,
+          state: "done",
+          indexedFiles: total,
+          currentPath: null,
+          message: `Indexed ${total} files (mock).`,
+        };
+      }
+    }, 120);
+  },
+
+  async cancel_content_index(): Promise<void> {
+    clearContentTimer();
+    if (contentStatus.state === "indexing") {
+      contentStatus = {
+        ...contentStatus,
+        state: "cancelled",
+        currentPath: null,
+        message: "Content indexing cancelled.",
+      };
+    }
+  },
+
+  async get_content_status(): Promise<ContentStatus> {
+    return { ...contentStatus, errors: [...contentStatus.errors] };
+  },
+
+  async get_ai_status(): Promise<AiStatus> {
+    return currentAiStatus();
+  },
+
+  async set_ai_config(config: AiConfig): Promise<AiStatus> {
+    aiConfig = { ...config };
+    if (config.apiKey != null) {
+      aiHasKey = config.apiKey.trim().length > 0;
+      aiConfig.apiKey = null;
+    }
+    if (aiConfig.provider === "local" && !aiConfig.endpoint) {
+      aiConfig.endpoint = "http://localhost:11434/v1";
+    }
+    if (aiConfig.provider === "none") aiConfig.enabled = false;
+    if (aiConfig.provider === "none") {
+      aiConfig.endpoint = null;
+      aiConfig.model = null;
+    }
+    aiConnected = null;
+    aiMessage = aiConfig.enabled
+      ? `AI enabled with the ${aiConfig.provider} provider (mock).`
+      : "AI features are disabled.";
+    return currentAiStatus();
+  },
+
+  async test_ai_connection(): Promise<AiStatus> {
+    if (!aiConfig.enabled || aiConfig.provider === "none") {
+      aiConnected = false;
+      aiMessage = "Enable an AI provider first.";
+      return currentAiStatus();
+    }
+    aiConnected = true;
+    aiMessage =
+      aiConfig.provider === "local"
+        ? "Connected to the mock local provider."
+        : "Mock connection succeeded (no network request was made).";
+    return currentAiStatus();
+  },
+
+  async delete_ai_data(): Promise<void> {
+    insights.clear();
+    virtualCollections = [];
+    resetContentStatus();
+    aiConnected = null;
+    aiMessage = "All AI-generated data was deleted.";
+  },
+
+  async get_document_insight(entryId: number): Promise<DocumentInsight | null> {
+    return insights.get(entryId) ?? null;
+  },
+
+  async summarize_file(entryId: number): Promise<DocumentInsight> {
+    if (!currentAiStatus().enabled) {
+      throw new Error("AI features are disabled. Enable them in AI Settings first.");
+    }
+    const entry = entryById.get(entryId);
+    if (!entry) throw new Error("That file is no longer in the index.");
+    const words = entry.name
+      .replace(/\.[^.]+$/, "")
+      .replace(/[_\-.]+/g, " ")
+      .trim();
+    const subject = entry.relativePath.split("/")[0] || world?.state.rootName || "General";
+    const ext = (entry.extension ?? "").toLowerCase();
+    const docType =
+      ext === "xlsx" || ext === "xls" || ext === "csv"
+        ? "spreadsheet"
+        : ext === "png" || ext === "jpg" || ext === "jpeg"
+          ? "image"
+          : ext === "md" || ext === "txt"
+            ? "notes"
+            : "document";
+    const insight: DocumentInsight = {
+      entryId,
+      summary: `Mock summary of ${entry.name}: notes on ${words.toLowerCase()} with key ideas, supporting details and revision points.`,
+      subject,
+      docType,
+      topics: words
+        .split(/\s+/)
+        .filter((w) => w.length > 2)
+        .slice(0, 4),
+      keyPoints: [
+        `Overview of ${words}`,
+        "Key details gathered from the document",
+        "Suggested next step: review and revise",
+      ],
+      provider: aiConfig.provider,
+      generatedAt: Date.now(),
+    };
+    insights.set(entryId, insight);
+    return insight;
+  },
+
+  async get_related_files(entryId: number, limit: number): Promise<RelatedFile[]> {
+    const entry = entryById.get(entryId);
+    if (!entry) return [];
+    const tokens = tokenizeQuery(
+      entry.name
+        .replace(/\.[^.]+$/, "")
+        .replace(/[_\-.]+/g, " "),
+    );
+    const out: RelatedFile[] = [];
+    for (const other of entries) {
+      if (other.id === entryId || other.parentId == null || other.entryType !== "file") continue;
+      const sameExt = other.extension && other.extension === entry.extension;
+      const sameFolder = other.parentId === entry.parentId;
+      const otherName = other.name.toLowerCase();
+      const tokenHit = tokens.some((t) => otherName.includes(t));
+      if (!sameExt && !sameFolder && !tokenHit) continue;
+      const score = (sameExt ? 0.4 : 0) + (sameFolder ? 0.3 : 0) + (tokenHit ? 0.3 : 0);
+      out.push({
+        entry: other,
+        score,
+        reason: tokenHit
+          ? "Shares a keyword in its name"
+          : sameFolder
+            ? "In the same folder"
+            : "Same file type",
+      });
+    }
+    out.sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name));
+    return out.slice(0, Math.max(0, limit));
+  },
+
+  async semantic_search(query: string, limit: number): Promise<ContentHit[]> {
+    if (!currentAiStatus().enabled) {
+      throw new Error("AI features are disabled. Enable them in AI Settings first.");
+    }
+    const tokens = tokenizeQuery(query);
+    if (tokens.length === 0) return [];
+    const hits: ContentHit[] = [];
+    for (const entry of entries) {
+      if (entry.parentId == null || entry.entryType !== "file") continue;
+      const haystack = `${entry.name} ${entry.relativePath} ${mockDocumentText(entry)}`.toLowerCase();
+      const matches = tokens.filter((t) => haystack.includes(t)).length;
+      if (matches === 0) continue;
+      hits.push({
+        entry,
+        snippet: mockSnippet(entry, query),
+        score: matches / tokens.length,
+        source: "semantic",
+      });
+    }
+    hits.sort((a, b) => b.score - a.score || a.entry.name.localeCompare(b.entry.name));
+    return hits.slice(0, Math.max(0, limit));
+  },
+
+  async get_virtual_collections(): Promise<VirtualCollection[]> {
+    return virtualCollections.map((c) => ({ ...c, entryIds: [...c.entryIds] }));
+  },
+
+  async ask_assistant(question: string): Promise<AssistantAnswer> {
+    const q = question.trim();
+    const tokens = tokenizeQuery(q);
+    const matched: FsEntry[] = [];
+    for (const entry of entries) {
+      if (entry.parentId == null || entry.entryType !== "file") continue;
+      const hay = `${entry.name} ${entry.relativePath}`.toLowerCase();
+      if (tokens.length === 0 || tokens.some((t) => hay.includes(t))) matched.push(entry);
+      if (matched.length >= 5) break;
+    }
+    const sources: AssistantSource[] = matched.slice(0, 5).map((entry) => ({
+      entryId: entry.id,
+      name: entry.name,
+      relativePath: entry.relativePath,
+      snippet: mockSnippet(entry, q),
+    }));
+    if (!currentAiStatus().enabled) {
+      return {
+        answer:
+          "AI features are currently disabled. Open AI Settings to enable them. In the meantime, these matching files from your archive may help.",
+        sources,
+        usedAi: false,
+      };
+    }
+    const answer =
+      sources.length > 0
+        ? `Here is what I found in your archive (mock ${aiConfig.provider} responder): ${sources
+            .map((s) => s.name)
+            .join(", ")} look most relevant to "${q}". Open a source below to preview it.`
+        : `I could not find matching files for "${q}" in the mock archive. Try asking about Mathematics, Chemistry, Psychology, English or Hindi.`;
+    return { answer, sources, usedAi: true };
+  },
+
+  async get_player_state(): Promise<PlayerState> {
+    return {
+      ...playerState,
+      discoveredRegionIds: [...playerState.discoveredRegionIds],
+    };
+  },
+
+  async save_player_state(state: PlayerState): Promise<void> {
+    playerState = {
+      ...state,
+      discoveredRegionIds: [...state.discoveredRegionIds],
+    };
+  },
 };
+

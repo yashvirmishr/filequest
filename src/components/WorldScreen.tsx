@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GameController, GameEvent, ZoneRef } from "../contracts/game";
-import type { FsEntry, RegionDetail, WorldObject, WorldState } from "../contracts/types";
+import type { FsEntry, RegionDetail, VirtualCollection, WorldObject, WorldState } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/format";
 import { addRecent, loadFavourites, loadRecents, toggleFavouriteEntry } from "../lib/storage";
 import { flavourForObject } from "../lib/worldTheme";
 import { PhaserGame } from "../game/PhaserGame";
+import { AiSettingsPanel } from "./AiSettingsPanel";
+import { AssistantPanel } from "./AssistantPanel";
 import { FilePreviewPanel } from "./FilePreviewPanel";
 import { FolderBrowserPanel } from "./FolderBrowserPanel";
 import { MapOverlay } from "./MapOverlay";
@@ -15,6 +17,7 @@ import { PauseMenu } from "./PauseMenu";
 import { SearchPalette } from "./SearchPalette";
 import { ThemeBadge } from "./ThemeBadge";
 import { type Notify } from "./Toasts";
+import { VirtualCollectionPanel } from "./VirtualCollectionPanel";
 
 type ChildOverlay =
   | { kind: "file"; entryId: number }
@@ -24,6 +27,9 @@ type Overlay =
   | { kind: "search"; child: ChildOverlay | null }
   | { kind: "map" }
   | { kind: "pause" }
+  | { kind: "ai" }
+  | { kind: "assistant" }
+  | { kind: "collection"; collectionId: number | null }
   | { kind: "file"; entryId: number }
   | { kind: "folder"; parentId: number | null; folderName: string }
   | { kind: "noticeboard" }
@@ -31,7 +37,8 @@ type Overlay =
 
 const LEGEND: Array<{ key: string; label: string }> = [
   { key: "WASD", label: "Move" },
-  { key: "E", label: "Interact" },
+  { key: "E", label: "Interact / Talk" },
+  { key: "NPC", label: "Archivist Wren" },
   { key: "Tab", label: "Search" },
   { key: "M", label: "Map" },
   { key: "Esc", label: "Menu" },
@@ -57,12 +64,16 @@ export function WorldScreen({
   const [activeObject, setActiveObject] = useState<WorldObject | null>(null);
   const [recent, setRecent] = useState<FsEntry[]>(() => loadRecents());
   const [favourites, setFavourites] = useState<FsEntry[]>(() => loadFavourites());
+  const [collections, setCollections] = useState<VirtualCollection[]>([]);
   const [travelling, setTravelling] = useState(false);
 
   const overlayRef = useRef<Overlay>(null);
   const detailRef = useRef<RegionDetail>(detail);
   const zoneRef = useRef<ZoneRef>(zone);
   const travellingRef = useRef(false);
+  const playerPosRef = useRef<{ tileX: number; tileY: number } | null>(null);
+  const discoveredRef = useRef<Set<number>>(new Set([world.overworld.region.id]));
+  const saveTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     overlayRef.current = overlay;
@@ -91,11 +102,39 @@ export function WorldScreen({
     setFavourites(toggleFavouriteEntry(entry));
   }, []);
 
-  const applyOverworld = useCallback(async () => {
+  const saveStateNow = useCallback(() => {
+    if (saveTimerRef.current != null) {
+      clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+    const pos = playerPosRef.current;
+    const state = {
+      regionId: zoneRef.current.regionId,
+      tileX: pos?.tileX ?? null,
+      tileY: pos?.tileY ?? null,
+      discoveredRegionIds: Array.from(discoveredRef.current),
+    };
+    void api.save_player_state(state).catch(() => {
+      /* persistence is best-effort */
+    });
+  }, []);
+
+  const scheduleSave = useCallback(() => {
+    if (saveTimerRef.current != null) clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      saveTimerRef.current = null;
+      saveStateNow();
+    }, 1000);
+  }, [saveStateNow]);
+
+  const applyOverworld = useCallback(async (keepOverlay = false) => {
     const overworld = world.overworld;
     const target: ZoneRef = { kind: "overworld", regionId: overworld.region.id };
-    setActiveObject(null);
-    setOverlay(null);
+    if (!keepOverlay) {
+      setActiveObject(null);
+      setOverlay(null);
+    }
+    discoveredRef.current.add(overworld.region.id);
     detailRef.current = overworld;
     zoneRef.current = target;
     controllerRef.current?.setZone(target, overworld);
@@ -116,19 +155,22 @@ export function WorldScreen({
   }, [applyOverworld]);
 
   const goToRegion = useCallback(
-    async (regionId: number) => {
+    async (regionId: number, keepOverlay = false) => {
       if (travellingRef.current) return;
       travellingRef.current = true;
       setTravelling(true);
       try {
         if (regionId === world.overworld.region.id) {
-          await applyOverworld();
+          await applyOverworld(keepOverlay);
           return;
         }
-        setActiveObject(null);
-        setOverlay(null);
+        if (!keepOverlay) {
+          setActiveObject(null);
+          setOverlay(null);
+        }
         const next = await api.get_region(regionId);
         const target: ZoneRef = { kind: "region", regionId };
+        discoveredRef.current.add(regionId);
         detailRef.current = next;
         zoneRef.current = target;
         controllerRef.current?.setZone(target, next);
@@ -188,6 +230,65 @@ export function WorldScreen({
     }
   }, []);
 
+  const revealInWorld = useCallback(
+    async (entryId: number) => {
+      const containsEntry = (d: RegionDetail) =>
+        d.files.some((f) => f.id === entryId) ||
+        d.objects.some((o) => o.linkedEntryId === entryId);
+      const highlight = () => controllerRef.current?.highlightEntry?.(entryId) ?? false;
+      try {
+        if (containsEntry(detailRef.current)) {
+          const ok = highlight();
+          notify(
+            "info",
+            ok
+              ? "Highlighted in the world."
+              : "This item is in the current region, but not placed on its map.",
+          );
+          return;
+        }
+        if (containsEntry(world.overworld)) {
+          if (detailRef.current.region.id !== world.overworld.region.id) {
+            await goToRegion(world.overworld.region.id, true);
+          }
+          const ok = highlight();
+          notify(
+            "info",
+            ok
+              ? "Highlighted at the campus."
+              : "This item lives at the campus — check the noticeboard or browser.",
+          );
+          return;
+        }
+        for (const region of world.regions) {
+          let regionDetail: RegionDetail;
+          try {
+            regionDetail = await api.get_region(region.id);
+          } catch {
+            continue;
+          }
+          if (containsEntry(regionDetail)) {
+            if (detailRef.current.region.id !== region.id) {
+              await goToRegion(region.id, true);
+            }
+            const ok = highlight();
+            notify(
+              "info",
+              ok
+                ? `Highlighted in ${region.name}.`
+                : `Travelled to ${region.name}. This item is not placed on its map.`,
+            );
+            return;
+          }
+        }
+        notify("info", "This item is not placed on any map yet. You can still preview it.");
+      } catch (err) {
+        notify("error", errorMessage(err));
+      }
+    },
+    [world, goToRegion, notify],
+  );
+
   const handleEvent = (ev: GameEvent) => {
     switch (ev.type) {
       case "ready":
@@ -216,6 +317,12 @@ export function WorldScreen({
           case "open_search":
             setOverlay({ kind: "search", child: null });
             break;
+          case "open_assistant":
+            setOverlay({ kind: "assistant" });
+            break;
+          case "open_collection":
+            setOverlay({ kind: "collection", collectionId: obj.collectionId ?? null });
+            break;
           case "inspect":
             notify("info", flavourForObject(obj));
             break;
@@ -235,6 +342,7 @@ export function WorldScreen({
         break;
       case "zone_changed": {
         setZone(ev.zone);
+        discoveredRef.current.add(ev.zone.regionId);
         // Our own setZone calls update zoneRef before switching, so this is only a
         // redundant echo of a transition we already applied.
         if (zoneRef.current.regionId === ev.zone.regionId) {
@@ -263,6 +371,12 @@ export function WorldScreen({
         else if (ev.key === "pause") setOverlay({ kind: "pause" });
         break;
       }
+      case "player_moved": {
+        playerPosRef.current = { tileX: ev.tileX, tileY: ev.tileY };
+        discoveredRef.current.add(zoneRef.current.regionId);
+        scheduleSave();
+        break;
+      }
       case "error":
         notify("error", ev.message);
         break;
@@ -276,6 +390,56 @@ export function WorldScreen({
   useEffect(() => {
     controllerRef.current?.setInputEnabled(overlay == null && !travelling);
   }, [overlay, travelling]);
+
+  // Restore the previously saved region (and discovered set) when the world loads.
+  useEffect(() => {
+    let alive = true;
+    api
+      .get_player_state()
+      .then(async (st) => {
+        if (!alive) return;
+        for (const id of st.discoveredRegionIds ?? []) discoveredRef.current.add(id);
+        if (st.tileX != null && st.tileY != null) {
+          playerPosRef.current = { tileX: st.tileX, tileY: st.tileY };
+        }
+        if (st.regionId != null && st.regionId !== zoneRef.current.regionId) {
+          const known =
+            st.regionId === world.overworld.region.id ||
+            world.regions.some((r) => r.id === st.regionId);
+          if (known) await goToRegion(st.regionId, true);
+        }
+      })
+      .catch(() => {
+        /* no saved state yet */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [goToRegion, world]);
+
+  // Persist player state on unmount.
+  useEffect(() => {
+    return () => {
+      saveStateNow();
+    };
+  }, [saveStateNow]);
+
+  // Refresh AI collections whenever the noticeboard is opened.
+  useEffect(() => {
+    if (overlay?.kind !== "noticeboard") return;
+    let alive = true;
+    api
+      .get_virtual_collections()
+      .then((list) => {
+        if (alive) setCollections(list);
+      })
+      .catch(() => {
+        /* collections are optional */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [overlay?.kind]);
 
   // Dismiss a stale interaction prompt once the player walks away from the object.
   useEffect(() => {
@@ -392,6 +556,28 @@ export function WorldScreen({
             Use terminal
           </button>
         );
+      case "open_assistant":
+        return (
+          <button
+            type="button"
+            className="px-btn px-btn-sm px-btn-primary"
+            onClick={() => setOverlay({ kind: "assistant" })}
+          >
+            Talk to {activeObject.name}
+          </button>
+        );
+      case "open_collection":
+        return (
+          <button
+            type="button"
+            className="px-btn px-btn-sm px-btn-primary"
+            onClick={() =>
+              setOverlay({ kind: "collection", collectionId: activeObject.collectionId ?? null })
+            }
+          >
+            Browse collection
+          </button>
+        );
       case "enter_region":
         return activeObject.targetRegionId != null ? (
           <button
@@ -492,6 +678,14 @@ export function WorldScreen({
         <button
           type="button"
           className="world-hud-btn"
+          onClick={() => setOverlay({ kind: "ai" })}
+          title="AI Settings"
+        >
+          AI
+        </button>
+        <button
+          type="button"
+          className="world-hud-btn"
           onClick={() => setOverlay({ kind: "pause" })}
         >
           Pause <span className="keycap">Esc</span>
@@ -574,6 +768,7 @@ export function WorldScreen({
             onClose={closeOverlay}
             notify={notify}
             onOpened={pushRecent}
+            onRevealInWorld={(entryId) => void revealInWorld(entryId)}
             onViewEntry={(entry) =>
               setOverlay({
                 kind: "search",
@@ -601,6 +796,9 @@ export function WorldScreen({
             onOpened={pushRecent}
             isFavourite={favourites.some((f) => f.id === searchChildFile.entryId)}
             onToggleFavourite={toggleFavourite}
+            onOpenEntry={(entryId) =>
+              setOverlay({ kind: "search", child: { kind: "file", entryId } })
+            }
             onBrowseFolder={(entry) =>
               setOverlay({
                 kind: "search",
@@ -646,6 +844,7 @@ export function WorldScreen({
             onOpened={pushRecent}
             isFavourite={favourites.some((f) => f.id === overlay.entryId)}
             onToggleFavourite={toggleFavourite}
+            onOpenEntry={(entryId) => setOverlay({ kind: "file", entryId })}
             onBrowseFolder={(entry) =>
               setOverlay({ kind: "folder", parentId: entry.id, folderName: entry.name })
             }
@@ -676,6 +875,10 @@ export function WorldScreen({
             world={world}
             recent={recent}
             favourites={favourites}
+            collections={collections}
+            onOpenCollection={(collectionId) =>
+              setOverlay({ kind: "collection", collectionId })
+            }
             onClose={closeOverlay}
             notify={notify}
             onOpened={pushRecent}
@@ -698,8 +901,44 @@ export function WorldScreen({
       )}
 
       {overlay?.kind === "pause" && (
-        <ModalShell onBackdrop={closeOverlay}>
-          <PauseMenu onResume={closeOverlay} onClear={onClearIndex} notify={notify} />
+        <ModalShell onBackdrop={closeOverlay} onEscape={closeOverlay} label="Paused">
+          <PauseMenu
+            onResume={closeOverlay}
+            onClear={onClearIndex}
+            onOpenAi={() => setOverlay({ kind: "ai" })}
+            notify={notify}
+          />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "ai" && (
+        <ModalShell label="AI Settings" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <AiSettingsPanel onClose={closeOverlay} notify={notify} />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "assistant" && (
+        <ModalShell label="Archivist Wren" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <AssistantPanel
+            onClose={closeOverlay}
+            notify={notify}
+            onOpenEntry={(entryId) => setOverlay({ kind: "file", entryId })}
+          />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "collection" && (
+        <ModalShell
+          label="Virtual collection"
+          onBackdrop={closeOverlay}
+          onEscape={closeOverlay}
+        >
+          <VirtualCollectionPanel
+            collectionId={overlay.collectionId}
+            onClose={closeOverlay}
+            notify={notify}
+            onOpened={pushRecent}
+          />
         </ModalShell>
       )}
     </div>

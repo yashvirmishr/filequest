@@ -5,7 +5,7 @@ import { type Notify } from "./Toasts";
 
 const CONTROLS: Array<{ key: string; action: string }> = [
   { key: "W A S D", action: "Move around" },
-  { key: "E", action: "Interact with what is nearby" },
+  { key: "E", action: "Interact / talk to NPCs" },
   { key: "Tab", action: "Search all files" },
   { key: "M", action: "Open the world map" },
   { key: "Esc", action: "Pause / close panels" },
@@ -14,10 +14,12 @@ const CONTROLS: Array<{ key: string; action: string }> = [
 export function PauseMenu({
   onResume,
   onClear,
+  onOpenAi,
   notify,
 }: {
   onResume: () => void;
   onClear: () => Promise<void>;
+  onOpenAi: () => void;
   notify: Notify;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -48,6 +50,9 @@ export function PauseMenu({
         <div className="flex flex-wrap gap-3">
           <button type="button" className="px-btn px-btn-primary" onClick={onResume}>
             Resume
+          </button>
+          <button type="button" className="px-btn" onClick={onOpenAi} disabled={clearing}>
+            AI Settings
           </button>
           {!confirming && (
             <button

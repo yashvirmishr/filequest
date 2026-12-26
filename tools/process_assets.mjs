@@ -1553,11 +1553,159 @@ function objBench() {
   return c.png;
 }
 
+function objNpcArchivist() {
+  // Small robed archivist facing down, holding a book. 16x16, transparent bg.
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  const robe = [112, 76, 144], robeL = [152, 112, 180], robeD = [78, 50, 108];
+  // hood / head
+  c.hline(5, 10, 0, O);
+  c.hline(6, 9, 0, robeL);
+  for (let y = 1; y <= 6; y++) {
+    c.set(4, y, O); c.set(11, y, O);
+    for (let x = 5; x <= 10; x++) {
+      let col = robe;
+      if (y <= 2 && x <= 8) col = robeL;
+      if (y >= 4 && x >= 6 && x <= 9) col = P.skin;
+      if (y === 4 && (x === 5 || x === 10)) col = robe;
+      c.set(x, y, col);
+    }
+  }
+  c.set(6, 5, O); c.set(9, 5, O); // eyes
+  c.set(7, 6, P.skinShade); c.set(8, 6, P.skinShade); // mouth
+  c.hline(5, 10, 7, O); // shoulder line
+  // robe body, flaring toward hem
+  for (let y = 8; y <= 14; y++) {
+    const xl = y >= 13 ? 3 : 4, xr = y >= 13 ? 12 : 11;
+    c.set(xl - 1, y, O); c.set(xr + 1, y, O);
+    for (let x = xl; x <= xr; x++) {
+      let col = robe;
+      if (x === xl || x === xl + 1) col = robeL;
+      if (x === xr || x === xr - 1) col = robeD;
+      c.set(x, y, col);
+    }
+  }
+  c.hline(3, 12, 15, O);
+  c.set(5, 15, robeD); c.set(10, 15, robeD);
+  // sleeves/hands holding book at chest
+  c.set(3, 10, O); c.set(3, 11, O); c.set(4, 10, robeL); c.set(4, 11, P.skin);
+  c.set(12, 10, O); c.set(12, 11, O); c.set(11, 10, robeD); c.set(11, 11, P.skin);
+  // book: gold cover, cream pages, ink outline
+  c.rect(6, 9, 5, 4, O);
+  c.rect(7, 10, 3, 2, P.gold);
+  c.hline(7, 9, 10, P.parchLit);
+  c.set(8, 10, P.amberDark); c.set(7, 11, P.amberLit);
+  return c.png;
+}
+
+function objStudyDesk() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  // desktop
+  c.rect(1, 5, 14, 4, O);
+  c.hline(2, 13, 6, P.woodLit);
+  c.hline(2, 13, 7, P.wood);
+  c.hline(2, 13, 8, P.woodDark);
+  // papers + quill on top
+  c.rect(3, 3, 6, 3, O);
+  c.rect(4, 4, 4, 1, P.parchLit);
+  c.set(4, 5, P.parchShade); c.set(6, 5, P.parchShade);
+  c.rect(9, 4, 4, 2, O);
+  c.hline(10, 11, 4, P.parchment);
+  c.hline(10, 11, 5, P.parchShade);
+  c.set(13, 4, P.amberLit); c.set(13, 3, P.amber);
+  // drawer front
+  c.rect(3, 9, 10, 4, O);
+  c.rect(4, 10, 8, 2, P.wood);
+  c.hline(4, 11, 10, P.woodLit);
+  c.set(5, 11, P.gold); c.set(10, 11, P.gold);
+  // legs
+  c.rect(2, 12, 2, 4, O); c.vline(2, 12, 15, P.woodDark);
+  c.rect(12, 12, 2, 4, O); c.vline(13, 12, 15, P.woodDark);
+  c.set(2, 15, [0, 0, 0], 0); c.set(13, 15, [0, 0, 0], 0);
+  return c.png;
+}
+
+function objShrine() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  // glowing amber orb / topic flame
+  for (let y = 1; y <= 7; y++) {
+    for (let x = 4; x <= 11; x++) {
+      const dx = (x - 7.5) / 3.6, dy = (y - 4.5) / 3.4;
+      const d = dx * dx + dy * dy;
+      if (d <= 1) {
+        let col = P.amber;
+        if (d > 0.78) col = O;
+        else if (d > 0.55) col = P.amberLit;
+        else col = P.gold;
+        if (x <= 7 && y <= 4) col = P.parchLit;
+        c.set(x, y, col);
+      }
+    }
+  }
+  // sparkles / glow pixels
+  c.set(3, 3, P.gold); c.set(12, 2, P.amberLit); c.set(2, 6, P.amber); c.set(13, 6, P.gold);
+  c.set(7, 0, P.amberLit); c.set(8, 0, P.gold);
+  // altar top slab
+  c.rect(3, 7, 10, 3, O);
+  c.hline(4, 11, 7, P.stoneLit);
+  c.hline(4, 11, 8, P.stone);
+  // stone pillar
+  c.rect(5, 10, 6, 3, O);
+  c.rect(6, 10, 4, 3, P.stone);
+  c.vline(6, 10, 12, P.stoneLit); c.vline(9, 10, 12, P.stoneDark);
+  // base
+  c.rect(2, 13, 12, 3, O);
+  c.hline(3, 12, 13, P.stoneLit);
+  c.hline(3, 12, 14, P.stone);
+  c.set(3, 13, P.gold); c.set(12, 13, P.amberLit);
+  return c.png;
+}
+
+function objVirtualCabinet() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  const frame = [64, 52, 100], frameL = [98, 82, 146], frameD = [44, 36, 74];
+  const cyan = [86, 204, 214], cyanL = [164, 242, 244], cyanD = [48, 144, 166];
+  // outer cabinet silhouette
+  c.rect(3, 0, 10, 15, O);
+  c.rect(4, 1, 8, 13, frame);
+  c.vline(4, 1, 13, frameL);
+  c.vline(11, 1, 13, frameD);
+  // shelf boards
+  for (const sy of [4, 8, 12]) {
+    c.hline(4, 11, sy, frameD);
+    c.hline(4, 11, sy + 1, O);
+  }
+  // glowing teal books on shelves
+  const books = [
+    [5, 2, 2, cyan], [8, 2, 2, cyanL], [10, 3, 1, cyanD],
+    [5, 6, 2, cyanL], [7, 6, 1, cyan], [9, 6, 2, cyanD],
+    [5, 10, 2, cyan], [8, 10, 1, cyanL], [9, 10, 2, cyan],
+    [5, 13, 2, cyanD], [8, 13, 2, cyan],
+  ];
+  for (const [bx, by, bh, col] of books) {
+    c.rect(bx, by, 1, bh, col);
+    c.set(bx, by, cyanL);
+  }
+  // central magic orb on top shelf
+  c.rect(6, 2, 2, 2, cyanL); c.set(6, 2, P.white);
+  // magical glow leaking outside cabinet
+  for (const [x, y, col] of [[2, 2, cyanL], [2, 7, cyan], [13, 5, cyanL], [13, 11, cyan], [1, 5, cyanD], [14, 9, cyanD], [7, 15, cyanL], [9, 15, cyan]]) {
+    c.set(x, y, col);
+  }
+  // feet
+  c.set(4, 14, O); c.set(11, 14, O);
+  c.set(4, 15, [0, 0, 0], 0); c.set(11, 15, [0, 0, 0], 0);
+  return c.png;
+}
+
 function buildObjects() {
   const tt = SRC.tinyTown;
   const td = SRC.tinyDungeon;
   const rpg = SRC.rpg;
-  const sheet = new Cv(14 * 16, 16);
+  const sheet = new Cv(18 * 16, 16);
   const place = (idx, png) => sheet.blitRaw(png, 0, 0, 16, 16, idx * 16, 0);
   const fromTile = (src, tileIdx, cols, margin = 0) => {
     const c = new Cv(16, 16);
@@ -1592,6 +1740,14 @@ function buildObjects() {
   place(12, fromTile(rpg, 543, RPG_COLS, 1));
   // 13 bench — roguelike RPG pack frame 82 (wooden bench)
   place(13, fromTile(rpg, 82, RPG_COLS, 1));
+  // 14 npc — the Archivist (composed robed character holding a book)
+  place(14, objNpcArchivist());
+  // 15 study_desk — composed wooden desk with papers
+  place(15, objStudyDesk());
+  // 16 shrine — composed glowing amber topic altar
+  place(16, objShrine());
+  // 17 cabinet_virtual — composed bookshelf with magical teal glow
+  place(17, objVirtualCabinet());
 
   return sheet.png;
 }
@@ -1662,14 +1818,14 @@ function buildManifest() {
       id: 'objects',
       file: 'assets/sprites/objects.png',
       category: 'object',
-      width: 224,
+      width: 288,
       height: 16,
       frameWidth: 16,
       frameHeight: 16,
-      frames: 14,
+      frames: 18,
       collision: { shape: 'box', width: 12, height: 10, offsetX: 2, offsetY: 5 },
-      frameNames: ['building', 'cabinet', 'book', 'noticeboard', 'computer', 'portal', 'tree', 'bush', 'rock', 'lantern', 'fountain', 'sign', 'flower', 'bench'],
-      source: 'Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 71 (noticeboard), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); Kenney CC0 roguelike-rpg-pack roguelikeSheet_transparent.png frames 750 (rock), 543 (flower), 82 (bench); frames 0,2,5,9,10 composed by tools/process_assets.mjs',
+      frameNames: ['building', 'cabinet', 'book', 'noticeboard', 'computer', 'portal', 'tree', 'bush', 'rock', 'lantern', 'fountain', 'sign', 'flower', 'bench', 'npc_archivist', 'study_desk', 'shrine', 'cabinet_virtual'],
+      source: 'Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 71 (noticeboard), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); Kenney CC0 roguelike-rpg-pack roguelikeSheet_transparent.png frames 750 (rock), 543 (flower), 82 (bench); frames 0,2,5,9,10,14,15,16,17 composed by tools/process_assets.mjs',
       licence: 'CC0-1.0',
     },
   ];
@@ -1891,7 +2047,7 @@ the final asset sheets under \`public/assets/\` using nearest-neighbour pixel op
 | \`public/assets/sprites/water.png\` | 4-frame 16×16 animated water shimmer composed programmatically in the same palette as terrain frame 4 (5 fps in \`manifest.json\`). |
 | \`public/assets/sprites/player.png\` | Original pixel adventurer composed programmatically; 4 directions (right derived by horizontal flip of left) × 4 walk frames (idle, step-left, idle, step-right). Walk frames now use a 1px arm swing, 2px leg stride and 1px body bob. |
 | \`public/assets/sprites/buildings.png\` | Six original 48×48 building sprites (observatory, laboratory, archive, district, garden, village) composed programmatically in the warm FileQuest palette, inspired by Tiny Town's building tiles. |
-| \`public/assets/sprites/objects.png\` | Tree, bush, noticeboard and sign from Tiny Town frames 4, 5, 71, 83; cabinet and computer terminal from Tiny Dungeon frames 75, 65; rock, flower and bench from the Kenney Roguelike/RPG Pack sheet frames 750, 543, 82; the remaining 5 objects composed programmatically. |
+| \`public/assets/sprites/objects.png\` | 18 frames: tree, bush, noticeboard and sign from Tiny Town frames 4, 5, 71, 83; cabinet and computer terminal from Tiny Dungeon frames 75, 65; rock, flower and bench from the Kenney Roguelike/RPG Pack sheet frames 750, 543, 82; frames 0, 2, 5, 9, 10 composed programmatically, plus v0.2 additions 14 npc_archivist (robed Archivist holding a book), 15 study_desk, 16 shrine (amber altar) and 17 cabinet_virtual (teal-glow AI collection shelf) composed programmatically. |
 | \`src-tauri/icons/*\` | Original FileQuest compass + "F" emblem drawn at 32×32 and upscaled nearest-neighbour to 128/256/512; \`icon.ico\` embeds the 256×256 PNG. |
 
 ## Licence
@@ -1912,7 +2068,7 @@ function verify() {
     { file: 'public/assets/sprites/water.png', w: 64, h: 16, fw: 16, fh: 16, frames: 4 },
     { file: 'public/assets/sprites/player.png', w: 64, h: 96, fw: 16, fh: 24, frames: 16 },
     { file: 'public/assets/sprites/buildings.png', w: 288, h: 48, fw: 48, fh: 48, frames: 6 },
-    { file: 'public/assets/sprites/objects.png', w: 224, h: 16, fw: 16, fh: 16, frames: 14 },
+    { file: 'public/assets/sprites/objects.png', w: 288, h: 16, fw: 16, fh: 16, frames: 18 },
     { file: 'src-tauri/icons/32x32.png', w: 32, h: 32, fw: 32, fh: 32, frames: 1 },
     { file: 'src-tauri/icons/128x128.png', w: 128, h: 128, fw: 128, fh: 128, frames: 1 },
     { file: 'src-tauri/icons/icon.png', w: 512, h: 512, fw: 512, fh: 512, frames: 1 },

@@ -1,7 +1,11 @@
 //! FileQuest backend crate.
 
+pub mod ai;
+pub mod chunk;
 pub mod commands;
+pub mod content;
 pub mod db;
+pub mod extract;
 pub mod models;
 pub mod scanner;
 pub mod world;
@@ -12,7 +16,7 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 use crate::db::Db;
-use crate::models::ScanStatus;
+use crate::models::{ContentStatus, ScanStatus};
 
 /// Shared application state managed by Tauri.
 pub struct AppState {
@@ -21,6 +25,10 @@ pub struct AppState {
     pub cancel_flag: Arc<AtomicBool>,
     /// True while a scan is running; guards against concurrent scans.
     pub scan_running: Arc<AtomicBool>,
+    /// Content indexing job state (v0.2.0).
+    pub content_status: Arc<Mutex<ContentStatus>>,
+    pub content_cancel: Arc<AtomicBool>,
+    pub content_running: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -30,6 +38,9 @@ impl AppState {
             scan_status: Arc::new(Mutex::new(ScanStatus::default())),
             cancel_flag: Arc::new(AtomicBool::new(false)),
             scan_running: Arc::new(AtomicBool::new(false)),
+            content_status: Arc::new(Mutex::new(ContentStatus::default())),
+            content_cancel: Arc::new(AtomicBool::new(false)),
+            content_running: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -59,6 +70,23 @@ pub fn run() {
             commands::get_region,
             commands::clear_index,
             commands::get_last_root,
+            commands::get_file_preview,
+            commands::search_content,
+            commands::start_content_index,
+            commands::cancel_content_index,
+            commands::get_content_status,
+            commands::get_ai_status,
+            commands::set_ai_config,
+            commands::test_ai_connection,
+            commands::delete_ai_data,
+            commands::get_document_insight,
+            commands::summarize_file,
+            commands::get_related_files,
+            commands::semantic_search,
+            commands::get_virtual_collections,
+            commands::ask_assistant,
+            commands::get_player_state,
+            commands::save_player_state,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileQuest");

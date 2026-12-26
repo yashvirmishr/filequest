@@ -31,6 +31,10 @@ export const BLOCKING_OBJECT_TYPES: ReadonlySet<ObjectType> = new Set<ObjectType
   "noticeboard",
   "computer",
   "fountain",
+  "npc",
+  "study_desk",
+  "shrine",
+  "cabinet_virtual",
 ]);
 
 export interface TilePoint {

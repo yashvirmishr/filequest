@@ -1,0 +1,282 @@
+//! v0.2.0 intelligence-backend tests. All fixtures live in std::env::temp_dir.
+
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use filequest_lib::db::Db;
+use filequest_lib::models::{ContentState, ContentStatus, ScanStatus};
+use filequest_lib::{ai, chunk, content, db, extract, scanner, world};
+
+struct TempDir {
+    path: PathBuf,
+}
+
+impl TempDir {
+    fn new(label: &str) -> TempDir {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!(
+            "filequest_v2_{}_{}_{}",
+            label,
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(&path).expect("create temp dir");
+        TempDir { path }
+    }
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn make_content_fixture() -> TempDir {
+    let root = TempDir::new("content");
+    let p = root.path();
+    fs::create_dir_all(p.join("Bio")).unwrap();
+    for i in 0..3 {
+        let body = format!(
+            "photosynthesis converts sunlight into chemical energy in plants. \
+             photosynthesis happens in chloroplasts and releases oxygen. \
+             Document number {} discusses photosynthesis and cellular respiration. {}",
+            i,
+            "photosynthesis ".repeat(20)
+        );
+        fs::write(p.join("Bio").join(format!("plant_{}.txt", i)), body).unwrap();
+    }
+    root
+}
+
+fn run_index(db: &Db) -> ContentStatus {
+    let status = Arc::new(Mutex::new(ContentStatus::default()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    content::run_content_index(db.path().to_path_buf(), status.clone(), cancel);
+    let s = status.lock().unwrap().clone();
+    s
+}
+
+fn scan_fixture(db: &Db, root: &Path) {
+    let status = Arc::new(Mutex::new(ScanStatus::default()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    scanner::perform_scan(db, &root.to_string_lossy(), &status, &cancel).unwrap();
+}
+
+#[test]
+fn extraction_and_chunking() {
+    let dir = TempDir::new("extract");
+    let txt = dir.path().join("a.txt");
+    fs::write(&txt, "Hello extraction world").unwrap();
+    let ex = extract::extract_text(&txt, "txt").unwrap();
+    assert_eq!(ex.mime, "text/plain");
+    assert!(ex.text.contains("Hello extraction"));
+    assert!(!ex.truncated);
+
+    let html = dir.path().join("a.html");
+    fs::write(&html, "<html><body><p>Tag <b>free</b> text</p></body></html>").unwrap();
+    let ex = extract::extract_text(&html, "html").unwrap();
+    assert!(ex.text.contains("Tag"));
+    assert!(!ex.text.contains("<b>"));
+
+    // Tiny docx fixture built with the zip crate.
+    let docx = dir.path().join("a.docx");
+    {
+        let file = fs::File::create(&docx).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("word/document.xml", options).unwrap();
+        zip.write_all(
+            b"<?xml version=\"1.0\"?><w:document><w:body><w:p><w:r><w:t>Docx text here</w:t></w:r></w:p></w:body></w:document>",
+        )
+        .unwrap();
+        zip.finish().unwrap();
+    }
+    let ex = extract::extract_text(&docx, "docx").unwrap();
+    assert!(ex.text.contains("Docx text here"));
+
+    let pdf = dir.path().join("a.pdf");
+    fs::write(&pdf, "%PDF-1.4").unwrap();
+    assert!(extract::extract_text(&pdf, "pdf").is_err());
+
+    // Chunker: multiple bounded chunks, overlap, cap.
+    let long = "This is a sentence about testing chunking. ".repeat(120);
+    let chunks = chunk::chunk_text(&long, 1000, 150);
+    assert!(chunks.len() > 1);
+    assert!(chunks.len() <= chunk::MAX_CHUNKS);
+    for c in &chunks {
+        assert!(c.len() <= 1150, "chunk too long: {}", c.len());
+    }
+    assert!(chunks[1].contains("chunking"));
+}
+
+#[test]
+fn content_index_fts_incremental_collections_and_overlay() {
+    let fixture = make_content_fixture();
+    let db_dir = TempDir::new("db_content");
+    let db = Db::open(db_dir.path().join("content.db")).unwrap();
+    scan_fixture(&db, fixture.path());
+
+    let status = run_index(&db);
+    assert_eq!(status.state, ContentState::Done);
+    assert_eq!(status.indexed_files, 3);
+    assert_eq!(status.skipped_files, 0);
+
+    let hits = db
+        .with_connection_mut(|conn| content::search_content_conn(conn, "photosynthesis", 10))
+        .unwrap();
+    assert_eq!(hits.len(), 3);
+    assert!(hits.iter().all(|h| h.source == "content"));
+    assert!(hits.iter().any(|h| !h.snippet.is_empty()));
+
+    // Incremental: unchanged files are skipped.
+    let status2 = run_index(&db);
+    assert_eq!(status2.state, ContentState::Done);
+    assert_eq!(status2.indexed_files, 0);
+    assert_eq!(status2.skipped_files, 3);
+
+    // Deterministic virtual collection.
+    let collections = content::get_virtual_collections(&db).unwrap();
+    assert!(!collections.is_empty());
+    let photo = collections
+        .iter()
+        .find(|c| c.title == "Topic: photosynthesis")
+        .expect("photosynthesis collection");
+    assert!(photo.entry_ids.len() >= 3);
+
+    // Overlay: Archivist npc + one cabinet_virtual per collection, idempotent.
+    let state = world::load_world_state(&db).unwrap().unwrap();
+    let npc: Vec<_> = state
+        .overworld
+        .objects
+        .iter()
+        .filter(|o| o.object_type == "npc")
+        .collect();
+    assert_eq!(npc.len(), 1);
+    assert_eq!(npc[0].name, "Archivist");
+    assert_eq!(npc[0].interaction_type, "open_assistant");
+    let cabinets: Vec<_> = state
+        .overworld
+        .objects
+        .iter()
+        .filter(|o| o.object_type == "cabinet_virtual")
+        .collect();
+    assert_eq!(cabinets.len(), collections.len());
+    assert!(cabinets
+        .iter()
+        .all(|c| c.interaction_type == "open_collection"));
+    assert!(cabinets
+        .iter()
+        .any(|c| c.collection_id == Some(photo.id)));
+    let snapshot: Vec<(i64, i32, i32)> = state
+        .overworld
+        .objects
+        .iter()
+        .filter(|o| o.object_type == "npc" || o.object_type == "cabinet_virtual")
+        .map(|o| (o.id, o.position_x, o.position_y))
+        .collect();
+    let base_snapshot: Vec<(String, i32, i32)> = state
+        .overworld
+        .objects
+        .iter()
+        .filter(|o| o.object_type != "npc" && o.object_type != "cabinet_virtual")
+        .map(|o| (o.name.clone(), o.position_x, o.position_y))
+        .collect();
+
+    world::sync_overlay_db(&db).unwrap();
+    let state2 = world::load_world_state(&db).unwrap().unwrap();
+    let snapshot2: Vec<(i64, i32, i32)> = state2
+        .overworld
+        .objects
+        .iter()
+        .filter(|o| o.object_type == "npc" || o.object_type == "cabinet_virtual")
+        .map(|o| (o.id, o.position_x, o.position_y))
+        .collect();
+    assert_eq!(snapshot, snapshot2);
+    let base_snapshot2: Vec<(String, i32, i32)> = state2
+        .overworld
+        .objects
+        .iter()
+        .filter(|o| o.object_type != "npc" && o.object_type != "cabinet_virtual")
+        .map(|o| (o.name.clone(), o.position_x, o.position_y))
+        .collect();
+    assert_eq!(base_snapshot, base_snapshot2);
+
+    // Overlay tiles are walkable and overlay objects do not overlap each other.
+    let mut positions = std::collections::HashSet::new();
+    for o in state2
+        .overworld
+        .objects
+        .iter()
+        .filter(|o| o.object_type == "npc" || o.object_type == "cabinet_virtual")
+    {
+        assert!(positions.insert((o.position_x, o.position_y)));
+        let t = state2.overworld.map.tile_data
+            [(o.position_y * state2.overworld.map.width + o.position_x) as usize];
+        assert!(!matches!(t, 4 | 8 | 9 | 12));
+    }
+
+    // File preview works and content insight is stored deterministically.
+    let file_hit = &hits[0];
+    let preview = content::build_preview(&file_hit.entry);
+    assert_eq!(preview.kind, "text");
+    assert!(preview.text.unwrap().contains("photosynthesis"));
+    let insight = ai::get_document_insight(&db, file_hit.entry.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(insight.subject.as_deref(), Some("Bio"));
+    assert!(insight.topics.contains(&"photosynthesis".to_string()));
+}
+
+#[test]
+fn ai_noop_flow_and_player_state_roundtrip() {
+    let fixture = make_content_fixture();
+    let db_dir = TempDir::new("db_ai");
+    let db = Db::open(db_dir.path().join("ai.db")).unwrap();
+    scan_fixture(&db, fixture.path());
+
+    let status = ai::get_ai_status(&db).unwrap();
+    assert!(!status.enabled);
+    assert_eq!(status.provider, "none");
+    assert!(status.connected.is_none());
+
+    let entry = db.search("plant_0", 10).unwrap().remove(0);
+    assert!(ai::summarize_file(&db, entry.id).is_err());
+    assert!(ai::ask_assistant(&db, "What is photosynthesis?").is_err());
+
+    let tested = ai::test_ai_connection(&db).unwrap();
+    assert_eq!(tested.connected, Some(false));
+
+    let cfg = filequest_lib::models::AiConfig {
+        enabled: false,
+        provider: "none".to_string(),
+        endpoint: None,
+        model: None,
+        api_key: None,
+    };
+    let after = ai::set_ai_config(&db, &cfg).unwrap();
+    assert!(!after.enabled);
+    assert_eq!(after.provider, "none");
+
+    // Player state round-trip.
+    let initial = db::get_player_state_db(&db).unwrap();
+    assert!(initial.region_id.is_none());
+    assert!(initial.discovered_region_ids.is_empty());
+    let saved = filequest_lib::models::PlayerState {
+        region_id: Some(42),
+        tile_x: Some(20),
+        tile_y: Some(14),
+        discovered_region_ids: vec![1, 2, 3],
+    };
+    db::save_player_state_db(&db, &saved).unwrap();
+    assert_eq!(db::get_player_state_db(&db).unwrap(), saved);
+}

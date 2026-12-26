@@ -43,6 +43,15 @@ const PLAYER_BODY_WIDTH = 12;
 const PLAYER_BODY_HEIGHT = 10;
 const PLAYER_FRAME_WIDTH = 16;
 const PLAYER_FRAME_HEIGHT = 24;
+const ENABLE_REGION_AMBIENT = true;
+
+/** Sensible existing frame to use if the object sheet lacks the new 14..17 frames. */
+const OBJECT_FALLBACK_FRAMES: Partial<Record<WorldObject["objectType"], number>> = {
+  npc: 12,
+  study_desk: 1,
+  shrine: 3,
+  cabinet_virtual: 1,
+};
 
 const DIR_ANIM = {
   down: "player-walk-down",
@@ -94,6 +103,12 @@ export class WorldScene extends Phaser.Scene {
   private marker!: Phaser.GameObjects.Text;
   private interactionLabel!: Phaser.GameObjects.Text;
   private currentTarget: WorldObject | null = null;
+  private highlightRing!: Phaser.GameObjects.Ellipse;
+  private highlightLabel!: Phaser.GameObjects.Text;
+  private highlightTarget: WorldObject | null = null;
+  private ambientTweens: Phaser.Tweens.Tween[] = [];
+  private ambientOverlay: Phaser.GameObjects.Rectangle | null = null;
+  private lastEmittedTile: { x: number; y: number } | null = null;
   private frameCache: Map<string, Set<string>> = new Map();
   private keyBindings: Array<{ event: string; handler: (event: KeyboardEvent) => void }> = [];
   private transitioning = false;
@@ -152,6 +167,26 @@ export class WorldScene extends Phaser.Scene {
       })
       .setOrigin(0.5, 1)
       .setDepth(1_000_001)
+      .setVisible(false);
+
+    // --- highlightEntry marker (ring + label) ---
+    this.highlightRing = this.add
+      .ellipse(0, 0, 20, 12, 0x000000, 0)
+      .setStrokeStyle(1, 0xffe066, 1)
+      .setDepth(999_998)
+      .setVisible(false);
+
+    this.highlightLabel = this.add
+      .text(0, 0, "", {
+        fontFamily: "VT323, monospace",
+        fontSize: "7px",
+        color: "#ffe066",
+        stroke: "#2b1d2a",
+        strokeThickness: 2,
+        align: "center",
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(1_000_002)
       .setVisible(false);
 
     // --- Camera ---
@@ -308,6 +343,39 @@ export class WorldScene extends Phaser.Scene {
     return { x: p.x, y: p.y };
   }
 
+  highlightEntry(entryId: number): boolean {
+    if (!this.detail) return false;
+    const obj = this.detail.objects.find((o) => o.linkedEntryId === entryId);
+    if (!obj) return false;
+    this.highlightTarget = obj;
+    const center = this.objectCenter(obj);
+    const markerPos = this.markerPosition(obj);
+    this.highlightRing.setPosition(center.x, center.y).setVisible(true);
+    this.highlightLabel
+      .setText(obj.name)
+      .setPosition(markerPos.x, markerPos.y - 19)
+      .setVisible(true);
+
+    const cam = this.cameras.main;
+    cam.stopFollow();
+    cam.pan(center.x, center.y, 350, "Sine.easeInOut", true);
+    this.time.delayedCall(380, () => {
+      if (this.player && this.scene.isActive()) {
+        this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+      }
+    });
+    return true;
+  }
+
+  clearHighlight(): void {
+    this.highlightTarget = null;
+    if (this.highlightRing) this.highlightRing.setVisible(false);
+    if (this.highlightLabel) this.highlightLabel.setVisible(false);
+    if (this.player && this.scene.isActive()) {
+      this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Map construction
   // ---------------------------------------------------------------------------
@@ -402,6 +470,14 @@ export class WorldScene extends Phaser.Scene {
     this.interactionLabel.setVisible(false);
 
     if (zoneChanged) {
+      this.highlightTarget = null;
+      this.highlightRing?.setVisible(false);
+      this.highlightLabel?.setVisible(false);
+    }
+    this.lastEmittedTile = null;
+    this.buildAmbientOverlay(detail);
+
+    if (zoneChanged) {
       this.emit({
         type: "zone_changed",
         zone: this.zone,
@@ -422,6 +498,14 @@ export class WorldScene extends Phaser.Scene {
       this.tilemap.destroy();
       this.tilemap = null;
     }
+    for (const tween of this.ambientTweens) {
+      tween.stop();
+    }
+    this.ambientTweens = [];
+    if (this.ambientOverlay) {
+      this.ambientOverlay.destroy();
+      this.ambientOverlay = null;
+    }
     for (const sprite of this.objectSprites) {
       sprite.destroy();
     }
@@ -429,6 +513,18 @@ export class WorldScene extends Phaser.Scene {
     if (this.solids) {
       this.solids.clear(true, true);
     }
+  }
+
+  private buildAmbientOverlay(detail: RegionDetail): void {
+    if (!ENABLE_REGION_AMBIENT) return;
+    const mapW = detail.map.width * TILE_SIZE;
+    const mapH = detail.map.height * TILE_SIZE;
+    if (mapW <= 0 || mapH <= 0) return;
+    const hue = ((detail.region.accentHue % 360) + 360) % 360;
+    const rgb = Phaser.Display.Color.HSVToRGB(hue / 360, 0.6, 1);
+    this.ambientOverlay = this.add
+      .rectangle(mapW / 2, mapH / 2, mapW, mapH, rgb.color, 0.06)
+      .setDepth(1000);
   }
 
   private buildTilemap(detail: RegionDetail): void {
@@ -481,10 +577,9 @@ export class WorldScene extends Phaser.Scene {
           .setDepth((obj.positionY + 1) * TILE_SIZE - 2);
         this.objectSprites.push(sprite);
       } else {
-        const frame = this.safeFrame(
-          ASSET_KEYS.objects,
-          OBJECT_FRAMES[obj.objectType] ?? 0,
-        );
+        const desiredFrame = OBJECT_FRAMES[obj.objectType] ?? 0;
+        const fallbackFrame = OBJECT_FALLBACK_FRAMES[obj.objectType] ?? 0;
+        const frame = this.safeFrame(ASSET_KEYS.objects, desiredFrame, fallbackFrame);
         const x = (obj.positionX + 0.5) * TILE_SIZE;
         const y = (obj.positionY + 1) * TILE_SIZE;
         const sprite = this.add
@@ -492,6 +587,31 @@ export class WorldScene extends Phaser.Scene {
           .setOrigin(0.5, 1)
           .setDepth(y - 1);
         this.objectSprites.push(sprite);
+
+        // Cheap ambient motion for the new interactive object types.
+        if (obj.objectType === "npc") {
+          this.ambientTweens.push(
+            this.tweens.add({
+              targets: sprite,
+              y: y - 1,
+              duration: 700,
+              yoyo: true,
+              repeat: -1,
+              ease: "Sine.easeInOut",
+            }),
+          );
+        } else if (obj.objectType === "cabinet_virtual") {
+          this.ambientTweens.push(
+            this.tweens.add({
+              targets: sprite,
+              alpha: 0.75,
+              duration: 900,
+              yoyo: true,
+              repeat: -1,
+              ease: "Sine.easeInOut",
+            }),
+          );
+        }
       }
 
       // Static collision boxes for solid footprints.
@@ -525,7 +645,7 @@ export class WorldScene extends Phaser.Scene {
     return BUILDING_FRAMES.generic ?? 0;
   }
 
-  private safeFrame(key: string, frame: number): number {
+  private safeFrame(key: string, frame: number, fallback = 0): number {
     let available = this.frameCache.get(key);
     if (!available) {
       available = new Set<string>();
@@ -536,7 +656,9 @@ export class WorldScene extends Phaser.Scene {
       }
       this.frameCache.set(key, available);
     }
-    return available.has(String(frame)) ? frame : 0;
+    if (available.has(String(frame))) return frame;
+    if (available.has(String(fallback))) return fallback;
+    return 0;
   }
 
   // ---------------------------------------------------------------------------
@@ -608,6 +730,17 @@ export class WorldScene extends Phaser.Scene {
     // Depth sort by feet Y so the player walks behind/in front of objects.
     this.player.setDepth(this.player.y);
 
+    // Emit player_moved only when the player's tile actually changes.
+    const playerTile = this.getPlayerTilePoint();
+    if (
+      !this.lastEmittedTile ||
+      this.lastEmittedTile.x !== playerTile.x ||
+      this.lastEmittedTile.y !== playerTile.y
+    ) {
+      this.lastEmittedTile = { x: playerTile.x, y: playerTile.y };
+      this.emit({ type: "player_moved", tileX: playerTile.x, tileY: playerTile.y });
+    }
+
     // Animation + facing.
     if (vx !== 0 || vy !== 0) {
       const moving = this.directionFromVelocity(vx, vy);
@@ -645,6 +778,26 @@ export class WorldScene extends Phaser.Scene {
       if (this.marker) this.marker.setVisible(false);
       if (this.interactionLabel) this.interactionLabel.setVisible(false);
     }
+
+    // Pulsing highlight marker from highlightEntry().
+    if (this.highlightTarget) {
+      const center = this.objectCenter(this.highlightTarget);
+      const pulse = Math.sin(time / 160);
+      this.highlightRing.setPosition(center.x, center.y);
+      this.highlightRing.setScale(1 + 0.12 * pulse);
+      this.highlightRing.setAlpha(0.6 + 0.35 * pulse);
+      this.highlightRing.setVisible(true);
+      const mp = this.markerPosition(this.highlightTarget);
+      this.highlightLabel.setPosition(mp.x, mp.y - 19).setVisible(true);
+    }
+  }
+
+  private objectCenter(obj: WorldObject): { x: number; y: number } {
+    // positionX/positionY is the entrance tile for buildings, the tile otherwise.
+    return {
+      x: (obj.positionX + 0.5) * TILE_SIZE,
+      y: (obj.positionY + 0.5) * TILE_SIZE,
+    };
   }
 
   private directionFromVelocity(vx: number, vy: number): DirectionName {

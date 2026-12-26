@@ -133,11 +133,11 @@
     "id": "objects",
     "file": "assets/sprites/objects.png",
     "category": "object",
-    "width": 224,
+    "width": 288,
     "height": 16,
     "frameWidth": 16,
     "frameHeight": 16,
-    "frames": 14,
+    "frames": 18,
     "collision": {
       "shape": "box",
       "width": 12,
@@ -159,9 +159,13 @@
       "fountain",
       "sign",
       "flower",
-      "bench"
+      "bench",
+      "npc_archivist",
+      "study_desk",
+      "shrine",
+      "cabinet_virtual"
     ],
-    "source": "Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 71 (noticeboard), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); Kenney CC0 roguelike-rpg-pack roguelikeSheet_transparent.png frames 750 (rock), 543 (flower), 82 (bench); frames 0,2,5,9,10 composed by tools/process_assets.mjs",
+    "source": "Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 71 (noticeboard), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); Kenney CC0 roguelike-rpg-pack roguelikeSheet_transparent.png frames 750 (rock), 543 (flower), 82 (bench); frames 0,2,5,9,10,14,15,16,17 composed by tools/process_assets.mjs",
     "licence": "CC0-1.0"
   }
 ]

@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::db::{
     self, Db,
@@ -832,6 +832,145 @@ pub fn build_region_detail(db: &Db, region: &WorldRegion) -> Result<RegionDetail
     })
 }
 
+// ------------------------------------------------------------------ v0.2 overlay
+
+fn overlay_candidates() -> Vec<(i32, i32)> {
+    let mut out = Vec::new();
+    // Around the plaza, close to the fountain and noticeboard.
+    for y in [12, 13, 15, 16, 11, 17] {
+        for x in [18, 19, 17, 20, 16, 21, 15, 22, 23, 24] {
+            out.push((x, y));
+        }
+    }
+    // Fallback: scan the plaza and nearby walkable tiles.
+    for y in 10..=18 {
+        for x in 14..=25 {
+            out.push((x, y));
+        }
+    }
+    out
+}
+
+/// Sync the dynamic world overlay (Archivist npc + virtual collection
+/// cabinets) on the overworld. Idempotent: existing overlay objects are only
+/// replaced when the collection set changed; non-overlay objects are never
+/// touched or moved.
+pub fn sync_overlay_conn(conn: &Connection) -> Result<(), String> {
+    let overworld = match conn
+        .query_row(
+            "SELECT id, map_id FROM world_regions WHERE is_overworld = 1 ORDER BY id ASC LIMIT 1",
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .map_err(|e| format!("Could not load overworld: {}", e))?
+    {
+        Some(v) => v,
+        None => return Ok(()),
+    };
+    let (overworld_id, map_id) = overworld;
+
+    let collections = crate::content::list_virtual_collections_conn(conn)?;
+    let objects = db::get_objects_conn(conn, overworld_id)?;
+    let existing_overlay: Vec<_> = objects
+        .iter()
+        .filter(|o| o.object_type == "npc" || o.object_type == "cabinet_virtual")
+        .collect();
+    let existing_npc = existing_overlay.iter().find(|o| o.object_type == "npc").is_some();
+    let existing_cabs: Vec<Option<i64>> = existing_overlay
+        .iter()
+        .filter(|o| o.object_type == "cabinet_virtual")
+        .map(|o| o.collection_id)
+        .collect();
+    let desired_ids: Vec<Option<i64>> = collections.iter().map(|c| Some(c.id)).collect();
+    if existing_npc && existing_cabs == desired_ids {
+        return Ok(()); // already in sync (idempotent)
+    }
+
+    let map = db::get_map_conn(conn, map_id)?;
+    let walkable = |x: i32, y: i32| -> bool {
+        match &map {
+            Some(m) if x >= 0 && y >= 0 && x < m.width && y < m.height => {
+                let t = m.tile_data[(y * m.width + x) as usize];
+                !matches!(t, TILE_WATER | TILE_WALL | TILE_WALL_WINDOW | TILE_VOID)
+            }
+            _ => false,
+        }
+    };
+    let mut occupied: HashSet<(i32, i32)> = objects
+        .iter()
+        .filter(|o| !(o.object_type == "npc" || o.object_type == "cabinet_virtual"))
+        .map(|o| (o.position_x, o.position_y))
+        .collect();
+    let mut candidates: Vec<(i32, i32)> = overlay_candidates()
+        .into_iter()
+        .filter(|(x, y)| walkable(*x, *y) && !occupied.contains(&(*x, *y)))
+        .collect();
+    // De-duplicate while preserving order.
+    let mut seen = HashSet::new();
+    candidates.retain(|c| seen.insert(*c));
+    let mut next_pos = |occupied: &mut HashSet<(i32, i32)>| -> Option<(i32, i32)> {
+        while let Some(pos) = candidates.first().copied() {
+            candidates.remove(0);
+            if !occupied.contains(&pos) {
+                occupied.insert(pos);
+                return Some(pos);
+            }
+        }
+        None
+    };
+
+    // Delete old overlay objects only.
+    conn.execute(
+        "DELETE FROM world_objects WHERE region_id = ?1 AND object_type IN ('npc','cabinet_virtual')",
+        rusqlite::params![overworld_id],
+    )
+    .map_err(|e| format!("Could not clear old overlay: {}", e))?;
+
+    // Archivist NPC.
+    if let Some((nx, ny)) = next_pos(&mut occupied) {
+        db::insert_object_full_conn(
+            conn,
+            overworld_id,
+            None,
+            None,
+            "npc",
+            "Archivist",
+            nx,
+            ny,
+            "open_assistant",
+            Some("Ask about your library"),
+            None,
+            None,
+        )?;
+    }
+    // One cabinet_virtual per collection (max 6).
+    for coll in collections.iter().take(6) {
+        if let Some((cx, cy)) = next_pos(&mut occupied) {
+            db::insert_object_full_conn(
+                conn,
+                overworld_id,
+                None,
+                None,
+                "cabinet_virtual",
+                &coll.title,
+                cx,
+                cy,
+                "open_collection",
+                Some(&coll.description),
+                Some("virtual"),
+                Some(coll.id),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Sync the overlay using the shared DB handle (no-op if unchanged).
+pub fn sync_overlay_db(db: &Db) -> Result<(), String> {
+    db.with_connection_mut(|conn| sync_overlay_conn(conn))
+}
+
 /// Load the persisted world from SQLite. Returns `None` when no root is indexed.
 pub fn load_world_state(db: &Db) -> Result<Option<WorldState>, String> {
     let root_path = match db.get_state("root_path")? {
@@ -842,6 +981,7 @@ pub fn load_world_state(db: &Db) -> Result<Option<WorldState>, String> {
         Some(id) => id,
         None => return Ok(None),
     };
+    let _ = sync_overlay_db(db);
     let overworld_row = match db.get_overworld_region()? {
         Some(r) => r,
         None => return Ok(None),

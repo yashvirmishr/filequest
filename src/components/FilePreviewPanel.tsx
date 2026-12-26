@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { FileMetadata, FsEntry } from "../contracts/types";
+import type { DocumentInsight, FileMetadata, FilePreview, FsEntry, RelatedFile } from "../contracts/types";
 import { api } from "../lib/api";
 import {
   displayExtension,
@@ -10,9 +10,11 @@ import {
   kindForEntry,
   kindFromApi,
 } from "../lib/format";
-import { KindBadge } from "./KindBadge";
+import { EntryKindBadge, KindBadge } from "./KindBadge";
 import { PanelFrame } from "./PanelFrame";
 import { ErrorBanner, LoadingRow, type Notify } from "./Toasts";
+
+const PREVIEW_CHAR_LIMIT = 8000;
 
 export function FilePreviewPanel({
   entryId,
@@ -22,6 +24,7 @@ export function FilePreviewPanel({
   onBrowseFolder,
   isFavourite = false,
   onToggleFavourite,
+  onOpenEntry,
 }: {
   entryId: number;
   onClose: () => void;
@@ -30,12 +33,29 @@ export function FilePreviewPanel({
   onBrowseFolder?: (entry: FsEntry) => void;
   isFavourite?: boolean;
   onToggleFavourite?: (entry: FsEntry) => void;
+  onOpenEntry?: (entryId: number) => void;
 }) {
+  const [activeId, setActiveId] = useState(entryId);
+  const [localFav, setLocalFav] = useState(false);
   const [meta, setMeta] = useState<FileMetadata | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState<"open" | "reveal" | "copy" | null>(null);
+
+  const [preview, setPreview] = useState<FilePreview | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+
+  const [insight, setInsight] = useState<DocumentInsight | null>(null);
+  const [insightLoading, setInsightLoading] = useState(false);
+  const [related, setRelated] = useState<RelatedFile[]>([]);
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [summarising, setSummarising] = useState(false);
+
+  useEffect(() => {
+    setActiveId(entryId);
+    setLocalFav(false);
+  }, [entryId]);
 
   useEffect(() => {
     let alive = true;
@@ -43,14 +63,12 @@ export function FilePreviewPanel({
     setError(null);
     setMeta(null);
     api
-      .get_file_metadata(entryId)
+      .get_file_metadata(activeId)
       .then((m) => {
-        if (!alive) return;
-        setMeta(m);
+        if (alive) setMeta(m);
       })
       .catch((err) => {
-        if (!alive) return;
-        setError(errorMessage(err));
+        if (alive) setError(errorMessage(err));
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -58,13 +76,90 @@ export function FilePreviewPanel({
     return () => {
       alive = false;
     };
-  }, [entryId, attempt]);
+  }, [activeId, attempt]);
+
+  useEffect(() => {
+    let alive = true;
+    setPreviewLoading(true);
+    setPreview(null);
+    api
+      .get_file_preview(activeId)
+      .then((p) => {
+        if (alive) setPreview(p);
+      })
+      .catch((err) => {
+        if (alive) {
+          setPreview({
+            entryId: activeId,
+            kind: "error",
+            text: null,
+            truncated: false,
+            imageDataUrl: null,
+            message: errorMessage(err),
+          });
+        }
+      })
+      .finally(() => {
+        if (alive) setPreviewLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeId, attempt]);
+
+  useEffect(() => {
+    let alive = true;
+    setInsight(null);
+    setRelated([]);
+    setInsightLoading(true);
+    api
+      .get_document_insight(activeId)
+      .then((ins) => {
+        if (alive) setInsight(ins);
+      })
+      .catch(() => {
+        /* insights are optional */
+      })
+      .finally(() => {
+        if (alive) setInsightLoading(false);
+      });
+    api
+      .get_related_files(activeId, 5)
+      .then((rel) => {
+        if (alive) setRelated(rel);
+      })
+      .catch(() => {
+        /* related files are optional */
+      });
+    api
+      .get_ai_status()
+      .then((st) => {
+        if (alive) setAiEnabled(st.enabled);
+      })
+      .catch(() => {
+        if (alive) setAiEnabled(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeId, attempt]);
 
   const entry = meta?.entry ?? null;
   const isFolder = entry?.entryType === "folder";
   // Prefer the backend's classify_kind result when it is present.
-  const kind = meta ? (kindFromApi(meta.kind) ?? (entry ? kindForEntry(entry) : null)) : entry ? kindForEntry(entry) : null;
+  const kind = meta
+    ? kindFromApi(meta.kind) ?? (entry ? kindForEntry(entry) : null)
+    : entry
+      ? kindForEntry(entry)
+      : null;
   const kindMeta = kind ? KIND_META[kind] : null;
+  const isFav = activeId === entryId ? isFavourite : localFav;
+
+  const navigateTo = (id: number) => {
+    if (id === activeId) return;
+    if (onOpenEntry) onOpenEntry(id);
+    else setActiveId(id);
+  };
 
   const handleOpen = async () => {
     if (!entry) return;
@@ -114,6 +209,19 @@ export function FilePreviewPanel({
     }
   };
 
+  const handleSummarise = async () => {
+    setSummarising(true);
+    try {
+      const result = await api.summarize_file(activeId);
+      setInsight(result);
+      notify("success", "Document insight generated.");
+    } catch (err) {
+      notify("error", errorMessage(err));
+    } finally {
+      setSummarising(false);
+    }
+  };
+
   return (
     <PanelFrame
       title={entry?.name ?? "File details"}
@@ -149,6 +257,15 @@ export function FilePreviewPanel({
           {meta.exists && !meta.readable && (
             <div className="border-[3px] border-amber bg-amber/15 px-3 py-2 text-[19px] leading-tight text-ink">
               This file may not be readable by FileQuest.
+            </div>
+          )}
+
+          {!isFolder && (
+            <div>
+              <div className="mb-1.5 font-pixel text-[9px] uppercase text-ink/80">
+                Preview
+              </div>
+              <PreviewBody preview={preview} loading={previewLoading} />
             </div>
           )}
 
@@ -217,7 +334,8 @@ export function FilePreviewPanel({
                 type="button"
                 className="px-btn"
                 onClick={() => {
-                  const wasFavourite = isFavourite;
+                  const wasFavourite = isFav;
+                  if (activeId !== entryId) setLocalFav(!wasFavourite);
                   onToggleFavourite(entry);
                   notify(
                     "info",
@@ -227,13 +345,192 @@ export function FilePreviewPanel({
                   );
                 }}
               >
-                {isFavourite ? "Remove favourite" : "Add to favourites"}
+                {isFav ? "Remove favourite" : "Add to favourites"}
               </button>
             )}
           </div>
+
+          {!isFolder && (
+            <div className="border-t-[3px] border-ink/30 pt-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-pixel text-[9px] uppercase text-ink">Insight</div>
+                {insight?.provider && (
+                  <span className="text-[16px] text-ink/75">via {insight.provider}</span>
+                )}
+              </div>
+
+              {insightLoading && (
+                <div className="mt-2 text-[19px] text-ink/75">Checking for insight...</div>
+              )}
+
+              {!insightLoading && insight && <InsightView insight={insight} />}
+
+              {!insightLoading && !insight && (
+                <div className="mt-2 space-y-2">
+                  {aiEnabled ? (
+                    <>
+                      <p className="text-[19px] leading-tight text-ink/80">
+                        No insight has been generated for this document yet.
+                      </p>
+                      <button
+                        type="button"
+                        className="px-btn px-btn-sm px-btn-primary"
+                        onClick={() => void handleSummarise()}
+                        disabled={summarising}
+                      >
+                        {summarising ? "Summarising..." : "Summarise this document"}
+                      </button>
+                    </>
+                  ) : (
+                    <p className="text-[19px] leading-tight text-ink/75">
+                      AI insights are off. Enable AI features in AI Settings to summarise
+                      this document.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {related.length > 0 && (
+                <div className="mt-4">
+                  <div className="mb-1.5 font-pixel text-[8px] uppercase tracking-wider text-ink/80">
+                    Related documents
+                  </div>
+                  <div className="space-y-1.5">
+                    {related.map((rel) => (
+                      <button
+                        key={rel.entry.id}
+                        type="button"
+                        className="flex w-full items-center gap-2 border-2 border-ink/25 bg-ink/[0.04] px-2 py-1.5 text-left hover:border-ink/50 hover:bg-amber/20"
+                        onClick={() => navigateTo(rel.entry.id)}
+                        title={rel.reason}
+                      >
+                        <EntryKindBadge entry={rel.entry} />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-pixel text-[9px] leading-relaxed text-ink">
+                            {rel.entry.name}
+                          </span>
+                          <span className="block truncate text-[17px] leading-tight text-ink/75">
+                            {rel.reason}
+                          </span>
+                        </span>
+                        <span className="shrink-0 font-pixel text-[8px] uppercase text-ink/65">
+                          Open →
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </PanelFrame>
+  );
+}
+
+function PreviewBody({
+  preview,
+  loading,
+}: {
+  preview: FilePreview | null;
+  loading: boolean;
+}) {
+  if (loading) {
+    return <div className="text-[19px] text-ink/75">Preparing preview...</div>;
+  }
+  if (!preview) return null;
+
+  const text = preview.text;
+  if ((preview.kind === "text" || preview.kind === "pdf" || preview.kind === "docx") && text) {
+    const clipped = text.slice(0, PREVIEW_CHAR_LIMIT);
+    const wasCut = preview.truncated || text.length > PREVIEW_CHAR_LIMIT;
+    return (
+      <div>
+        <pre className="pixel-scroll pixel-inset max-h-56 overflow-auto whitespace-pre-wrap break-words p-3 text-[17px] leading-snug text-ink/90">
+          <code style={{ fontFamily: "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" }}>
+            {clipped}
+          </code>
+        </pre>
+        {wasCut && (
+          <div className="mt-1 text-[17px] text-ink/75">
+            Preview truncated to the first {PREVIEW_CHAR_LIMIT.toLocaleString()} characters.
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (preview.kind === "image") {
+    if (preview.imageDataUrl) {
+      return (
+        <img
+          src={preview.imageDataUrl}
+          alt="File preview"
+          className="max-h-56 w-auto border-[3px] border-ink bg-deep object-contain"
+          style={{ imageRendering: "pixelated" }}
+        />
+      );
+    }
+    return (
+      <div className="pixel-inset p-3 text-[19px] leading-tight text-ink/80">
+        {preview.message ?? "Image preview is not available."}
+      </div>
+    );
+  }
+
+  const fallback =
+    preview.kind === "too_large"
+      ? "This file is too large to preview inline. Open it with your system app instead."
+      : preview.kind === "error"
+        ? "This file could not be previewed."
+        : "No inline preview is available for this file type. Open it with your system app instead.";
+  return (
+    <div className="pixel-inset p-3 text-[19px] leading-tight text-ink/80">
+      {preview.message ?? fallback}
+    </div>
+  );
+}
+
+function InsightView({ insight }: { insight: DocumentInsight }) {
+  return (
+    <div className="mt-2 space-y-2.5">
+      {insight.summary && (
+        <p className="paper-note p-2.5 text-[20px] leading-tight text-ink/90">
+          {insight.summary}
+        </p>
+      )}
+      <div className="flex flex-wrap gap-1.5">
+        {insight.subject && (
+          <span className="border-2 border-ink/50 bg-water/20 px-2 py-0.5 font-pixel text-[8px] uppercase text-ink">
+            {insight.subject}
+          </span>
+        )}
+        {insight.docType && (
+          <span className="border-2 border-ink/50 bg-amber/25 px-2 py-0.5 font-pixel text-[8px] uppercase text-ink">
+            {insight.docType}
+          </span>
+        )}
+        {insight.topics.map((topic) => (
+          <span
+            key={topic}
+            className="border-2 border-ink/40 bg-ink/5 px-2 py-0.5 text-[17px] leading-tight text-ink"
+          >
+            {topic}
+          </span>
+        ))}
+      </div>
+      {insight.keyPoints.length > 0 && (
+        <ul className="space-y-1">
+          {insight.keyPoints.map((point, i) => (
+            <li key={i} className="flex items-start gap-2 text-[19px] leading-tight text-ink/85">
+              <span className="mt-1 inline-block h-2 w-2 shrink-0 bg-amber" />
+              <span>{point}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
   );
 }
 
