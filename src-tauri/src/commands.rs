@@ -193,7 +193,7 @@ pub async fn scan_directory(
 }
 
 /// Start the background content indexing job if none is running.
-fn spawn_content_index(state: &AppState) -> bool {
+pub(crate) fn spawn_content_index(state: &AppState) -> bool {
     if state.content_running.swap(true, Ordering::SeqCst) {
         return false;
     }

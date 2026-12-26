@@ -54,6 +54,41 @@ pub fn run() {
             let db = Db::open(&db_path)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
             app.manage(AppState::new(db));
+
+            // v0.2.0: for worlds indexed before content intelligence existed, resume the
+            // background content index automatically (incremental: unchanged files are skipped).
+            let db_path_boot = db_path.clone();
+            let boot_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(1500));
+                let conn = match rusqlite::Connection::open(&db_path_boot) {
+                    Ok(c) => c,
+                    Err(_) => return,
+                };
+                let has_root: Option<String> = conn
+                    .query_row(
+                        "SELECT value FROM app_state WHERE key = 'root_path'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .ok();
+                if has_root.is_none() {
+                    return;
+                }
+                let indexed: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM document_content", [], |r| r.get(0))
+                    .unwrap_or(0);
+                let classified: i64 = conn
+                    .query_row("SELECT COUNT(*) FROM document_classifications", [], |r| r.get(0))
+                    .unwrap_or(0);
+                drop(conn);
+                if indexed > 0 && classified > 0 {
+                    return;
+                }
+                let state = boot_handle.state::<AppState>();
+                commands::spawn_content_index(&state);
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
