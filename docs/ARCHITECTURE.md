@@ -300,3 +300,24 @@ Screens: `welcome → select → scanning → generating → world`.
 | UI | `src/App.tsx`, `src/main.tsx`, `src/styles.css`, `src/lib/**`, `src/components/**` |
 | Art | `tools/process_assets.mjs`, `public/assets/**`, `src-tauri/icons/**`, `public/assets/manifest.json` |
 | QA | `tests/**`, `scripts/qa*`, `docs/QA_REPORT.md` |
+
+---
+
+## v0.2.0 additive layer (see docs/V0.2.0_ENHANCEMENT.md)
+
+The 13 original commands, v1 tables, tile ids and world coordinates are unchanged. v0.2.0 adds:
+- Migration v2: `document_content`, `document_chunks`, `document_chunks_fts` (FTS5),
+  `document_classifications`, `virtual_collections`, `virtual_collection_items`.
+- Modules: `extract.rs` (offline text extraction), `chunk.rs`, `content.rs` (background
+  incremental content index on its own connection), `ai/` (provider trait: Noop /
+  OpenAI-compatible; API key in OS keyring).
+- Commands (`FileQuestApiV2`): `get_file_preview`, `search_content`, `start_content_index`,
+  `cancel_content_index`, `get_content_status`, `get_ai_status`, `set_ai_config`,
+  `test_ai_connection`, `delete_ai_data`, `get_document_insight`, `summarize_file`,
+  `get_related_files`, `semantic_search`, `get_virtual_collections`, `ask_assistant`,
+  `get_player_state`, `save_player_state`.
+- World overlay: one `npc` (Archivist, `open_assistant`) and `cabinet_virtual` objects
+  (`open_collection`, `collectionId`) placed on free overworld tiles; baseline object
+  coordinates are never modified.
+- Content indexing resumes automatically on boot when the index contains documents but no
+  content/classification rows (pre-v0.2 worlds).
