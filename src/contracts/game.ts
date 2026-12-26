@@ -1,0 +1,81 @@
+import type { ObjectType, RegionDetail, WorldObject } from "./types";
+
+/**
+ * Contract between the React shell and the Phaser game engine.
+ *
+ * React owns: all UI panels, modal overlays (search, preview, map pause), and the
+ *  data (WorldState / RegionDetail) fetched from Rust.
+ * Phaser owns: rendering the current map, player movement/collision, camera, and
+ *  emitting semantic events (interact / enter region / exit region / hotkeys).
+ */
+
+export const TILE_SIZE = 16;
+
+/** Asset keys registered in the Phaser boot scene. Must match public/assets/manifest.json. */
+export const ASSET_KEYS = {
+  terrain: "terrain", // spritesheet 16x16, frames = tile ids
+  player: "player", // spritesheet 16x24, 4 dirs x 4 frames (down, left, right, up)
+  buildings: "buildings", // spritesheet 48x48, one frame per region theme
+  objects: "objects", // spritesheet 16x16, one frame per ObjectType
+} as const;
+
+/** Frame index inside `buildings` for each region theme. */
+export const BUILDING_FRAMES: Record<string, number> = {
+  observatory: 0,
+  laboratory: 1,
+  archive: 2,
+  district: 3,
+  garden: 4,
+  village: 5,
+  generic: 5,
+};
+
+/** Frame index inside `objects` for each object type. */
+export const OBJECT_FRAMES: Record<ObjectType, number> = {
+  building: 0,
+  portal: 5,
+  bookshelf: 0,
+  cabinet: 1,
+  book: 2,
+  noticeboard: 3,
+  computer: 4,
+  tree: 6,
+  bush: 7,
+  rock: 8,
+  lantern: 9,
+  fountain: 10,
+  sign: 11,
+  flower: 12,
+  bench: 13,
+};
+
+export type ZoneKind = "overworld" | "region";
+
+export interface ZoneRef {
+  kind: ZoneKind;
+  regionId: number;
+}
+
+/** Events emitted by the game. React subscribes via PhaserGame's `onEvent` prop. */
+export type GameEvent =
+  | { type: "ready" }
+  | { type: "interact"; object: WorldObject }
+  /** Player stepped on a building/portal that triggers a scene change. */
+  | { type: "enter_region"; regionId: number }
+  | { type: "exit_region" }
+  | { type: "zone_changed"; zone: ZoneRef }
+  | { type: "hotkey"; key: "search" | "map" | "pause" }
+  | { type: "error"; message: string };
+
+/** Imperative handle React uses to drive the game. */
+export interface GameController {
+  /** Replace the currently displayed map with fresh data from Rust (no scene restart). */
+  loadDetail(detail: RegionDetail): void;
+  /** Switch the displayed zone. Used when entering/leaving a region programmatically. */
+  setZone(zone: ZoneRef, detail: RegionDetail): void;
+  /** Current player tile position (for debugging / persistence). */
+  getPlayerTile(): { x: number; y: number } | null;
+  /** Pause/resume input (e.g. when a modal is open). */
+  setInputEnabled(enabled: boolean): void;
+  destroy(): void;
+}

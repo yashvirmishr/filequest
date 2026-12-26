@@ -1,0 +1,18 @@
+# dependencies
+node_modules/
+# build output
+dist/
+src-tauri/target/
+src-tauri/gen/
+# raw downloaded CC0 asset packs (re-fetch with: node tools/fetch_assets.mjs)
+assets_raw/
+# local db / logs / tooling
+*.log
+.DS_Store
+Thumbs.db
+.freepi/
+*.db
+*.db-shm
+*.db-wal
+.env
+.env.*

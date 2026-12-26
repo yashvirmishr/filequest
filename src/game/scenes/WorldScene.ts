@@ -1,0 +1,638 @@
+/**
+ * WorldScene — renders any RegionDetail (overworld or region interior).
+ *
+ * ANCHOR CONVENTION (kept consistent with the backend/contracts):
+ *  - building: `positionX`/`positionY` are the ENTRANCE tile, i.e. the
+ *    bottom-centre of a 3x3 footprint spanning x-1..x+1, y-2..y. The 48x48
+ *    building sprite is drawn with origin (0.5, 1) at
+ *    ((positionX + 0.5) * 16, (positionY + 1) * 16).
+ *    The entrance/interaction tile is (positionX, positionY) itself.
+ *    The 3x2 tiles above the entrance row (y-2, y-1) are solid; the bottom row
+ *    stays walkable.
+ *  - every other object: `positionX`/`positionY` is the single 16x16 tile it occupies.
+ *
+ * One scene handles both overworld and interiors; `loadDetail`/`setZone` rebuild
+ * the tilemap/objects in place without restarting the Phaser scene.
+ */
+import Phaser from "phaser";
+import {
+  ASSET_KEYS,
+  BUILDING_FRAMES,
+  OBJECT_FRAMES,
+  TILE_SIZE,
+  type GameEvent,
+  type ZoneRef,
+} from "../../contracts/game";
+import type { RegionDetail, WorldObject } from "../../contracts/types";
+import type { GameBridge } from "../createGame";
+import {
+  NON_WALKABLE_TILE_IDS,
+  collectBlockedTiles,
+  findSpawnTile,
+  getBlockedTiles,
+  getInteractionTile,
+  isWalkableTileId,
+  type TilePoint,
+} from "../tiles";
+
+const PLAYER_SPEED = 150;
+const CAMERA_ZOOM = 2.5;
+const INTERACT_RANGE_TILES = 1.5;
+const FACING_BONUS = 0.35;
+const PLAYER_BODY_WIDTH = 12;
+const PLAYER_BODY_HEIGHT = 10;
+const PLAYER_FRAME_WIDTH = 16;
+const PLAYER_FRAME_HEIGHT = 24;
+
+const DIR_ANIM = {
+  down: "player-walk-down",
+  left: "player-walk-left",
+  right: "player-walk-right",
+  up: "player-walk-up",
+} as const;
+
+type DirectionName = keyof typeof DIR_ANIM;
+
+const DIR_ROW: Record<DirectionName, number> = {
+  down: 0,
+  left: 1,
+  right: 2,
+  up: 3,
+};
+
+interface MoveKeys {
+  w: Phaser.Input.Keyboard.Key;
+  a: Phaser.Input.Keyboard.Key;
+  s: Phaser.Input.Keyboard.Key;
+  d: Phaser.Input.Keyboard.Key;
+  up: Phaser.Input.Keyboard.Key;
+  down: Phaser.Input.Keyboard.Key;
+  left: Phaser.Input.Keyboard.Key;
+  right: Phaser.Input.Keyboard.Key;
+}
+
+export class WorldScene extends Phaser.Scene {
+  private bridge!: GameBridge;
+
+  private detail: RegionDetail | null = null;
+  private zone: ZoneRef | null = null;
+
+  private player!: Phaser.Physics.Arcade.Sprite;
+  private keys: MoveKeys | null = null;
+  private facing: Phaser.Math.Vector2 = new Phaser.Math.Vector2(0, 1);
+  private lastDirection: DirectionName = "down";
+  private inputEnabled = true;
+
+  private tilemap: Phaser.Tilemaps.Tilemap | null = null;
+  private tileLayer: Phaser.Tilemaps.TilemapLayer | null = null;
+  private tileCollider: Phaser.Physics.Arcade.Collider | null = null;
+
+  private objectSprites: Phaser.GameObjects.Sprite[] = [];
+  private solids: Phaser.Physics.Arcade.StaticGroup | null = null;
+  private solidCollider: Phaser.Physics.Arcade.Collider | null = null;
+
+  private marker!: Phaser.GameObjects.Text;
+  private currentTarget: WorldObject | null = null;
+
+  constructor() {
+    super("World");
+  }
+
+  create(): void {
+    const bridge = this.registry.get("bridge") as GameBridge | undefined;
+    if (!bridge) {
+      console.error("[FileQuest] WorldScene started without a bridge.");
+      return;
+    }
+    this.bridge = bridge;
+    this.inputEnabled = bridge.getInputEnabled();
+
+    // --- Player sprite (physics body is set to a feet box below) ---
+    this.player = this.physics.add.sprite(0, 0, ASSET_KEYS.player, 0);
+    this.player.setOrigin(0.5, 1);
+    this.player.setDepth(0);
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+    body.setSize(PLAYER_BODY_WIDTH, PLAYER_BODY_HEIGHT);
+    body.setOffset(
+      (PLAYER_FRAME_WIDTH - PLAYER_BODY_WIDTH) / 2,
+      PLAYER_FRAME_HEIGHT - PLAYER_BODY_HEIGHT,
+    );
+    body.setCollideWorldBounds(true);
+
+    // --- Static solids group + collider (rebuilt contents per map) ---
+    this.solids = this.physics.add.staticGroup();
+    this.solidCollider = this.physics.add.collider(this.player, this.solids);
+
+    // --- Interaction prompt marker ---
+    this.marker = this.add
+      .text(0, 0, "[E]", {
+        fontFamily: "VT323, monospace",
+        fontSize: "8px",
+        color: "#f4e4c1",
+        backgroundColor: "#2b1d2a",
+        padding: { x: 1, y: 1 },
+      })
+      .setOrigin(0.5, 1)
+      .setDepth(1_000_000)
+      .setVisible(false);
+
+    // --- Camera ---
+    this.cameras.main.setZoom(CAMERA_ZOOM);
+    this.cameras.main.setRoundPixels(true);
+    this.cameras.main.setBackgroundColor("#1b1420");
+    this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+
+    this.scale.on(Phaser.Scale.Events.RESIZE, this.updateCameraZoom, this);
+
+    this.setupInput();
+
+    // --- Initial map (pick up whatever detail React has right now) ---
+    const initialDetail = this.bridge.getDetail();
+    if (initialDetail) {
+      this.applyDetail(initialDetail, true);
+    } else {
+      this.player.setVisible(false);
+    }
+
+    // Tell the React wrapper the scene is live; this flushes any queued commands.
+    this.bridge.registerScene(this);
+
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scale.off(Phaser.Scale.Events.RESIZE, this.updateCameraZoom, this);
+      this.bridge?.registerScene(null);
+    });
+
+    this.bridge.emit({ type: "ready" });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Input
+  // ---------------------------------------------------------------------------
+
+  private setupInput(): void {
+    const kb = this.input.keyboard;
+    if (!kb) return;
+
+    const Codes = Phaser.Input.Keyboard.KeyCodes;
+    this.keys = {
+      w: kb.addKey(Codes.W),
+      a: kb.addKey(Codes.A),
+      s: kb.addKey(Codes.S),
+      d: kb.addKey(Codes.D),
+      up: kb.addKey(Codes.UP),
+      down: kb.addKey(Codes.DOWN),
+      left: kb.addKey(Codes.LEFT),
+      right: kb.addKey(Codes.RIGHT),
+    };
+
+    // Stop arrows / space from scrolling. TAB is deliberately NOT captured
+    // globally so it still works inside React inputs.
+    kb.addCapture([Codes.UP, Codes.DOWN, Codes.LEFT, Codes.RIGHT, Codes.SPACE]);
+
+    kb.on("keydown-E", (event: KeyboardEvent) => {
+      if (event?.repeat) return;
+      if (this.isTypingInField()) return;
+      event?.preventDefault?.();
+      this.handleInteract();
+    });
+
+    kb.on("keydown-TAB", (event: KeyboardEvent) => {
+      if (this.isTypingInField()) return;
+      event?.preventDefault?.();
+      this.emitHotkey("search");
+    });
+
+    kb.on("keydown-F", () => {
+      if (this.isTypingInField()) return;
+      this.emitHotkey("search");
+    });
+
+    kb.on("keydown-M", () => {
+      if (this.isTypingInField()) return;
+      this.emitHotkey("map");
+    });
+
+    kb.on("keydown-ESC", () => {
+      if (this.isTypingInField()) return;
+      this.emitHotkey("pause");
+    });
+  }
+
+  private isTypingInField(): boolean {
+    const active = document.activeElement;
+    if (!active) return false;
+    if (active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement) return true;
+    if (active instanceof HTMLElement && active.isContentEditable) return true;
+    return false;
+  }
+
+  private emitHotkey(key: "search" | "map" | "pause"): void {
+    this.emit({ type: "hotkey", key });
+  }
+
+  private emit(event: GameEvent): void {
+    this.bridge?.emit(event);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Public scene API (used by GameController)
+  // ---------------------------------------------------------------------------
+
+  loadDetail(detail: RegionDetail): void {
+    if (!this.player || !this.sys.settings.active) return;
+    const sameRegion = this.detail !== null && this.detail.region.id === detail.region.id;
+    this.applyDetail(detail, !sameRegion);
+  }
+
+  setZone(zone: ZoneRef, detail: RegionDetail): void {
+    if (!this.player || !this.sys.settings.active) return;
+    this.zone = zone;
+    this.applyDetail(detail, true, zone);
+  }
+
+  setInputEnabled(enabled: boolean): void {
+    this.inputEnabled = enabled;
+    if (!enabled) {
+      this.currentTarget = null;
+      if (this.marker) this.marker.setVisible(false);
+      if (this.player && this.player.body) {
+        this.player.setVelocity(0, 0);
+        this.player.anims.stop();
+      }
+    }
+  }
+
+  getPlayerTile(): { x: number; y: number } | null {
+    if (!this.detail || !this.player) return null;
+    const p = this.getPlayerTilePoint();
+    return { x: p.x, y: p.y };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Map construction
+  // ---------------------------------------------------------------------------
+
+  private updateCameraZoom(): void {
+    if (!this.detail) return;
+    const mapPixelWidth = Math.max(1, this.detail.map.width * TILE_SIZE);
+    const mapPixelHeight = Math.max(1, this.detail.map.height * TILE_SIZE);
+    const viewW = this.scale.width || this.cameras.main.width;
+    const viewH = this.scale.height || this.cameras.main.height;
+    const zoom = Math.max(CAMERA_ZOOM, viewW / mapPixelWidth, viewH / mapPixelHeight);
+    this.cameras.main.setZoom(zoom);
+  }
+
+  private applyDetail(detail: RegionDetail, teleport: boolean, zoneOverride?: ZoneRef): void {
+    const previousZone = this.zone;
+    const nextZone: ZoneRef = zoneOverride ?? {
+      kind: detail.region.isOverworld ? "overworld" : "region",
+      regionId: detail.region.id,
+    };
+    this.detail = detail;
+    this.zone = nextZone;
+    this.player.setVisible(true);
+
+    this.clearMap();
+    this.buildTilemap(detail);
+    this.buildObjects(detail);
+
+    const mapW = detail.map.width * TILE_SIZE;
+    const mapH = detail.map.height * TILE_SIZE;
+    this.physics.world.setBounds(0, 0, mapW, mapH);
+    (this.player.body as Phaser.Physics.Arcade.Body).setCollideWorldBounds(true);
+    this.cameras.main.setBounds(0, 0, mapW, mapH);
+    this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+    this.updateCameraZoom();
+
+    if (teleport || !this.isPlayerPositionValid()) {
+      this.teleportToSpawn(detail);
+    } else {
+      // Same region refresh: keep the player where they are, just re-sync depth.
+      this.player.setDepth(this.player.y);
+    }
+
+    this.currentTarget = null;
+    this.marker.setVisible(false);
+
+    const zoneChanged =
+      previousZone === null ||
+      previousZone.kind !== nextZone.kind ||
+      previousZone.regionId !== nextZone.regionId;
+    if (zoneChanged) {
+      this.emit({
+        type: "zone_changed",
+        zone: nextZone,
+      });
+    }
+  }
+
+  private clearMap(): void {
+    if (this.tileCollider) {
+      this.tileCollider.destroy();
+      this.tileCollider = null;
+    }
+    if (this.tileLayer) {
+      this.tileLayer.destroy();
+      this.tileLayer = null;
+    }
+    if (this.tilemap) {
+      this.tilemap.destroy();
+      this.tilemap = null;
+    }
+    for (const sprite of this.objectSprites) {
+      sprite.destroy();
+    }
+    this.objectSprites = [];
+    if (this.solids) {
+      this.solids.clear(true, true);
+    }
+  }
+
+  private buildTilemap(detail: RegionDetail): void {
+    const { width, height, tileData } = detail.map;
+    if (width <= 0 || height <= 0) return;
+
+    const rows: number[][] = [];
+    for (let y = 0; y < height; y++) {
+      const row: number[] = [];
+      for (let x = 0; x < width; x++) {
+        const value = tileData[y * width + x];
+        row.push(typeof value === "number" && Number.isFinite(value) ? value : 0);
+      }
+      rows.push(row);
+    }
+
+    const map = this.make.tilemap({
+      data: rows,
+      tileWidth: TILE_SIZE,
+      tileHeight: TILE_SIZE,
+    });
+    const tileset = map.addTilesetImage("terrain", ASSET_KEYS.terrain, TILE_SIZE, TILE_SIZE);
+    if (tileset) {
+      const layer = map.createLayer(0, tileset, 0, 0);
+      if (layer) {
+        layer.setDepth(-100);
+        layer.setCollision([...NON_WALKABLE_TILE_IDS]);
+        this.tileLayer = layer;
+        this.tileCollider = this.physics.add.collider(this.player, layer);
+      }
+    }
+    this.tilemap = map;
+  }
+
+  private buildObjects(detail: RegionDetail): void {
+    const solids = this.solids;
+    if (!solids) return;
+
+    for (const obj of detail.objects) {
+      if (obj.objectType === "building") {
+        const frame = this.safeFrame(ASSET_KEYS.buildings, this.buildingFrame(obj, detail.region.theme));
+        // positionX/positionY is the entrance tile (bottom-centre of the 3x3).
+        const x = (obj.positionX + 0.5) * TILE_SIZE;
+        const y = (obj.positionY + 1) * TILE_SIZE;
+        // Depth slightly above the doorway bottom so the player standing on the
+        // entrance tile renders in front of the building sprite.
+        const sprite = this.add
+          .sprite(x, y, ASSET_KEYS.buildings, frame)
+          .setOrigin(0.5, 1)
+          .setDepth((obj.positionY + 1) * TILE_SIZE - 2);
+        this.objectSprites.push(sprite);
+      } else {
+        const frame = this.safeFrame(
+          ASSET_KEYS.objects,
+          OBJECT_FRAMES[obj.objectType] ?? 0,
+        );
+        const x = (obj.positionX + 0.5) * TILE_SIZE;
+        const y = (obj.positionY + 1) * TILE_SIZE;
+        const sprite = this.add
+          .sprite(x, y, ASSET_KEYS.objects, frame)
+          .setOrigin(0.5, 1)
+          .setDepth(y);
+        this.objectSprites.push(sprite);
+      }
+
+      // Static collision boxes for solid footprints.
+      for (const tile of getBlockedTiles(obj)) {
+        this.addSolid(solids, tile);
+      }
+    }
+  }
+
+  private addSolid(group: Phaser.Physics.Arcade.StaticGroup, tile: TilePoint): void {
+    const rect = this.add
+      .rectangle(
+        tile.x * TILE_SIZE + TILE_SIZE / 2,
+        tile.y * TILE_SIZE + TILE_SIZE / 2,
+        TILE_SIZE,
+        TILE_SIZE,
+        0x000000,
+        0,
+      )
+      .setVisible(false);
+    group.add(rect);
+  }
+
+  private buildingFrame(obj: WorldObject, theme: string): number {
+    if (obj.variant && BUILDING_FRAMES[obj.variant] !== undefined) {
+      return BUILDING_FRAMES[obj.variant];
+    }
+    if (BUILDING_FRAMES[theme] !== undefined) {
+      return BUILDING_FRAMES[theme];
+    }
+    return BUILDING_FRAMES.generic ?? 0;
+  }
+
+  private safeFrame(key: string, frame: number): number {
+    const texture = this.textures.get(key);
+    const frames = texture?.frames as Record<string, Phaser.Textures.Frame> | undefined;
+    if (frames && frames[String(frame)] !== undefined) return frame;
+    return 0;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Spawn / teleport
+  // ---------------------------------------------------------------------------
+
+  private teleportToSpawn(detail: RegionDetail): void {
+    const spawn = findSpawnTile(detail);
+    const x = spawn.x * TILE_SIZE + TILE_SIZE / 2;
+    const y = (spawn.y + 1) * TILE_SIZE - 1;
+    this.player.setPosition(x, y);
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+    body.reset(x, y);
+    this.player.setDepth(y);
+    this.facing.set(0, 1);
+    this.lastDirection = "down";
+    this.applyIdleFrame("down");
+  }
+
+  private isPlayerPositionValid(): boolean {
+    if (!this.detail) return false;
+    const { width, height, tileData } = this.detail.map;
+    const tile = this.getPlayerTilePoint();
+    if (tile.x < 0 || tile.y < 0 || tile.x >= width || tile.y >= height) return false;
+    const id = tileData[tile.y * width + tile.x] ?? 0;
+    if (!isWalkableTileId(id)) return false;
+    const blocked = collectBlockedTiles(this.detail.objects);
+    return !blocked.has(`${tile.x},${tile.y}`);
+  }
+
+  private getPlayerTilePoint(): TilePoint {
+    const body = this.player.body as Phaser.Physics.Arcade.Body;
+    return {
+      x: Math.floor(body.center.x / TILE_SIZE),
+      y: Math.floor(body.center.y / TILE_SIZE),
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Update loop
+  // ---------------------------------------------------------------------------
+
+  update(time: number, _delta: number): void {
+    if (!this.detail || !this.player) return;
+
+    const keys = this.keys;
+    let vx = 0;
+    let vy = 0;
+
+    if (this.inputEnabled && keys) {
+      const left = keys.a.isDown || keys.left.isDown;
+      const right = keys.d.isDown || keys.right.isDown;
+      const up = keys.w.isDown || keys.up.isDown;
+      const down = keys.s.isDown || keys.down.isDown;
+
+      if (left) vx -= 1;
+      if (right) vx += 1;
+      if (up) vy -= 1;
+      if (down) vy += 1;
+
+      if (vx !== 0 || vy !== 0) {
+        const len = Math.hypot(vx, vy);
+        vx = (vx / len) * PLAYER_SPEED;
+        vy = (vy / len) * PLAYER_SPEED;
+      }
+    }
+
+    this.player.setVelocity(vx, vy);
+
+    // Depth sort by feet Y so the player walks behind/in front of objects.
+    this.player.setDepth(this.player.y);
+
+    // Animation + facing.
+    if (vx !== 0 || vy !== 0) {
+      const moving = this.directionFromVelocity(vx, vy);
+      this.lastDirection = moving;
+      this.facing.set(
+        moving === "left" ? -1 : moving === "right" ? 1 : 0,
+        moving === "up" ? -1 : moving === "down" ? 1 : 0,
+      );
+      this.playWalk(moving);
+    } else {
+      this.player.anims.stop();
+      this.applyIdleFrame(this.lastDirection);
+    }
+
+    // Interaction target + pulsing marker.
+    if (this.inputEnabled) {
+      this.currentTarget = this.findInteractable();
+    } else {
+      this.currentTarget = null;
+    }
+
+    if (this.currentTarget && this.marker) {
+      const pos = this.markerPosition(this.currentTarget);
+      this.marker.setPosition(pos.x, pos.y);
+      this.marker.setVisible(true);
+      const pulse = 0.7 + 0.3 * Math.sin(time / 180);
+      this.marker.setAlpha(pulse);
+    } else if (this.marker) {
+      this.marker.setVisible(false);
+    }
+  }
+
+  private directionFromVelocity(vx: number, vy: number): DirectionName {
+    if (vx < 0) return "left";
+    if (vx > 0) return "right";
+    if (vy < 0) return "up";
+    return "down";
+  }
+
+  private playWalk(dir: DirectionName): void {
+    const animKey = DIR_ANIM[dir];
+    if (this.anims.exists(animKey)) {
+      this.player.anims.play(animKey, true);
+    } else {
+      this.player.setFrame(DIR_ROW[dir] * 4);
+    }
+  }
+
+  private applyIdleFrame(dir: DirectionName): void {
+    const frame = DIR_ROW[dir] * 4;
+    const frames = this.player.texture.frames as Record<string, Phaser.Textures.Frame>;
+    if (frames[String(frame)] !== undefined) {
+      this.player.setFrame(frame);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Interaction
+  // ---------------------------------------------------------------------------
+
+  private findInteractable(): WorldObject | null {
+    if (!this.detail) return null;
+    const playerTile = this.getPlayerTilePoint();
+    let best: WorldObject | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (const obj of this.detail.objects) {
+      const interactTile = getInteractionTile(obj);
+      const dx = interactTile.x - playerTile.x;
+      const dy = interactTile.y - playerTile.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > INTERACT_RANGE_TILES) continue;
+
+      let score = dist;
+      if (dist > 0.001) {
+        const dot = (dx / dist) * this.facing.x + (dy / dist) * this.facing.y;
+        score -= dot * FACING_BONUS;
+      }
+      if (score < bestScore) {
+        bestScore = score;
+        best = obj;
+      }
+    }
+    return best;
+  }
+
+  private markerPosition(obj: WorldObject): { x: number; y: number } {
+    if (obj.objectType === "building") {
+      return {
+        x: (obj.positionX + 0.5) * TILE_SIZE,
+        y: (obj.positionY - 2) * TILE_SIZE - 3,
+      };
+    }
+    return {
+      x: (obj.positionX + 0.5) * TILE_SIZE,
+      y: obj.positionY * TILE_SIZE - 3,
+    };
+  }
+
+  private handleInteract(): void {
+    if (!this.detail || !this.inputEnabled) return;
+    const target = this.findInteractable();
+    if (!target) return;
+
+    if (target.objectType === "building") {
+      if (target.targetRegionId !== null && target.targetRegionId !== undefined) {
+        this.emit({ type: "enter_region", regionId: target.targetRegionId });
+        return;
+      }
+    }
+    if (target.objectType === "portal") {
+      this.emit({ type: "exit_region" });
+      return;
+    }
+    this.emit({ type: "interact", object: target });
+  }
+}

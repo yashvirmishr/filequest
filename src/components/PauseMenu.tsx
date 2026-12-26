@@ -1,0 +1,110 @@
+import { useState } from "react";
+import { errorMessage } from "../lib/format";
+import { PanelFrame } from "./PanelFrame";
+import { type Notify } from "./Toasts";
+
+const CONTROLS: Array<{ key: string; action: string }> = [
+  { key: "W A S D", action: "Move around" },
+  { key: "E", action: "Interact with what is nearby" },
+  { key: "Tab", action: "Search all files" },
+  { key: "M", action: "Open the world map" },
+  { key: "Esc", action: "Pause / close panels" },
+];
+
+export function PauseMenu({
+  onResume,
+  onClear,
+  notify,
+}: {
+  onResume: () => void;
+  onClear: () => Promise<void>;
+  notify: Notify;
+}) {
+  const [confirming, setConfirming] = useState(false);
+  const [clearing, setClearing] = useState(false);
+
+  const handleClear = async () => {
+    setClearing(true);
+    try {
+      await onClear();
+    } catch (err) {
+      notify("error", errorMessage(err));
+      setClearing(false);
+    }
+  };
+
+  return (
+    <PanelFrame
+      title="Paused"
+      eyebrow="Traveller's rest"
+      onClose={onResume}
+      footer={
+        <div className="text-[18px] text-ink/60">
+          FileQuest only reads folder and file names. Your files are never changed.
+        </div>
+      }
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap gap-3">
+          <button type="button" className="px-btn px-btn-primary" onClick={onResume}>
+            Resume
+          </button>
+          {!confirming && (
+            <button
+              type="button"
+              className="px-btn"
+              onClick={() => setConfirming(true)}
+              disabled={clearing}
+            >
+              Change folder
+            </button>
+          )}
+        </div>
+
+        {confirming && (
+          <div className="fade-up border-[3px] border-rose bg-rose/15 p-3">
+            <div className="font-pixel text-[10px] uppercase leading-relaxed text-[#7d2a3d]">
+              Clear index and change folder?
+            </div>
+            <p className="mt-1 text-[20px] leading-tight text-ink/85">
+              This wipes the local index and returns you to the title screen so you can
+              choose a different folder. Nothing on disk is touched.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                className="px-btn px-btn-sm px-btn-danger"
+                onClick={() => void handleClear()}
+                disabled={clearing}
+              >
+                {clearing ? "Clearing..." : "Clear index & return"}
+              </button>
+              <button
+                type="button"
+                className="px-btn px-btn-sm"
+                onClick={() => setConfirming(false)}
+                disabled={clearing}
+              >
+                Keep my world
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="pixel-inset p-3">
+          <div className="font-pixel text-[9px] uppercase tracking-wider text-ink/60">
+            Controls
+          </div>
+          <div className="mt-2 space-y-1.5">
+            {CONTROLS.map((c) => (
+              <div key={c.key} className="flex items-center gap-3">
+                <span className="keycap w-[92px] text-center">{c.key}</span>
+                <span className="text-[20px] leading-tight text-ink/80">{c.action}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </PanelFrame>
+  );
+}

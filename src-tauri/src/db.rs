@@ -1,0 +1,787 @@
+//! SQLite persistence layer (rusqlite, bundled) for FileQuest.
+//!
+//! The database lives at `app_data_dir()/filequest.db` unless the
+//! `FILEQUEST_DB_PATH` environment variable overrides it. `Db::open(path)` is
+//! completely independent of Tauri so tests can use temporary files.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use rusqlite::{params, Connection, OptionalExtension, Row};
+
+use crate::models::{FsEntry, WorldMapData, WorldObject, WorldRegion};
+
+const SCHEMA_V1: &str = r#"
+CREATE TABLE IF NOT EXISTS filesystem_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  parent_id INTEGER REFERENCES filesystem_entries(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  relative_path TEXT NOT NULL,
+  absolute_path TEXT NOT NULL,
+  extension TEXT,
+  entry_type TEXT NOT NULL CHECK (entry_type IN ('file','folder')),
+  file_size INTEGER,
+  modified_at INTEGER,
+  last_scanned_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fs_parent ON filesystem_entries(parent_id);
+CREATE INDEX IF NOT EXISTS idx_fs_name ON filesystem_entries(name);
+CREATE INDEX IF NOT EXISTS idx_fs_relative ON filesystem_entries(relative_path);
+
+CREATE TABLE IF NOT EXISTS world_regions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  source_entry_id INTEGER REFERENCES filesystem_entries(id) ON DELETE SET NULL,
+  theme TEXT NOT NULL,
+  description TEXT NOT NULL,
+  map_id INTEGER NOT NULL,
+  is_overworld INTEGER NOT NULL DEFAULT 0,
+  accent_hue INTEGER NOT NULL DEFAULT 30
+);
+CREATE TABLE IF NOT EXISTS world_maps (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  region_id INTEGER NOT NULL,
+  width INTEGER NOT NULL,
+  height INTEGER NOT NULL,
+  tile_data TEXT NOT NULL,
+  seed INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS world_objects (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  region_id INTEGER NOT NULL REFERENCES world_regions(id) ON DELETE CASCADE,
+  linked_entry_id INTEGER REFERENCES filesystem_entries(id) ON DELETE CASCADE,
+  target_region_id INTEGER,
+  object_type TEXT NOT NULL,
+  name TEXT NOT NULL,
+  position_x INTEGER NOT NULL,
+  position_y INTEGER NOT NULL,
+  interaction_type TEXT NOT NULL,
+  subtitle TEXT,
+  variant TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_obj_region ON world_objects(region_id);
+CREATE INDEX IF NOT EXISTS idx_obj_entry ON world_objects(linked_entry_id);
+
+CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+"#;
+
+/// A new filesystem entry to be inserted by the scanner.
+#[derive(Debug, Clone)]
+pub struct NewEntry {
+    pub parent_id: Option<i64>,
+    pub name: String,
+    pub relative_path: String,
+    pub absolute_path: String,
+    pub extension: Option<String>,
+    pub entry_type: String,
+    pub file_size: Option<i64>,
+    pub modified_at: Option<i64>,
+    pub last_scanned_at: i64,
+}
+
+/// Thin wrapper around a SQLite connection.
+pub struct Db {
+    conn: Mutex<Connection>,
+    path: PathBuf,
+}
+
+impl Db {
+    /// Open (and migrate) the database at `path`. Directories are created as needed.
+    pub fn open(path: impl AsRef<Path>) -> Result<Db, String> {
+        let path = path.as_ref().to_path_buf();
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Could not create database directory: {}", e))?;
+            }
+        }
+        let conn = Connection::open(&path)
+            .map_err(|e| format!("Could not open database at {}: {}", path.display(), e))?;
+        conn.pragma_update(None, "journal_mode", "WAL")
+            .map_err(|e| format!("Could not enable WAL mode: {}", e))?;
+        conn.pragma_update(None, "foreign_keys", "ON")
+            .map_err(|e| format!("Could not enable foreign keys: {}", e))?;
+        migrate(&conn)?;
+        Ok(Db {
+            conn: Mutex::new(conn),
+            path,
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Run `f` with exclusive access to the underlying connection.
+    pub fn with_connection_mut<T>(
+        &self,
+        f: impl FnOnce(&mut Connection) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut conn = self.lock()?;
+        f(&mut conn)
+    }
+
+    fn lock(&self) -> Result<std::sync::MutexGuard<'_, Connection>, String> {
+        self.conn
+            .lock()
+            .map_err(|_| "Database connection is unavailable.".to_string())
+    }
+
+    /// Delete every indexed entry, world object, region and app state value.
+    pub fn clear_all(&self) -> Result<(), String> {
+        let mut conn = self.lock()?;
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Could not start transaction: {}", e))?;
+        clear_all_conn(&tx)?;
+        tx.commit()
+            .map_err(|e| format!("Could not commit index clear: {}", e))?;
+        Ok(())
+    }
+
+    pub fn insert_entry(&self, entry: &NewEntry) -> Result<i64, String> {
+        let conn = self.lock()?;
+        insert_entry_conn(&conn, entry).map_err(|e| format!("Could not insert entry: {}", e))
+    }
+
+    pub fn get_entry(&self, id: i64) -> Result<Option<FsEntry>, String> {
+        let conn = self.lock()?;
+        get_entry_conn(&conn, id)
+    }
+
+    /// Direct children of `parent_id` (folders first, then files, alphabetical case-insensitive).
+    pub fn get_children(&self, parent_id: i64) -> Result<Vec<FsEntry>, String> {
+        let conn = self.lock()?;
+        get_children_conn(&conn, parent_id)
+    }
+
+    /// Direct child folders of `parent_id`.
+    pub fn get_child_folders(&self, parent_id: i64) -> Result<Vec<FsEntry>, String> {
+        let conn = self.lock()?;
+        get_child_folders_conn(&conn, parent_id)
+    }
+
+    /// Direct files of `parent_id`.
+    pub fn get_child_files(&self, parent_id: i64) -> Result<Vec<FsEntry>, String> {
+        let conn = self.lock()?;
+        get_child_files_conn(&conn, parent_id)
+    }
+
+    /// All files under `folder_id` (recursive), ordered by relative path, capped at `limit`.
+    pub fn get_files_under(&self, folder_id: i64, limit: u32) -> Result<Vec<FsEntry>, String> {
+        let conn = self.lock()?;
+        get_files_under_conn(&conn, folder_id, limit)
+    }
+
+    /// First `limit` files belonging to the first `max_subfolders` subfolders of `folder_id`
+    /// (direct files first, then subfolder files). Used to place books in a region.
+    pub fn get_region_book_files(
+        &self,
+        folder_id: i64,
+        max_subfolders: usize,
+        limit: u32,
+    ) -> Result<Vec<FsEntry>, String> {
+        let conn = self.lock()?;
+        get_region_book_files_conn(&conn, folder_id, max_subfolders, limit)
+    }
+
+    /// Case-insensitive substring search on entry name. Files first, then folders.
+    /// A limit of 0 returns an empty list.
+    pub fn search(&self, query: &str, limit: u32) -> Result<Vec<FsEntry>, String> {
+        let conn = self.lock()?;
+        search_conn(&conn, query, limit)
+    }
+
+    // ---------------------------------------------------------------- app_state
+
+    pub fn get_state(&self, key: &str) -> Result<Option<String>, String> {
+        let conn = self.lock()?;
+        get_state_conn(&conn, key)
+    }
+
+    pub fn set_state(&self, key: &str, value: &str) -> Result<(), String> {
+        let conn = self.lock()?;
+        set_state_conn(&conn, key, value)
+    }
+
+    pub fn root_entry_id(&self) -> Result<Option<i64>, String> {
+        Ok(self
+            .get_state("root_entry_id")?
+            .and_then(|v| v.parse::<i64>().ok()))
+    }
+
+    // ---------------------------------------------------------------- world
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_region(
+        &self,
+        name: &str,
+        source_entry_id: Option<i64>,
+        theme: &str,
+        description: &str,
+        is_overworld: bool,
+        accent_hue: i64,
+    ) -> Result<i64, String> {
+        let conn = self.lock()?;
+        insert_region_conn(
+            &conn,
+            name,
+            source_entry_id,
+            theme,
+            description,
+            is_overworld,
+            accent_hue,
+        )
+    }
+
+    pub fn insert_map(
+        &self,
+        region_id: i64,
+        width: i32,
+        height: i32,
+        tile_data: &[u8],
+        seed: i64,
+    ) -> Result<i64, String> {
+        let conn = self.lock()?;
+        insert_map_conn(&conn, region_id, width, height, tile_data, seed)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn insert_object(
+        &self,
+        region_id: i64,
+        linked_entry_id: Option<i64>,
+        target_region_id: Option<i64>,
+        object_type: &str,
+        name: &str,
+        position_x: i32,
+        position_y: i32,
+        interaction_type: &str,
+        subtitle: Option<&str>,
+        variant: Option<&str>,
+    ) -> Result<i64, String> {
+        let conn = self.lock()?;
+        insert_object_conn(
+            &conn,
+            region_id,
+            linked_entry_id,
+            target_region_id,
+            object_type,
+            name,
+            position_x,
+            position_y,
+            interaction_type,
+            subtitle,
+            variant,
+        )
+    }
+
+    pub fn get_region(&self, region_id: i64) -> Result<Option<WorldRegion>, String> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT id, name, theme, description, source_entry_id, map_id,
+                    is_overworld, accent_hue
+             FROM world_regions WHERE id = ?1",
+            params![region_id],
+            map_region,
+        )
+        .optional()
+        .map_err(|e| format!("Could not load region: {}", e))
+    }
+
+    pub fn get_overworld_region(&self) -> Result<Option<WorldRegion>, String> {
+        let conn = self.lock()?;
+        conn.query_row(
+            "SELECT id, name, theme, description, source_entry_id, map_id,
+                    is_overworld, accent_hue
+             FROM world_regions WHERE is_overworld = 1 ORDER BY id ASC LIMIT 1",
+            [],
+            map_region,
+        )
+        .optional()
+        .map_err(|e| format!("Could not load overworld: {}", e))
+    }
+
+    pub fn list_regions(&self) -> Result<Vec<WorldRegion>, String> {
+        let conn = self.lock()?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, theme, description, source_entry_id, map_id,
+                        is_overworld, accent_hue
+                 FROM world_regions WHERE is_overworld = 0 ORDER BY id ASC",
+            )
+            .map_err(|e| format!("Could not prepare region query: {}", e))?;
+        let rows = stmt
+            .query_map([], map_region)
+            .map_err(|e| format!("Could not read regions: {}", e))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| format!("Could not read region row: {}", e))?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_map(&self, map_id: i64) -> Result<Option<WorldMapData>, String> {
+        let conn = self.lock()?;
+        get_map_conn(&conn, map_id)
+    }
+
+    pub fn get_objects(&self, region_id: i64) -> Result<Vec<WorldObject>, String> {
+        let conn = self.lock()?;
+        get_objects_conn(&conn, region_id)
+    }
+}
+
+fn migrate(conn: &Connection) -> Result<(), String> {
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|e| format!("Could not read schema version: {}", e))?;
+    if version < 1 {
+        conn.execute_batch(SCHEMA_V1)
+            .map_err(|e| format!("Could not create schema: {}", e))?;
+        conn.pragma_update(None, "user_version", 1)
+            .map_err(|e| format!("Could not record schema version: {}", e))?;
+    }
+    Ok(())
+}
+
+/// Resolve the database location: `FILEQUEST_DB_PATH` env override, otherwise
+/// `app_data_dir()/filequest.db`, falling back to the temp directory.
+pub fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(custom) = std::env::var("FILEQUEST_DB_PATH") {
+        if !custom.trim().is_empty() {
+            return PathBuf::from(custom);
+        }
+    }
+    use tauri::Manager;
+    if let Ok(dir) = app.path().app_data_dir() {
+        return dir.join("filequest.db");
+    }
+    std::env::temp_dir().join("filequest.db")
+}
+
+// ------------------------------------------------------------------ conn helpers
+
+/// Delete all indexed rows using an existing connection/transaction.
+pub fn clear_all_conn(conn: &Connection) -> Result<(), String> {
+    conn.execute_batch(
+        "DELETE FROM world_objects;
+         DELETE FROM world_maps;
+         DELETE FROM world_regions;
+         DELETE FROM filesystem_entries;
+         DELETE FROM app_state;",
+    )
+    .map_err(|e| format!("Could not clear index: {}", e))?;
+    Ok(())
+}
+
+/// Insert an entry using an existing connection / transaction.
+pub fn insert_entry_conn(conn: &Connection, entry: &NewEntry) -> rusqlite::Result<i64> {
+    conn.execute(
+        "INSERT INTO filesystem_entries
+            (parent_id, name, relative_path, absolute_path, extension, entry_type,
+             file_size, modified_at, last_scanned_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            entry.parent_id,
+            entry.name,
+            entry.relative_path,
+            entry.absolute_path,
+            entry.extension,
+            entry.entry_type,
+            entry.file_size,
+            entry.modified_at,
+            entry.last_scanned_at
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn get_entry_conn(conn: &Connection, id: i64) -> Result<Option<FsEntry>, String> {
+    conn.query_row(
+        "SELECT id, parent_id, name, relative_path, absolute_path, extension,
+                entry_type, file_size, modified_at
+         FROM filesystem_entries WHERE id = ?1",
+        params![id],
+        map_fs_entry,
+    )
+    .optional()
+    .map_err(|e| format!("Could not load entry: {}", e))
+}
+
+pub fn get_children_conn(conn: &Connection, parent_id: i64) -> Result<Vec<FsEntry>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, parent_id, name, relative_path, absolute_path, extension,
+                    entry_type, file_size, modified_at
+             FROM filesystem_entries
+             WHERE parent_id = ?1
+             ORDER BY CASE WHEN entry_type = 'folder' THEN 0 ELSE 1 END,
+                      name COLLATE NOCASE ASC, id ASC",
+        )
+        .map_err(|e| format!("Could not prepare directory query: {}", e))?;
+    let rows = stmt
+        .query_map(params![parent_id], map_fs_entry)
+        .map_err(|e| format!("Could not read directory: {}", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("Could not read directory row: {}", e))?);
+    }
+    Ok(out)
+}
+
+pub fn get_child_folders_conn(conn: &Connection, parent_id: i64) -> Result<Vec<FsEntry>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, parent_id, name, relative_path, absolute_path, extension,
+                    entry_type, file_size, modified_at
+             FROM filesystem_entries
+             WHERE parent_id = ?1 AND entry_type = 'folder'
+             ORDER BY name COLLATE NOCASE ASC, id ASC",
+        )
+        .map_err(|e| format!("Could not prepare folder query: {}", e))?;
+    let rows = stmt
+        .query_map(params![parent_id], map_fs_entry)
+        .map_err(|e| format!("Could not read folders: {}", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("Could not read folder row: {}", e))?);
+    }
+    Ok(out)
+}
+
+pub fn get_child_files_conn(conn: &Connection, parent_id: i64) -> Result<Vec<FsEntry>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, parent_id, name, relative_path, absolute_path, extension,
+                    entry_type, file_size, modified_at
+             FROM filesystem_entries
+             WHERE parent_id = ?1 AND entry_type = 'file'
+             ORDER BY name COLLATE NOCASE ASC, id ASC",
+        )
+        .map_err(|e| format!("Could not prepare file query: {}", e))?;
+    let rows = stmt
+        .query_map(params![parent_id], map_fs_entry)
+        .map_err(|e| format!("Could not read files: {}", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("Could not read file row: {}", e))?);
+    }
+    Ok(out)
+}
+
+pub fn get_files_under_conn(
+    conn: &Connection,
+    folder_id: i64,
+    limit: u32,
+) -> Result<Vec<FsEntry>, String> {
+    let mut stmt = conn
+        .prepare(
+            "WITH RECURSIVE sub(id) AS (
+                SELECT id FROM filesystem_entries WHERE id = ?1
+                UNION ALL
+                SELECT f.id FROM filesystem_entries f JOIN sub ON f.parent_id = sub.id
+             )
+             SELECT id, parent_id, name, relative_path, absolute_path, extension,
+                    entry_type, file_size, modified_at
+             FROM filesystem_entries
+             WHERE id IN (SELECT id FROM sub) AND entry_type = 'file'
+             ORDER BY relative_path COLLATE NOCASE ASC, id ASC
+             LIMIT ?2",
+        )
+        .map_err(|e| format!("Could not prepare recursive file query: {}", e))?;
+    let rows = stmt
+        .query_map(params![folder_id, limit as i64], map_fs_entry)
+        .map_err(|e| format!("Could not read files: {}", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("Could not read file row: {}", e))?);
+    }
+    Ok(out)
+}
+
+pub fn get_region_book_files_conn(
+    conn: &Connection,
+    folder_id: i64,
+    max_subfolders: usize,
+    limit: u32,
+) -> Result<Vec<FsEntry>, String> {
+    let mut files = get_child_files_conn(conn, folder_id)?;
+    if files.len() >= limit as usize {
+        files.truncate(limit as usize);
+        return Ok(files);
+    }
+    let subfolders = get_child_folders_conn(conn, folder_id)?;
+    for sub in subfolders.into_iter().take(max_subfolders) {
+        let sub_files = get_files_under_conn(conn, sub.id, limit)?;
+        for f in sub_files {
+            if files.len() >= limit as usize {
+                return Ok(files);
+            }
+            files.push(f);
+        }
+    }
+    files.truncate(limit as usize);
+    Ok(files)
+}
+
+pub fn search_conn(conn: &Connection, query: &str, limit: u32) -> Result<Vec<FsEntry>, String> {
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let limit = limit.clamp(1, 200);
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let escaped = escape_like(trimmed);
+    let pattern = format!("%{}%", escaped);
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, parent_id, name, relative_path, absolute_path, extension,
+                    entry_type, file_size, modified_at
+             FROM filesystem_entries
+             WHERE name LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+             ORDER BY CASE WHEN entry_type = 'file' THEN 0 ELSE 1 END,
+                      name COLLATE NOCASE ASC, id ASC
+             LIMIT ?2",
+        )
+        .map_err(|e| format!("Could not prepare search query: {}", e))?;
+    let rows = stmt
+        .query_map(params![pattern, limit as i64], map_fs_entry)
+        .map_err(|e| format!("Could not run search: {}", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("Could not read search row: {}", e))?);
+    }
+    Ok(out)
+}
+
+pub fn get_state_conn(conn: &Connection, key: &str) -> Result<Option<String>, String> {
+    conn.query_row(
+        "SELECT value FROM app_state WHERE key = ?1",
+        params![key],
+        |row| row.get::<_, String>(0),
+    )
+    .optional()
+    .map_err(|e| format!("Could not read app state: {}", e))
+}
+
+pub fn set_state_conn(conn: &Connection, key: &str, value: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO app_state (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )
+    .map_err(|e| format!("Could not write app state: {}", e))?;
+    Ok(())
+}
+
+pub fn insert_region_conn(
+    conn: &Connection,
+    name: &str,
+    source_entry_id: Option<i64>,
+    theme: &str,
+    description: &str,
+    is_overworld: bool,
+    accent_hue: i64,
+) -> Result<i64, String> {
+    conn.execute(
+        "INSERT INTO world_regions
+            (name, source_entry_id, theme, description, map_id, is_overworld, accent_hue)
+         VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6)",
+        params![
+            name,
+            source_entry_id,
+            theme,
+            description,
+            if is_overworld { 1 } else { 0 },
+            accent_hue
+        ],
+    )
+    .map_err(|e| format!("Could not insert region: {}", e))?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn insert_map_conn(
+    conn: &Connection,
+    region_id: i64,
+    width: i32,
+    height: i32,
+    tile_data: &[u8],
+    seed: i64,
+) -> Result<i64, String> {
+    let json = serde_json::to_string(tile_data)
+        .map_err(|e| format!("Could not serialize map tiles: {}", e))?;
+    let now = unix_ms();
+    conn.execute(
+        "INSERT INTO world_maps (region_id, width, height, tile_data, seed, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![region_id, width, height, json, seed, now],
+    )
+    .map_err(|e| format!("Could not insert map: {}", e))?;
+    let map_id = conn.last_insert_rowid();
+    conn.execute(
+        "UPDATE world_regions SET map_id = ?1 WHERE id = ?2",
+        params![map_id, region_id],
+    )
+    .map_err(|e| format!("Could not link map to region: {}", e))?;
+    Ok(map_id)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_object_conn(
+    conn: &Connection,
+    region_id: i64,
+    linked_entry_id: Option<i64>,
+    target_region_id: Option<i64>,
+    object_type: &str,
+    name: &str,
+    position_x: i32,
+    position_y: i32,
+    interaction_type: &str,
+    subtitle: Option<&str>,
+    variant: Option<&str>,
+) -> Result<i64, String> {
+    conn.execute(
+        "INSERT INTO world_objects
+            (region_id, linked_entry_id, target_region_id, object_type, name,
+             position_x, position_y, interaction_type, subtitle, variant)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            region_id,
+            linked_entry_id,
+            target_region_id,
+            object_type,
+            name,
+            position_x,
+            position_y,
+            interaction_type,
+            subtitle,
+            variant
+        ],
+    )
+    .map_err(|e| format!("Could not insert world object: {}", e))?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn get_map_conn(conn: &Connection, map_id: i64) -> Result<Option<WorldMapData>, String> {
+    let row = conn
+        .query_row(
+            "SELECT id, region_id, width, height, tile_data, seed
+             FROM world_maps WHERE id = ?1",
+            params![map_id],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i32>(2)?,
+                    row.get::<_, i32>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, i64>(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| format!("Could not load map: {}", e))?;
+    match row {
+        None => Ok(None),
+        Some((id, region_id, width, height, tile_json, seed)) => {
+            let tile_data: Vec<u8> = serde_json::from_str(&tile_json)
+                .map_err(|e| format!("Map {} has corrupted tile data: {}", id, e))?;
+            Ok(Some(WorldMapData {
+                id,
+                region_id,
+                width,
+                height,
+                tile_data,
+                seed,
+            }))
+        }
+    }
+}
+
+pub fn get_objects_conn(conn: &Connection, region_id: i64) -> Result<Vec<WorldObject>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, region_id, linked_entry_id, target_region_id, object_type,
+                    name, position_x, position_y, interaction_type, subtitle, variant
+             FROM world_objects WHERE region_id = ?1 ORDER BY id ASC",
+        )
+        .map_err(|e| format!("Could not prepare object query: {}", e))?;
+    let rows = stmt
+        .query_map(params![region_id], |row| {
+            Ok(WorldObject {
+                id: row.get(0)?,
+                region_id: row.get(1)?,
+                linked_entry_id: row.get(2)?,
+                target_region_id: row.get(3)?,
+                object_type: row.get(4)?,
+                name: row.get(5)?,
+                position_x: row.get(6)?,
+                position_y: row.get(7)?,
+                interaction_type: row.get(8)?,
+                subtitle: row.get(9)?,
+                variant: row.get(10)?,
+            })
+        })
+        .map_err(|e| format!("Could not read objects: {}", e))?;
+    let mut out = Vec::new();
+    for row in rows {
+        out.push(row.map_err(|e| format!("Could not read object row: {}", e))?);
+    }
+    Ok(out)
+}
+
+pub fn unix_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn map_fs_entry(row: &Row<'_>) -> rusqlite::Result<FsEntry> {
+    Ok(FsEntry {
+        id: row.get(0)?,
+        parent_id: row.get(1)?,
+        name: row.get(2)?,
+        relative_path: row.get(3)?,
+        absolute_path: row.get(4)?,
+        extension: row.get(5)?,
+        entry_type: row.get(6)?,
+        file_size: row.get(7)?,
+        modified_at: row.get(8)?,
+    })
+}
+
+fn map_region(row: &Row<'_>) -> rusqlite::Result<WorldRegion> {
+    let is_overworld: i64 = row.get(6)?;
+    Ok(WorldRegion {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        theme: row.get(2)?,
+        description: row.get(3)?,
+        source_entry_id: row.get(4)?,
+        map_id: row.get(5)?,
+        is_overworld: is_overworld != 0,
+        accent_hue: row.get(7)?,
+    })
+}
+
+/// Escape `%`, `_` and `\` for use in a SQL LIKE pattern with `ESCAPE '\'`.
+pub fn escape_like(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            _ => out.push(ch),
+        }
+    }
+    out
+}

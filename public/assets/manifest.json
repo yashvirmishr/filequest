@@ -1,0 +1,78 @@
+[
+  {
+    "id": "terrain",
+    "file": "assets/tiles/terrain.png",
+    "category": "tiles",
+    "width": 208,
+    "height": 16,
+    "frameWidth": 16,
+    "frameHeight": 16,
+    "frames": 13,
+    "collision": {
+      "shape": "none",
+      "width": 0,
+      "height": 0,
+      "offsetX": 0,
+      "offsetY": 0
+    },
+    "source": "Kenney CC0 tiny-town tilemap_packed.png frames 0,2,40,48,72; Kenney CC0 micro-roguelike tilemap_colored reference frames 30,31 (water palette reference); frames 2,3 (path), 4 (water), 6 (plank floor), 9 (window wall), 10 (doorway), 11 (carpet), 12 (void) composed by tools/process_assets.mjs",
+    "licence": "CC0-1.0"
+  },
+  {
+    "id": "player",
+    "file": "assets/sprites/player.png",
+    "category": "sprite",
+    "width": 64,
+    "height": 96,
+    "frameWidth": 16,
+    "frameHeight": 24,
+    "frames": 16,
+    "collision": {
+      "shape": "box",
+      "width": 12,
+      "height": 10,
+      "offsetX": 2,
+      "offsetY": 14
+    },
+    "source": "composed by tools/process_assets.mjs (4-direction top-down adventurer, right derived by horizontal flip of left; walk frames use leg bob)",
+    "licence": "CC0-1.0"
+  },
+  {
+    "id": "buildings",
+    "file": "assets/sprites/buildings.png",
+    "category": "building",
+    "width": 288,
+    "height": 48,
+    "frameWidth": 48,
+    "frameHeight": 48,
+    "frames": 6,
+    "collision": {
+      "shape": "box",
+      "width": 44,
+      "height": 26,
+      "offsetX": 2,
+      "offsetY": 20
+    },
+    "source": "composed by tools/process_assets.mjs in tiny-town palette (observatory, laboratory, archive, district, garden, village; olive/amber/stone pixel forms inspired by tiny-town building tiles 53-83)",
+    "licence": "CC0-1.0"
+  },
+  {
+    "id": "objects",
+    "file": "assets/sprites/objects.png",
+    "category": "object",
+    "width": 224,
+    "height": 16,
+    "frameWidth": 16,
+    "frameHeight": 16,
+    "frames": 14,
+    "collision": {
+      "shape": "box",
+      "width": 12,
+      "height": 10,
+      "offsetX": 2,
+      "offsetY": 5
+    },
+    "source": "Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); frames 0,2,3,5,8,9,10,12,13 composed by tools/process_assets.mjs",
+    "licence": "CC0-1.0"
+  }
+]
