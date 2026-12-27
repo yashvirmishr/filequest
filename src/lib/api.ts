@@ -4,9 +4,12 @@ import type {
   AiConfig,
   AiStatus,
   AssistantAnswer,
+  AssistantMessage,
+  AssistantReply,
   ContentHit,
   ContentStatus,
   DocumentInsight,
+  EmbeddingStatus,
   FileMetadata,
   FilePreview,
   FileQuestApi,
@@ -156,6 +159,32 @@ const tauriApi: FileQuestApiFull = {
 
   save_player_state(state: PlayerState): Promise<void> {
     return invoke<void>("save_player_state", { state });
+  },
+
+  // --- v0.2.0 completion additions ---
+
+  ask_assistant_turn(question: string): Promise<AssistantReply> {
+    return invoke<AssistantReply>("ask_assistant_turn", { question });
+  },
+
+  get_assistant_history(): Promise<AssistantMessage[]> {
+    return invoke<AssistantMessage[]>("get_assistant_history");
+  },
+
+  clear_assistant_history(): Promise<void> {
+    return invoke<void>("clear_assistant_history");
+  },
+
+  get_embedding_status(): Promise<EmbeddingStatus> {
+    return invoke<EmbeddingStatus>("get_embedding_status");
+  },
+
+  start_embedding_index(): Promise<void> {
+    return invoke<void>("start_embedding_index");
+  },
+
+  cancel_embedding_index(): Promise<void> {
+    return invoke<void>("cancel_embedding_index");
   },
 };
 

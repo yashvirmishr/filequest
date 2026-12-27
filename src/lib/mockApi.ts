@@ -10,10 +10,13 @@ import type {
   AiConfig,
   AiStatus,
   AssistantAnswer,
+  AssistantMessage,
+  AssistantReply,
   AssistantSource,
   ContentHit,
   ContentStatus,
   DocumentInsight,
+  EmbeddingStatus,
   EntryType,
   FileMetadata,
   FilePreview,
@@ -115,6 +118,20 @@ let playerState: PlayerState = {
   discoveredRegionIds: [],
 };
 
+const assistantHistory: AssistantMessage[] = [];
+let assistantNextId = 1;
+
+let embeddingStatus: EmbeddingStatus = {
+  state: "idle",
+  provider: null,
+  model: null,
+  totalChunks: 0,
+  embeddedChunks: 0,
+  stale: false,
+  message: null,
+};
+let embeddingTimer: ReturnType<typeof setInterval> | null = null;
+
 let contentStatus: ContentStatus = {
   state: "idle",
   totalFiles: 0,
@@ -207,6 +224,64 @@ function clearContentTimer(): void {
     clearInterval(contentTimer);
     contentTimer = null;
   }
+}
+
+function clearEmbeddingTimer(): void {
+  if (embeddingTimer != null) {
+    clearInterval(embeddingTimer);
+    embeddingTimer = null;
+  }
+}
+
+function resetEmbeddingStatus(): void {
+  clearEmbeddingTimer();
+  embeddingStatus = {
+    state: "idle",
+    provider: null,
+    model: null,
+    totalChunks: 0,
+    embeddedChunks: 0,
+    stale: false,
+    message: null,
+  };
+}
+
+function resetAssistantHistory(): void {
+  assistantHistory.length = 0;
+  assistantNextId = 1;
+}
+
+function buildAssistantAnswer(question: string): AssistantAnswer {
+  const q = question.trim();
+  const tokens = tokenizeQuery(q);
+  const matched: FsEntry[] = [];
+  for (const entry of entries) {
+    if (entry.parentId == null || entry.entryType !== "file") continue;
+    const hay = `${entry.name} ${entry.relativePath}`.toLowerCase();
+    if (tokens.length === 0 || tokens.some((t) => hay.includes(t))) matched.push(entry);
+    if (matched.length >= 5) break;
+  }
+  const sources: AssistantSource[] = matched.slice(0, 5).map((entry) => ({
+    entryId: entry.id,
+    name: entry.name,
+    relativePath: entry.relativePath,
+    snippet: mockSnippet(entry, q),
+  }));
+  if (!currentAiStatus().enabled) {
+    return {
+      answer:
+        "AI features are currently disabled, so this answer comes from the offline library search. Open AI Settings to enable AI. In the meantime, these matching files from your archive may help.",
+      sources,
+      usedAi: false,
+    };
+  }
+  const answer =
+    sources.length > 0
+      ? `Here is what I found in your archive (mock ${aiConfig.provider} responder): ${sources
+          .map((s) => s.name)
+          .join(", ")} look most relevant to "${q}". Open a source below to preview it.`
+      : `I could not find matching files for "${q}" in the mock archive. Try asking about Mathematics, Chemistry, Psychology, English or Hindi.`;
+  return { answer, sources, usedAi: true };
 }
 
 function resetContentStatus(): void {
@@ -1072,6 +1147,8 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
     insights.clear();
     virtualCollections = [];
     resetContentStatus();
+    resetEmbeddingStatus();
+    resetAssistantHistory();
     playerState = { regionId: null, tileX: null, tileY: null, discoveredRegionIds: [] };
     scanStatus = {
       state: "idle",
@@ -1277,6 +1354,8 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
     insights.clear();
     virtualCollections = [];
     resetContentStatus();
+    resetEmbeddingStatus();
+    resetAssistantHistory();
     aiConnected = null;
     aiMessage = "All AI-generated data was deleted.";
   },
@@ -1385,36 +1464,109 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
   },
 
   async ask_assistant(question: string): Promise<AssistantAnswer> {
+    return buildAssistantAnswer(question);
+  },
+
+  async ask_assistant_turn(question: string): Promise<AssistantReply> {
     const q = question.trim();
-    const tokens = tokenizeQuery(q);
-    const matched: FsEntry[] = [];
-    for (const entry of entries) {
-      if (entry.parentId == null || entry.entryType !== "file") continue;
-      const hay = `${entry.name} ${entry.relativePath}`.toLowerCase();
-      if (tokens.length === 0 || tokens.some((t) => hay.includes(t))) matched.push(entry);
-      if (matched.length >= 5) break;
-    }
-    const sources: AssistantSource[] = matched.slice(0, 5).map((entry) => ({
-      entryId: entry.id,
-      name: entry.name,
-      relativePath: entry.relativePath,
-      snippet: mockSnippet(entry, q),
+    if (!q) throw new Error("Please type a question first.");
+    const now = Date.now();
+    const userMessage: AssistantMessage = {
+      id: assistantNextId++,
+      role: "user",
+      content: q,
+      sources: [],
+      usedAi: false,
+      createdAt: now,
+    };
+    assistantHistory.push(userMessage);
+    const answer = buildAssistantAnswer(q);
+    const assistantMessage: AssistantMessage = {
+      id: assistantNextId++,
+      role: "assistant",
+      content: answer.answer,
+      sources: answer.sources,
+      usedAi: answer.usedAi,
+      createdAt: now + 1,
+    };
+    assistantHistory.push(assistantMessage);
+    return {
+      ...answer,
+      messageId: assistantMessage.id,
+      mode: answer.usedAi ? "ai" : "offline",
+    };
+  },
+
+  async get_assistant_history(): Promise<AssistantMessage[]> {
+    return assistantHistory.map((m) => ({
+      ...m,
+      sources: m.sources.map((s) => ({ ...s })),
     }));
-    if (!currentAiStatus().enabled) {
-      return {
-        answer:
-          "AI features are currently disabled. Open AI Settings to enable them. In the meantime, these matching files from your archive may help.",
-        sources,
-        usedAi: false,
+  },
+
+  async clear_assistant_history(): Promise<void> {
+    resetAssistantHistory();
+  },
+
+  async get_embedding_status(): Promise<EmbeddingStatus> {
+    return { ...embeddingStatus };
+  },
+
+  async start_embedding_index(): Promise<void> {
+    clearEmbeddingTimer();
+    const files = entries.filter((e) => e.parentId != null && e.entryType === "file");
+    const total = files.length;
+    const provider = aiConfig.provider !== "none" ? aiConfig.provider : "local";
+    const model = aiConfig.model ?? "mock-embed";
+    if (total === 0) {
+      embeddingStatus = {
+        state: "done",
+        provider,
+        model,
+        totalChunks: 0,
+        embeddedChunks: 0,
+        stale: false,
+        message: "No files to embed (mock).",
+      };
+      return;
+    }
+    embeddingStatus = {
+      state: "indexing",
+      provider,
+      model,
+      totalChunks: total,
+      embeddedChunks: 0,
+      stale: false,
+      message: "Building embeddings (mock)...",
+    };
+    const steps = 6;
+    let step = 0;
+    embeddingTimer = setInterval(() => {
+      step++;
+      const frac = Math.min(1, step / steps);
+      const embedded = Math.round(total * frac);
+      embeddingStatus = { ...embeddingStatus, embeddedChunks: embedded };
+      if (frac >= 1) {
+        clearEmbeddingTimer();
+        embeddingStatus = {
+          ...embeddingStatus,
+          state: "done",
+          embeddedChunks: total,
+          message: `Embedded ${total} chunks (mock).`,
+        };
+      }
+    }, 120);
+  },
+
+  async cancel_embedding_index(): Promise<void> {
+    clearEmbeddingTimer();
+    if (embeddingStatus.state === "indexing") {
+      embeddingStatus = {
+        ...embeddingStatus,
+        state: "cancelled",
+        message: "Embedding build cancelled.",
       };
     }
-    const answer =
-      sources.length > 0
-        ? `Here is what I found in your archive (mock ${aiConfig.provider} responder): ${sources
-            .map((s) => s.name)
-            .join(", ")} look most relevant to "${q}". Open a source below to preview it.`
-        : `I could not find matching files for "${q}" in the mock archive. Try asking about Mathematics, Chemistry, Psychology, English or Hindi.`;
-    return { answer, sources, usedAi: true };
   },
 
   async get_player_state(): Promise<PlayerState> {

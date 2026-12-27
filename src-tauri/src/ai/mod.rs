@@ -1,6 +1,8 @@
 //! AI service helpers: config storage, keyring integration, insights,
 //! related files, hybrid semantic search and the grounded assistant.
 
+pub mod assistant;
+pub mod embeddings;
 pub mod provider;
 
 use std::collections::{HashMap, HashSet};
@@ -11,8 +13,8 @@ use serde_json::json;
 
 use crate::db::{self, unix_ms, Db};
 use crate::models::{
-    AiConfig, AiStatus, AssistantAnswer, AssistantSource, ContentHit, DocumentInsight, FsEntry,
-    RelatedFile,
+    AiConfig, AiStatus, AssistantAnswer, AssistantMessage, AssistantReply, AssistantSource,
+    ContentHit, DocumentInsight, EmbeddingStatus, FsEntry, RelatedFile,
 };
 use crate::world;
 
@@ -246,6 +248,10 @@ pub fn delete_ai_data(db: &Db) -> Result<(), String> {
             .map_err(|e| format!("Could not delete classifications: {}", e))?;
         conn.execute("DELETE FROM virtual_collections", [])
             .map_err(|e| format!("Could not delete virtual collections: {}", e))?;
+        conn.execute("DELETE FROM document_embeddings", [])
+            .map_err(|e| format!("Could not delete embeddings: {}", e))?;
+        conn.execute("DELETE FROM assistant_messages", [])
+            .map_err(|e| format!("Could not delete assistant history: {}", e))?;
         conn.execute("DELETE FROM app_state WHERE key LIKE 'ai_%'", [])
             .map_err(|e| format!("Could not clear AI settings: {}", e))?;
         let _ = world::sync_overlay_conn(conn);
@@ -473,11 +479,35 @@ pub fn get_related_files(
 // ------------------------------------------------------------------ semantic search
 
 /// Pragmatic hybrid semantic search: FTS results re-ranked by topic overlap.
+/// Hybrid semantic search: FTS5 lexical candidates fused (RRF) with vector
+/// embeddings when an embedding-capable provider is configured and indexed.
+/// Falls back to a topic-re-ranked lexical search when embeddings are absent,
+/// so search always works offline.
 pub fn semantic_search(db: &Db, query: &str, limit: u32) -> Result<Vec<ContentHit>, String> {
     if limit == 0 {
         return Ok(Vec::new());
     }
     let limit = limit.clamp(1, 50);
+    let cfg = read_config(db)?;
+
+    // Genuine hybrid retrieval: query embedding is computed outside the DB lock,
+    // then fused with FTS5 candidates via RRF inside it.
+    let has_vec = db
+        .with_connection_mut(|conn| Ok(embeddings::has_embeddings_conn(conn, &cfg)))
+        .unwrap_or(false);
+    if has_vec {
+        let query_vec = embeddings::embed_query_text(&cfg, query);
+        if query_vec.is_some() {
+            if let Ok(hits) = db.with_connection_mut(|conn| {
+                embeddings::hybrid_search_with_vec(conn, query, limit, &cfg, query_vec.as_deref())
+            }) {
+                if hits.iter().any(|h| h.source == "semantic") {
+                    return Ok(hits);
+                }
+            }
+        }
+    }
+
     let query_terms: HashSet<String> = query
         .split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.len() >= 3)
@@ -511,6 +541,45 @@ pub fn semantic_search(db: &Db, query: &str, limit: u32) -> Result<Vec<ContentHi
         hits.truncate(limit as usize);
         Ok(hits)
     })
+}
+
+// ------------------------------------------------------------------ assistant turns
+
+/// Multi-turn, persisted, source-grounded Archivist turn (works offline too).
+pub fn ask_assistant_turn(db: &Db, question: &str) -> Result<AssistantReply, String> {
+    assistant::ask_turn(db, question)
+}
+
+pub fn assistant_history(db: &Db) -> Result<Vec<AssistantMessage>, String> {
+    assistant::history(db)
+}
+
+pub fn clear_assistant_history(db: &Db) -> Result<(), String> {
+    assistant::clear_history(db)
+}
+
+// ------------------------------------------------------------------ embeddings
+
+pub fn get_embedding_status(db: &Db) -> Result<EmbeddingStatus, String> {
+    let cfg = read_config(db)?;
+    db.with_connection_mut(|conn| embeddings::get_embedding_status_conn(conn, &cfg))
+}
+
+/// Background embedding index job entry point used by the command layer.
+pub fn run_embedding_job(
+    db: &Db,
+    status: std::sync::Arc<std::sync::Mutex<EmbeddingStatus>>,
+    cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) {
+    match read_config(db) {
+        Ok(cfg) => embeddings::run_embedding_index(db, cfg, status, cancel),
+        Err(e) => {
+            if let Ok(mut s) = status.lock() {
+                s.state = crate::models::EmbeddingState::Error;
+                s.message = Some(e);
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------ assistant

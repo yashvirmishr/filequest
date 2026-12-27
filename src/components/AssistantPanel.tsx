@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { AssistantSource, ContentHit } from "../contracts/types";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import type { AssistantMessage, ContentHit } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/format";
 import { EntryKindBadge } from "./KindBadge";
@@ -12,31 +12,53 @@ const SUGGESTIONS = [
   "Which documents discuss what?",
 ];
 
-interface ChatMessage {
-  id: number;
-  role: "user" | "assistant";
-  text: string;
-  sources?: AssistantSource[];
-  offlineHits?: ContentHit[];
-  usedAi?: boolean;
+function followUpsFor(message: AssistantMessage): string[] {
+  const first = message.sources[0];
+  if (!first) {
+    return [
+      "What have I been working on recently?",
+      "Which documents discuss this topic?",
+    ];
+  }
+  const topic =
+    first.name
+      .replace(/\.[^.]+$/, "")
+      .replace(/[_\-.]+/g, " ")
+      .trim()
+      .split(/\s+/)[0] ?? "";
+  const out = [`Summarise ${first.name}`];
+  if (topic) out.push(`What else mentions ${topic}?`);
+  out.push(`Find files related to ${first.name}`);
+  return out.slice(0, 3);
 }
 
 export function AssistantPanel({
   onClose,
   notify,
   onOpenEntry,
+  onOpenSource,
 }: {
   onClose: () => void;
   notify: Notify;
-  onOpenEntry: (entryId: number) => void;
+  /** Legacy prop name used by existing callers. */
+  onOpenEntry?: (entryId: number) => void;
+  onOpenSource?: (entryId: number) => void;
 }) {
   const [aiEnabled, setAiEnabled] = useState<boolean | null>(null);
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [messages, setMessages] = useState<AssistantMessage[]>([]);
+  const [offlineHits, setOfflineHits] = useState<Record<number, ContentHit[]>>({});
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const idRef = useRef(0);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const openSource = (entryId: number) => {
+    (onOpenSource ?? onOpenEntry)?.(entryId);
+  };
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -48,6 +70,17 @@ export function AssistantPanel({
       })
       .catch(() => {
         if (alive) setAiEnabled(false);
+      });
+    api
+      .get_assistant_history()
+      .then((history) => {
+        if (alive) setMessages(history);
+      })
+      .catch((err) => {
+        if (alive) setError(errorMessage(err));
+      })
+      .finally(() => {
+        if (alive) setHistoryLoading(false);
       });
     return () => {
       alive = false;
@@ -63,37 +96,48 @@ export function AssistantPanel({
     const question = raw.trim();
     if (!question || loading) return;
     setInput("");
-    setMessages((prev) => [...prev, { id: ++idRef.current, role: "user", text: question }]);
+    setError(null);
+    const optimisticId = -Date.now();
+    const optimistic: AssistantMessage = {
+      id: optimisticId,
+      role: "user",
+      content: question,
+      sources: [],
+      usedAi: false,
+      createdAt: Date.now(),
+    };
+    setMessages((prev) => [...prev, optimistic]);
     setLoading(true);
     try {
-      const answer = await api.ask_assistant(question);
-      let offlineHits: ContentHit[] = [];
-      if (!answer.usedAi) {
-        offlineHits = await api.search_content(question, 5).catch(() => []);
+      const reply = await api.ask_assistant_turn(question);
+      let hits: ContentHit[] = [];
+      if (!reply.usedAi) {
+        hits = await api.search_content(question, 5).catch(() => []);
       }
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: ++idRef.current,
-          role: "assistant",
-          text: answer.answer,
-          sources: answer.sources,
-          offlineHits,
-          usedAi: answer.usedAi,
-        },
-      ]);
+      try {
+        const history = await api.get_assistant_history();
+        setMessages(history);
+      } catch {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: reply.messageId,
+            role: "assistant",
+            content: reply.answer,
+            sources: reply.sources,
+            usedAi: reply.usedAi,
+            createdAt: Date.now(),
+          },
+        ]);
+      }
+      if (hits.length > 0) {
+        setOfflineHits((prev) => ({ ...prev, [reply.messageId]: hits }));
+      }
     } catch (err) {
       const msg = errorMessage(err);
+      setError(msg);
       notify("error", msg);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: ++idRef.current,
-          role: "assistant",
-          text: `The Archivist could not answer that right now: ${msg}`,
-          usedAi: false,
-        },
-      ]);
+      setMessages((prev) => prev.filter((m) => m.id !== optimisticId));
     } finally {
       setLoading(false);
     }
@@ -104,6 +148,35 @@ export function AssistantPanel({
     void send(input);
   };
 
+  const onInputKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      void send(input);
+    }
+  };
+
+  const handleClear = async () => {
+    setClearing(true);
+    try {
+      await api.clear_assistant_history();
+      setMessages([]);
+      setOfflineHits({});
+      setConfirmClear(false);
+      setError(null);
+      notify("info", "Conversation cleared.");
+    } catch (err) {
+      const msg = errorMessage(err);
+      setError(msg);
+      notify("error", msg);
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+  const showFollowUps =
+    !loading && lastMessage !== null && lastMessage.role === "assistant";
+
   return (
     <PanelFrame
       title="Archivist Wren"
@@ -112,7 +185,7 @@ export function AssistantPanel({
       footer={
         <div className="text-[18px] text-ink/75">
           {aiEnabled === false
-            ? "Offline mode: asks search your archive locally and never pretend to be AI."
+            ? "Offline mode: answers come from the offline library search, not from AI."
             : "Answers come from your indexed archive. Always check the cited sources."}
         </div>
       }
@@ -121,10 +194,69 @@ export function AssistantPanel({
         {aiEnabled === false && (
           <div className="border-[3px] border-amber bg-amber/20 px-3 py-2.5 text-[19px] leading-tight text-ink">
             <span className="font-pixel text-[9px] uppercase text-[#7a4a1c]">
-              AI features are off.
+              AI is off.
             </span>{" "}
-            Ask a question and the Archivist will search your archive locally and suggest
-            matching files. Enable AI features in AI Settings to get real AI answers.
+            Answers come from the offline library search over your indexed files. Enable
+            AI features in AI Settings to get AI-written answers.
+          </div>
+        )}
+
+        {error && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 border-[3px] border-rose bg-rose/15 px-3 py-2 text-[18px] leading-tight text-[#7d2a3d]"
+          >
+            <span>
+              <span className="font-pixel text-[8px] uppercase">Something went wrong: </span>
+              {error}
+            </span>
+            <button
+              type="button"
+              className="px-btn px-btn-xs"
+              onClick={() => setError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+       {!historyLoading && messages.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/70">
+              Conversation · {messages.length} message{messages.length === 1 ? "" : "s"}
+            </div>
+            {!confirmClear ? (
+              <button
+                type="button"
+                className="px-btn px-btn-xs"
+                onClick={() => setConfirmClear(true)}
+                disabled={clearing || loading}
+              >
+                Clear conversation
+              </button>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 border-2 border-rose bg-rose/10 px-2 py-1">
+                <span className="text-[18px] leading-tight text-[#7d2a3d]">
+                  Clear the whole conversation?
+                </span>
+                <button
+                  type="button"
+                  className="px-btn px-btn-xs px-btn-danger"
+                  onClick={() => void handleClear()}
+                  disabled={clearing}
+                >
+                  {clearing ? "Clearing..." : "Yes, clear"}
+                </button>
+                <button
+                  type="button"
+                  className="px-btn px-btn-xs"
+                  onClick={() => setConfirmClear(false)}
+                  disabled={clearing}
+                >
+                  Keep it
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -133,25 +265,36 @@ export function AssistantPanel({
           working on, or where a topic lives in your files.
         </div>
 
-        <div className="flex flex-wrap gap-2">
-          {SUGGESTIONS.map((prompt) => (
-            <button
-              key={prompt}
-              type="button"
-              className="border-2 border-ink/40 bg-ink/5 px-2.5 py-1 text-left text-[18px] leading-tight text-ink/90 hover:bg-amber/25"
-              onClick={() => void send(prompt)}
-              disabled={loading}
-            >
-              {prompt}
-            </button>
-          ))}
-        </div>
+        {messages.length === 0 && (
+          <div className="flex flex-wrap gap-2">
+            {SUGGESTIONS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                className="border-2 border-ink/40 bg-ink/5 px-2.5 py-1 text-left text-[18px] leading-tight text-ink/90 hover:bg-amber/25"
+                onClick={() => void send(prompt)}
+                disabled={loading}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div
           ref={scrollRef}
+          role="log"
+          aria-live="polite"
+          aria-relevant="additions text"
+          aria-label="Conversation with Archivist Wren"
           className="pixel-scroll pixel-inset max-h-[40vh] space-y-3 overflow-y-auto p-3"
         >
-          {messages.length === 0 && (
+          {historyLoading && messages.length === 0 && (
+            <div className="text-[19px] leading-tight text-ink/75">
+              Loading conversation...
+            </div>
+          )}
+          {!historyLoading && messages.length === 0 && (
             <div className="text-[19px] leading-tight text-ink/75">
               No questions yet. Pick a suggestion above or type your own below.
             </div>
@@ -159,14 +302,14 @@ export function AssistantPanel({
           {messages.map((message) =>
             message.role === "user" ? (
               <div key={message.id} className="flex justify-end">
-                <div className="max-w-[85%] border-[3px] border-ink bg-amber/35 px-3 py-2 text-[20px] leading-tight text-ink">
-                  {message.text}
+                <div className="max-w-[85%] whitespace-pre-wrap border-[3px] border-ink bg-amber/35 px-3 py-2 text-[20px] leading-tight text-ink">
+                  {message.content}
                 </div>
               </div>
             ) : (
               <div key={message.id} className="max-w-[92%] space-y-2">
                 <div className="paper-note px-3 py-2 text-[20px] leading-tight text-ink/90">
-                  <div className="mb-1 flex items-center gap-2">
+                  <div className="mb-1 flex flex-wrap items-center gap-2">
                     <span
                       className="kind-badge"
                       style={{
@@ -174,62 +317,57 @@ export function AssistantPanel({
                         color: "#1b1420",
                       }}
                     >
-                      {message.usedAi ? "AI" : "OFFLINE"}
+                      {message.usedAi ? "AI" : "Library (offline)"}
                     </span>
                     <span className="font-pixel text-[8px] uppercase text-ink/70">
-                      {message.usedAi ? "Archivist Wren" : "Archive lookup (no AI)"}
+                      {message.usedAi ? "Archivist Wren" : "Offline library search"}
                     </span>
                   </div>
-                  <div className="whitespace-pre-wrap">{message.text}</div>
+                  <div className="whitespace-pre-wrap">{message.content}</div>
                 </div>
 
-                {message.sources && message.sources.length > 0 && (
+                {message.sources.length > 0 && (
                   <div className="space-y-1.5">
                     <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/80">
                       {message.usedAi ? "Sources" : "Matching files"}
                     </div>
-                    {message.sources.map((source) => (
-                      <button
-                        key={source.entryId}
-                        type="button"
-                        className="flex w-full items-start gap-2 border-2 border-ink/30 bg-parchment/70 px-2 py-1.5 text-left hover:border-ink/60 hover:bg-amber/20"
-                        onClick={() => onOpenEntry(source.entryId)}
-                      >
-                        <span
-                          className="kind-badge shrink-0"
-                          style={{ background: "#e08a3c", color: "#1b1420" }}
+                    <div className="flex flex-wrap gap-1.5">
+                      {message.sources.map((source) => (
+                        <button
+                          key={`${message.id}-${source.entryId}`}
+                          type="button"
+                          title={`${source.relativePath} — ${source.snippet}`}
+                          className="inline-flex max-w-full items-center gap-1.5 border-2 border-ink/40 bg-parchment/80 px-2 py-1 text-left text-[18px] leading-tight text-ink hover:border-ink hover:bg-amber/25"
+                          onClick={() => openSource(source.entryId)}
                         >
-                          DOC
-                        </span>
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate font-pixel text-[9px] leading-relaxed text-ink">
+                          <span
+                            className="kind-badge shrink-0"
+                            style={{ background: "#e08a3c", color: "#1b1420" }}
+                          >
+                            DOC
+                          </span>
+                          <span className="truncate font-pixel text-[9px] leading-relaxed">
                             {source.name}
                           </span>
-                          <span className="block truncate text-[17px] leading-tight text-ink/75">
-                            {source.relativePath}
-                          </span>
-                          <span className="mt-0.5 line-clamp-2 block text-[17px] leading-tight text-ink/80">
-                            {source.snippet}
-                          </span>
-                        </span>
-                      </button>
-                    ))}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 )}
 
                 {!message.usedAi &&
-                  message.offlineHits &&
-                  message.offlineHits.length > 0 && (
+                  offlineHits[message.id] &&
+                  offlineHits[message.id].length > 0 && (
                     <div className="space-y-1.5">
                       <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/80">
                         Offline content suggestions
                       </div>
-                      {message.offlineHits.map((hit) => (
+                      {offlineHits[message.id].map((hit) => (
                         <button
                           key={hit.entry.id}
                           type="button"
                           className="flex w-full items-start gap-2 border-2 border-ink/30 bg-ink/[0.04] px-2 py-1.5 text-left hover:border-ink/60 hover:bg-amber/20"
-                          onClick={() => onOpenEntry(hit.entry.id)}
+                          onClick={() => openSource(hit.entry.id)}
                         >
                           <EntryKindBadge entry={hit.entry} />
                           <span className="min-w-0 flex-1">
@@ -258,24 +396,48 @@ export function AssistantPanel({
           )}
         </div>
 
-        <form onSubmit={onSubmit} className="flex items-center gap-2">
-          <input
+        {showFollowUps && (
+          <div className="flex flex-wrap gap-2">
+            <span className="self-center font-pixel text-[8px] uppercase tracking-wider text-ink/70">
+              Follow up:
+            </span>
+            {followUpsFor(lastMessage).map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                className="border-2 border-ink/40 bg-ink/5 px-2.5 py-1 text-left text-[18px] leading-tight text-ink/90 hover:bg-amber/25"
+                onClick={() => {
+                  setInput(prompt);
+                  inputRef.current?.focus();
+                }}
+                disabled={loading}
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <form onSubmit={onSubmit} className="flex items-end gap-2">
+          <textarea
             ref={inputRef}
-            className="pixel-input"
-            type="text"
+            className="pixel-input min-h-[44px] flex-1 resize-none"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask about your files..."
+            onKeyDown={onInputKeyDown}
+            placeholder="Ask about your files... (Enter sends, Shift+Enter for a new line)"
             aria-label="Ask the Archivist"
+            rows={1}
             spellCheck={false}
             autoComplete="off"
+            disabled={loading}
           />
           <button
             type="submit"
             className="px-btn px-btn-primary shrink-0"
             disabled={loading || input.trim().length === 0}
           >
-            Ask
+            {loading ? "Thinking..." : "Ask"}
           </button>
         </form>
       </div>

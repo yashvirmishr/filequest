@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import type { ContentHit, FsEntry } from "../contracts/types";
+import type { ContentHit, EmbeddingStatus, FsEntry } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage, formatDate } from "../lib/format";
 import { EntryKindBadge } from "./KindBadge";
@@ -31,6 +31,7 @@ export function SearchPalette({
   const [tab, setTab] = useState<SearchTab>("names");
   const [aiMode, setAiMode] = useState(false);
   const [aiEnabled, setAiEnabled] = useState(false);
+  const [embedding, setEmbedding] = useState<EmbeddingStatus | null>(null);
   const [allResults, setAllResults] = useState<ResultRow[]>([]);
   const [showAll, setShowAll] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -53,6 +54,14 @@ export function SearchPalette({
       })
       .catch(() => {
         if (alive) setAiEnabled(false);
+      });
+    api
+      .get_embedding_status()
+      .then((st) => {
+        if (alive) setEmbedding(st);
+      })
+      .catch(() => {
+        /* embedding hint is best-effort and never blocks search */
       });
     return () => {
       alive = false;
@@ -167,6 +176,17 @@ export function SearchPalette({
   };
 
   const trimmed = query.trim();
+  const embeddingHint = embedding
+    ? embedding.state === "indexing"
+      ? `Hybrid search: building embeddings (${embedding.embeddedChunks}/${embedding.totalChunks} chunks)...`
+      : embedding.state === "unavailable"
+        ? "Keyword search (enable an embedding-capable provider in AI Settings)"
+        : embedding.state === "done" && !embedding.stale && embedding.embeddedChunks > 0
+          ? `Hybrid search: semantic + keyword (${embedding.embeddedChunks} chunks embedded)`
+          : embedding.embeddedChunks > 0
+            ? `Keyword search (${embedding.embeddedChunks}/${embedding.totalChunks} chunks embedded — rebuild in AI Settings)`
+            : "Keyword search (embeddings not built yet)"
+    : null;
 
   return (
     <PanelFrame title="Search the archive" eyebrow="Search terminal" onClose={onClose}>
@@ -213,6 +233,12 @@ export function SearchPalette({
             </button>
           )}
         </div>
+
+        {aiMode && embeddingHint && (
+          <div className="text-[18px] leading-tight text-ink/70" aria-live="polite">
+            {embeddingHint}
+          </div>
+        )}
 
         <div className="flex items-center gap-2">
           <span className="kind-badge" style={{ background: "#3f6c8e", color: "#f4e4c1" }}>

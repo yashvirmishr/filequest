@@ -97,6 +97,7 @@ export type InteractionType =
   | "open_search"
   | "open_assistant"
   | "open_collection"
+  | "open_study_desk"
   | "inspect";
 
 export interface WorldObject {
@@ -301,6 +302,37 @@ export interface PlayerState {
   discoveredRegionIds: number[];
 }
 
+/** One persisted turn in an Archivist conversation (v0.2.0 completion). */
+export interface AssistantMessage {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  sources: AssistantSource[];
+  usedAi: boolean;
+  createdAt: number;
+}
+
+/** Reply returned by `ask_assistant_turn`: the answer plus the persisted turn. */
+export interface AssistantReply extends AssistantAnswer {
+  messageId: number;
+  /** "ai" when a provider produced it, "offline" for the deterministic library fallback. */
+  mode: "ai" | "offline";
+}
+
+export type EmbeddingState = "idle" | "indexing" | "done" | "error" | "cancelled" | "unavailable";
+
+/** Status of the vector-embedding index used by hybrid semantic search. */
+export interface EmbeddingStatus {
+  state: EmbeddingState;
+  provider: string | null;
+  model: string | null;
+  totalChunks: number;
+  embeddedChunks: number;
+  /** True when the active provider/model differs from what the index was built with. */
+  stale: boolean;
+  message: string | null;
+}
+
 /** Additive v0.2.0 commands. All existing FileQuestApi methods stay unchanged. */
 export interface FileQuestApiV2 {
   get_file_preview(entryId: number): Promise<FilePreview>;
@@ -320,6 +352,13 @@ export interface FileQuestApiV2 {
   ask_assistant(question: string): Promise<AssistantAnswer>;
   get_player_state(): Promise<PlayerState>;
   save_player_state(state: PlayerState): Promise<void>;
+  /* v0.2.0 completion additions */
+  ask_assistant_turn(question: string): Promise<AssistantReply>;
+  get_assistant_history(): Promise<AssistantMessage[]>;
+  clear_assistant_history(): Promise<void>;
+  get_embedding_status(): Promise<EmbeddingStatus>;
+  start_embedding_index(): Promise<void>;
+  cancel_embedding_index(): Promise<void>;
 }
 
 export type ScreenId =

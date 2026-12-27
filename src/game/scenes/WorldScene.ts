@@ -48,7 +48,7 @@ const ENABLE_REGION_AMBIENT = true;
 /** Sensible existing frame to use if the object sheet lacks the new 14..17 frames. */
 const OBJECT_FALLBACK_FRAMES: Partial<Record<WorldObject["objectType"], number>> = {
   npc: 12,
-  study_desk: 1,
+  study_desk: 13,
   shrine: 3,
   cabinet_virtual: 1,
 };
@@ -762,7 +762,8 @@ export class WorldScene extends Phaser.Scene {
       if (this.marker) this.marker.setVisible(false);
     }
 
-    // Pulsing highlight marker from highlightEntry().
+    // Highlight ring: explicit highlightEntry() wins; otherwise gently pulse
+    // around the currently focused interactable (no floating name label).
     if (this.highlightTarget) {
       const center = this.objectCenter(this.highlightTarget);
       const pulse = Math.sin(time / 160);
@@ -772,6 +773,17 @@ export class WorldScene extends Phaser.Scene {
       this.highlightRing.setVisible(true);
       const mp = this.markerPosition(this.highlightTarget);
       this.highlightLabel.setPosition(mp.x, mp.y - 19).setVisible(true);
+    } else if (this.currentTarget && this.inputEnabled) {
+      const center = this.objectCenter(this.currentTarget);
+      const pulse = 0.5 + 0.5 * Math.sin(time / 260);
+      this.highlightRing.setPosition(center.x, center.y);
+      this.highlightRing.setScale(0.9 + 0.1 * pulse);
+      this.highlightRing.setAlpha(0.22 + 0.28 * pulse);
+      this.highlightRing.setVisible(true);
+      this.highlightLabel.setVisible(false);
+    } else {
+      this.highlightRing.setVisible(false);
+      this.highlightLabel.setVisible(false);
     }
   }
 

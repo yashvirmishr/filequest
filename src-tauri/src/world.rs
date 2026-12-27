@@ -1047,10 +1047,97 @@ fn overlay_candidates() -> Vec<(i32, i32)> {
     out
 }
 
+/// Tile judgement shared by the overlay placement helpers: a walkable tile
+/// that is not structural (no walls, water, void, doorway or carpet strip).
+fn is_overlay_walkable_tile(t: u8) -> bool {
+    !matches!(
+        t,
+        TILE_WATER | TILE_WALL | TILE_WALL_WINDOW | TILE_DOORWAY | TILE_CARPET | TILE_VOID
+    )
+}
+
+/// Deterministic candidate tiles for an interior study desk. Side/corner tiles
+/// come first so the desk never sits in the central walking lanes, and the
+/// doorway column is always excluded.
+fn interior_desk_candidates(w: i32, h: i32) -> Vec<(i32, i32)> {
+    let mut out: Vec<(i32, i32)> = Vec::new();
+    let door_x = w / 2;
+    let rows = [2, 3, h - 4, h - 5, 4, 5];
+    let cols = [2, w - 3, 3, w - 4];
+    for &y in &rows {
+        for &x in &cols {
+            if in_bounds(x, y, w, h) && x != door_x {
+                out.push((x, y));
+            }
+        }
+    }
+    for y in 2..=h - 3 {
+        for x in 2..=w - 3 {
+            if x != door_x {
+                out.push((x, y));
+            }
+        }
+    }
+    let mut seen = HashSet::new();
+    out.retain(|c| seen.insert(*c));
+    out
+}
+
+/// Ensure a region interior has exactly one study desk. Existing desks (and all
+/// baseline objects) are never moved; a desk is only inserted when the region
+/// has none yet and a free walkable tile is available.
+fn ensure_region_study_desk(conn: &Connection, region_id: i64, map_id: i64) -> Result<(), String> {
+    let objects = db::get_objects_conn(conn, region_id)?;
+    if objects.iter().any(|o| o.object_type == "study_desk") {
+        return Ok(());
+    }
+    let map = match db::get_map_conn(conn, map_id)? {
+        Some(m) => m,
+        None => return Ok(()),
+    };
+    let occupied: HashSet<(i32, i32)> = objects
+        .iter()
+        .map(|o| (o.position_x, o.position_y))
+        .collect();
+    let portal = objects.iter().find(|o| o.object_type == "portal");
+
+    for (x, y) in interior_desk_candidates(map.width, map.height) {
+        if !in_bounds(x, y, map.width, map.height) {
+            continue;
+        }
+        let t = map.tile_data[(y * map.width + x) as usize];
+        if !is_overlay_walkable_tile(t) || occupied.contains(&(x, y)) {
+            continue;
+        }
+        // Keep the doorway/portal approach clear.
+        if let Some(p) = portal {
+            if (p.position_x - x).abs() <= 1 && (p.position_y - y).abs() <= 1 {
+                continue;
+            }
+        }
+        db::insert_object_conn(
+            conn,
+            region_id,
+            None,
+            None,
+            "study_desk",
+            "Study Desk",
+            x,
+            y,
+            "open_study_desk",
+            Some("Revise topics and recent documents"),
+            None,
+        )?;
+        return Ok(());
+    }
+    Ok(())
+}
+
 /// Sync the dynamic world overlay (Archivist npc + virtual collection
-/// cabinets) on the overworld. Idempotent: existing overlay objects are only
-/// replaced when the collection set changed; non-overlay objects are never
-/// touched or moved.
+/// cabinets + study desks) on the overworld and in every region interior.
+/// Idempotent: existing overlay objects are only replaced when the collection
+/// set changed; non-overlay objects are never touched or moved. Study desks
+/// are only inserted when missing, so repeated scans keep them in place.
 pub fn sync_overlay_conn(conn: &Connection) -> Result<(), String> {
     let overworld = match conn
         .query_row(
@@ -1078,87 +1165,150 @@ pub fn sync_overlay_conn(conn: &Connection) -> Result<(), String> {
         .filter(|o| o.object_type == "cabinet_virtual")
         .map(|o| o.collection_id)
         .collect();
+    // Self-heal: a study desk sharing a tile with another object (older builds
+    // could place it on the Archivist's tile) is removed so placement reruns.
+    let mut desk_overlaps = false;
+    if let Some(desk) = objects.iter().find(|o| o.object_type == "study_desk") {
+        desk_overlaps = objects.iter().any(|o| {
+            o.object_type != "study_desk"
+                && o.position_x == desk.position_x
+                && o.position_y == desk.position_y
+        });
+        if desk_overlaps {
+            conn.execute(
+                "DELETE FROM world_objects WHERE id = ?1",
+                rusqlite::params![desk.id],
+            )
+            .map_err(|e| format!("Could not remove overlapping study desk: {}", e))?;
+        }
+    }
+    let existing_desk =
+        !desk_overlaps && objects.iter().find(|o| o.object_type == "study_desk").is_some();
     let desired_ids: Vec<Option<i64>> = collections.iter().map(|c| Some(c.id)).collect();
-    if existing_npc && existing_cabs == desired_ids {
-        return Ok(()); // already in sync (idempotent)
-    }
+    let npc_cabs_in_sync = existing_npc && existing_cabs == desired_ids;
 
-    let map = db::get_map_conn(conn, map_id)?;
-    let walkable = |x: i32, y: i32| -> bool {
-        match &map {
-            Some(m) if x >= 0 && y >= 0 && x < m.width && y < m.height => {
-                let t = m.tile_data[(y * m.width + x) as usize];
-                !matches!(t, TILE_WATER | TILE_WALL | TILE_WALL_WINDOW | TILE_VOID)
+    if !npc_cabs_in_sync || !existing_desk {
+        let map = db::get_map_conn(conn, map_id)?;
+        let walkable = |x: i32, y: i32| -> bool {
+            match &map {
+                Some(m) if x >= 0 && y >= 0 && x < m.width && y < m.height => {
+                    let t = m.tile_data[(y * m.width + x) as usize];
+                    is_overlay_walkable_tile(t)
+                }
+                _ => false,
             }
-            _ => false,
-        }
-    };
-    let mut occupied: HashSet<(i32, i32)> = objects
-        .iter()
-        .filter(|o| !(o.object_type == "npc" || o.object_type == "cabinet_virtual"))
-        .map(|o| (o.position_x, o.position_y))
-        .collect();
-    let mut candidates: Vec<(i32, i32)> = overlay_candidates()
-        .into_iter()
-        .filter(|(x, y)| walkable(*x, *y) && !occupied.contains(&(*x, *y)))
-        .collect();
-    // De-duplicate while preserving order.
-    let mut seen = HashSet::new();
-    candidates.retain(|c| seen.insert(*c));
-    let mut next_pos = |occupied: &mut HashSet<(i32, i32)>| -> Option<(i32, i32)> {
-        while let Some(pos) = candidates.first().copied() {
-            candidates.remove(0);
-            if !occupied.contains(&pos) {
-                occupied.insert(pos);
-                return Some(pos);
+        };
+        // Everything that is not about to be re-created (including an existing
+        // study desk) stays occupied so overlay pieces never overlap.
+        let mut occupied: HashSet<(i32, i32)> = objects
+            .iter()
+            .filter(|o| {
+                // npc/cabinets are only excluded when they are about to be
+                // deleted and re-created; otherwise they stay occupied so the
+                // study desk can never land on the Archivist's tile.
+                npc_cabs_in_sync || !(o.object_type == "npc" || o.object_type == "cabinet_virtual")
+            })
+            .map(|o| (o.position_x, o.position_y))
+            .collect();
+        let mut candidates: Vec<(i32, i32)> = overlay_candidates()
+            .into_iter()
+            .filter(|(x, y)| walkable(*x, *y) && !occupied.contains(&(*x, *y)))
+            .collect();
+        // De-duplicate while preserving order.
+        let mut seen = HashSet::new();
+        candidates.retain(|c| seen.insert(*c));
+        let mut next_pos = |occupied: &mut HashSet<(i32, i32)>| -> Option<(i32, i32)> {
+            while let Some(pos) = candidates.first().copied() {
+                candidates.remove(0);
+                if !occupied.contains(&pos) {
+                    occupied.insert(pos);
+                    return Some(pos);
+                }
+            }
+            None
+        };
+
+        if !npc_cabs_in_sync {
+            // Delete old NPC/cabinet overlay objects only (never baseline objects,
+            // and keep an existing study desk in place).
+            conn.execute(
+                "DELETE FROM world_objects WHERE region_id = ?1 AND object_type IN ('npc','cabinet_virtual')",
+                rusqlite::params![overworld_id],
+            )
+            .map_err(|e| format!("Could not clear old overlay: {}", e))?;
+
+            // Archivist NPC.
+            if let Some((nx, ny)) = next_pos(&mut occupied) {
+                db::insert_object_full_conn(
+                    conn,
+                    overworld_id,
+                    None,
+                    None,
+                    "npc",
+                    "Archivist",
+                    nx,
+                    ny,
+                    "open_assistant",
+                    Some("Ask about your library"),
+                    None,
+                    None,
+                )?;
+            }
+            // One cabinet_virtual per collection (max 6).
+            for coll in collections.iter().take(6) {
+                if let Some((cx, cy)) = next_pos(&mut occupied) {
+                    db::insert_object_full_conn(
+                        conn,
+                        overworld_id,
+                        None,
+                        None,
+                        "cabinet_virtual",
+                        &coll.title,
+                        cx,
+                        cy,
+                        "open_collection",
+                        Some(&coll.description),
+                        Some("virtual"),
+                        Some(coll.id),
+                    )?;
+                }
             }
         }
-        None
-    };
 
-    // Delete old overlay objects only.
-    conn.execute(
-        "DELETE FROM world_objects WHERE region_id = ?1 AND object_type IN ('npc','cabinet_virtual')",
-        rusqlite::params![overworld_id],
-    )
-    .map_err(|e| format!("Could not clear old overlay: {}", e))?;
-
-    // Archivist NPC.
-    if let Some((nx, ny)) = next_pos(&mut occupied) {
-        db::insert_object_full_conn(
-            conn,
-            overworld_id,
-            None,
-            None,
-            "npc",
-            "Archivist",
-            nx,
-            ny,
-            "open_assistant",
-            Some("Ask about your library"),
-            None,
-            None,
-        )?;
-    }
-    // One cabinet_virtual per collection (max 6).
-    for coll in collections.iter().take(6) {
-        if let Some((cx, cy)) = next_pos(&mut occupied) {
-            db::insert_object_full_conn(
-                conn,
-                overworld_id,
-                None,
-                None,
-                "cabinet_virtual",
-                &coll.title,
-                cx,
-                cy,
-                "open_collection",
-                Some(&coll.description),
-                Some("virtual"),
-                Some(coll.id),
-            )?;
+        // Overworld study desk: place once in the plaza if a free tile exists.
+        if !existing_desk {
+            if let Some((dx, dy)) = next_pos(&mut occupied) {
+                db::insert_object_conn(
+                    conn,
+                    overworld_id,
+                    None,
+                    None,
+                    "study_desk",
+                    "Study Desk",
+                    dx,
+                    dy,
+                    "open_study_desk",
+                    Some("Revise topics and recent documents"),
+                    None,
+                )?;
+            }
         }
     }
+
+    // Every non-overworld region interior gets one study desk.
+    let mut stmt = conn
+        .prepare("SELECT id, map_id FROM world_regions WHERE is_overworld = 0 ORDER BY id ASC")
+        .map_err(|e| format!("Could not list regions: {}", e))?;
+    let regions: Vec<(i64, i64)> = stmt
+        .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+        .map_err(|e| format!("Could not read regions: {}", e))?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| format!("Could not read region rows: {}", e))?;
+    drop(stmt);
+    for (region_id, region_map_id) in regions {
+        ensure_region_study_desk(conn, region_id, region_map_id)?;
+    }
+
     Ok(())
 }
 
@@ -1271,5 +1421,116 @@ mod tests {
         assert_eq!(theme_suffix("garden"), "Garden");
         assert_eq!(theme_suffix("district"), "District");
         assert_eq!(theme_suffix("village"), "Village");
+    }
+
+    #[test]
+    fn sync_overlay_places_one_study_desk_and_is_idempotent() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "filequest_overlay_test_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let db = Db::open(dir.join("test.db")).expect("open test db");
+
+        let result: Result<(), String> = db.with_connection_mut(|conn| {
+            let ow_id = db::insert_region_conn(conn, "World", None, "overworld", "desc", true, 0)?;
+            let ow_tiles = vec![TILE_PATH; (OVERWORLD_WIDTH * OVERWORLD_HEIGHT) as usize];
+            db::insert_map_conn(
+                conn,
+                ow_id,
+                OVERWORLD_WIDTH,
+                OVERWORLD_HEIGHT,
+                &ow_tiles,
+                1,
+            )?;
+            db::insert_object_conn(
+                conn,
+                ow_id,
+                None,
+                None,
+                "fountain",
+                "Fountain",
+                20,
+                14,
+                "inspect",
+                None,
+                None,
+            )?;
+
+            let reg_id = db::insert_region_conn(conn, "Maths", None, "observatory", "desc", false, 0)?;
+            let tiles = generate_interior_tiles("observatory", 42);
+            let w = REGION_WIDTH;
+            let h = REGION_HEIGHT;
+            db::insert_map_conn(conn, reg_id, w, h, &tiles, 42)?;
+            let portal_x = w / 2;
+            let portal_y = h - 2;
+            db::insert_object_conn(
+                conn,
+                reg_id,
+                None,
+                None,
+                "portal",
+                "Exit to Overworld",
+                portal_x,
+                portal_y,
+                "enter_overworld",
+                None,
+                None,
+            )?;
+
+            sync_overlay_conn(conn)?;
+
+            let ow_objects = db::get_objects_conn(conn, ow_id)?;
+            let reg_objects = db::get_objects_conn(conn, reg_id)?;
+            assert_eq!(
+                ow_objects.iter().filter(|o| o.object_type == "study_desk").count(),
+                1
+            );
+            assert_eq!(
+                reg_objects.iter().filter(|o| o.object_type == "study_desk").count(),
+                1
+            );
+            let desk = reg_objects
+                .iter()
+                .find(|o| o.object_type == "study_desk")
+                .expect("interior desk");
+            assert_eq!(desk.interaction_type, "open_study_desk");
+            assert_eq!(desk.name, "Study Desk");
+            let portal = reg_objects
+                .iter()
+                .find(|o| o.object_type == "portal")
+                .expect("portal baseline");
+            assert_eq!((portal.position_x, portal.position_y), (portal_x, portal_y));
+            assert!(
+                (desk.position_x - portal_x).abs() > 1 || (desk.position_y - portal_y).abs() > 1,
+                "desk must not block the portal"
+            );
+            assert_eq!(
+                reg_objects.len(),
+                2,
+                "only the baseline portal plus one study desk"
+            );
+
+            let signature = |objs: &[WorldObject]| -> Vec<(String, i32, i32)> {
+                objs.iter()
+                    .map(|o| (o.object_type.clone(), o.position_x, o.position_y))
+                    .collect()
+            };
+            let ow_sig = signature(&ow_objects);
+            let reg_sig = signature(&reg_objects);
+
+            // Second call must be a no-op: identical objects at identical tiles.
+            sync_overlay_conn(conn)?;
+            assert_eq!(signature(&db::get_objects_conn(conn, ow_id)?), ow_sig);
+            assert_eq!(signature(&db::get_objects_conn(conn, reg_id)?), reg_sig);
+            Ok(())
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+        result.expect("overlay sync");
     }
 }

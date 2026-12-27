@@ -29,6 +29,10 @@ pub struct AppState {
     pub content_status: Arc<Mutex<ContentStatus>>,
     pub content_cancel: Arc<AtomicBool>,
     pub content_running: Arc<AtomicBool>,
+    /// Vector-embedding index job state (v0.2.0 completion).
+    pub embedding_status: Arc<Mutex<crate::models::EmbeddingStatus>>,
+    pub embedding_cancel: Arc<AtomicBool>,
+    pub embedding_running: Arc<AtomicBool>,
 }
 
 impl AppState {
@@ -41,6 +45,9 @@ impl AppState {
             content_status: Arc::new(Mutex::new(ContentStatus::default())),
             content_cancel: Arc::new(AtomicBool::new(false)),
             content_running: Arc::new(AtomicBool::new(false)),
+            embedding_status: Arc::new(Mutex::new(crate::models::EmbeddingStatus::default())),
+            embedding_cancel: Arc::new(AtomicBool::new(false)),
+            embedding_running: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -98,6 +105,8 @@ pub fn run() {
                     .and_then(|v| v.parse::<i64>().ok());
                 drop(conn);
                 let state = boot_handle.state::<AppState>();
+                // Idempotent overlay sync (keeps Archivist / cabinets / study desks current and repairs overlaps).
+                let _ = crate::world::sync_overlay_db(&state.db);
 
                 // One-time rescan after the scanner started skipping noise
                 // directories (.git, node_modules, ...), so old indexes lose
@@ -159,6 +168,12 @@ pub fn run() {
             commands::ask_assistant,
             commands::get_player_state,
             commands::save_player_state,
+            commands::ask_assistant_turn,
+            commands::get_assistant_history,
+            commands::clear_assistant_history,
+            commands::get_embedding_status,
+            commands::start_embedding_index,
+            commands::cancel_embedding_index,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileQuest");

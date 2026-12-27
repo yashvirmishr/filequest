@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import type { AiConfig, AiProviderId, AiStatus, ContentStatus } from "../contracts/types";
+import type {
+  AiConfig,
+  AiProviderId,
+  AiStatus,
+  ContentStatus,
+  EmbeddingStatus,
+} from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/format";
 import { PanelFrame } from "./PanelFrame";
@@ -26,6 +32,7 @@ export function AiSettingsPanel({
 }) {
   const [status, setStatus] = useState<AiStatus | null>(null);
   const [contentStatus, setContentStatus] = useState<ContentStatus | null>(null);
+  const [embeddingStatus, setEmbeddingStatus] = useState<EmbeddingStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -59,6 +66,15 @@ export function AiSettingsPanel({
     }
   }, []);
 
+  const refreshEmbedding = useCallback(async () => {
+    try {
+      const st = await api.get_embedding_status();
+      setEmbeddingStatus(st);
+    } catch {
+      /* embedding status is best-effort */
+    }
+  }, []);
+
   useEffect(() => {
     let alive = true;
     setLoading(true);
@@ -66,11 +82,13 @@ export function AiSettingsPanel({
     Promise.all([
       api.get_ai_status(),
       api.get_content_status().catch(() => null),
+      api.get_embedding_status().catch(() => null),
     ])
-      .then(([ai, content]) => {
+      .then(([ai, content, embedding]) => {
         if (!alive) return;
         applyStatus(ai);
         if (content) setContentStatus(content);
+        if (embedding) setEmbeddingStatus(embedding);
       })
       .catch((err) => {
         if (alive) setError(errorMessage(err));
@@ -90,6 +108,14 @@ export function AiSettingsPanel({
     }, 150);
     return () => clearInterval(iv);
   }, [contentStatus?.state, refreshContent]);
+
+  useEffect(() => {
+    if (embeddingStatus?.state !== "indexing") return;
+    const iv = window.setInterval(() => {
+      void refreshEmbedding();
+    }, 400);
+    return () => clearInterval(iv);
+  }, [embeddingStatus?.state, refreshEmbedding]);
 
   const handleProviderChange = (next: AiProviderId) => {
     setProvider(next);
@@ -170,6 +196,7 @@ export function AiSettingsPanel({
       const next = await api.get_ai_status();
       applyStatus(next);
       await refreshContent();
+      await refreshEmbedding();
       setConfirmDelete(false);
       notify("success", "All AI-generated data was deleted.");
     } catch (err) {
@@ -201,10 +228,38 @@ export function AiSettingsPanel({
     }
   };
 
+  const handleStartEmbeddings = async () => {
+    try {
+      await api.start_embedding_index();
+      await refreshEmbedding();
+      notify("info", "Embedding build started.");
+    } catch (err) {
+      notify("error", errorMessage(err));
+    }
+  };
+
+  const handleCancelEmbeddings = async () => {
+    try {
+      await api.cancel_embedding_index();
+      await refreshEmbedding();
+    } catch (err) {
+      notify("error", errorMessage(err));
+    }
+  };
+
   const indexing = contentStatus?.state === "indexing";
   const total = contentStatus?.totalFiles ?? 0;
   const indexed = contentStatus?.indexedFiles ?? 0;
   const pct = total > 0 ? Math.min(100, Math.round((indexed / total) * 100)) : 0;
+  const embeddingIndexing = embeddingStatus?.state === "indexing";
+  const embeddingTotal = embeddingStatus?.totalChunks ?? 0;
+  const embeddingDone = embeddingStatus?.embeddedChunks ?? 0;
+  const embeddingPct =
+    embeddingTotal > 0
+      ? Math.min(100, Math.round((embeddingDone / embeddingTotal) * 100))
+      : embeddingStatus?.state === "done"
+        ? 100
+        : 0;
 
   return (
     <PanelFrame title="AI Settings" eyebrow="Intelligence & indexing" onClose={onClose}>
@@ -425,6 +480,101 @@ export function AiSettingsPanel({
                   type="button"
                   className="px-btn px-btn-sm px-btn-danger"
                   onClick={() => void handleCancelIndex()}
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Semantic search (embeddings) */}
+          <div className="border-t-[3px] border-ink/30 pt-4">
+            <div className="font-pixel text-[10px] uppercase text-ink">
+              Semantic search (embeddings)
+            </div>
+            <p className="mt-1 text-[19px] leading-tight text-ink/80">
+              Hybrid search combines FTS5 keyword matches with vector embeddings for
+              meaning-based results. When embeddings are unavailable or not built yet,
+              search automatically falls back to lexical (keyword) matching.
+            </p>
+
+            {embeddingStatus ? (
+              <div className="pixel-inset mt-3 space-y-2 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[19px] text-ink/85">
+                  <span className="font-pixel text-[8px] uppercase tracking-wider">
+                    State: {embeddingStatus.state}
+                  </span>
+                  <span>
+                    {embeddingDone} / {embeddingTotal} chunks embedded
+                  </span>
+                </div>
+                <div
+                  className="pixel-bar"
+                  role="progressbar"
+                  aria-label="Embedding index progress"
+                  aria-valuenow={embeddingPct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                >
+                  <div
+                    className={`h-full transition-[width] duration-150 ${
+                      embeddingIndexing ? "pixel-bar-fill" : ""
+                    }`}
+                    style={{
+                      width: `${embeddingPct}%`,
+                      background: embeddingIndexing
+                        ? undefined
+                        : embeddingStatus.state === "error" ||
+                            embeddingStatus.state === "unavailable"
+                          ? "#c65b6e"
+                          : "#6b9e5e",
+                    }}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-1 text-[18px] text-ink/75">
+                  <span>
+                    Provider: {embeddingStatus.provider ?? "none"}
+                  </span>
+                  <span>Model: {embeddingStatus.model ?? "none"}</span>
+                </div>
+                {embeddingStatus.stale && (
+                  <div className="border-[2px] border-amber bg-amber/20 px-2 py-1.5 text-[18px] leading-tight text-[#7a4a1c]">
+                    The active AI provider or model changed since these embeddings were
+                    built. Rebuild embeddings to refresh semantic search.
+                  </div>
+                )}
+                {embeddingStatus.state === "unavailable" && (
+                  <div className="text-[18px] leading-tight text-ink/75">
+                    Embeddings are unavailable right now — search falls back to keyword
+                    matching.
+                  </div>
+                )}
+                {embeddingStatus.message && (
+                  <div className="text-[18px] leading-tight text-ink/75">
+                    {embeddingStatus.message}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="mt-3 text-[18px] text-ink/70">
+                Checking embedding status...
+              </div>
+            )}
+
+            <div className="mt-3 flex flex-wrap gap-3">
+              <button
+                type="button"
+                className="px-btn px-btn-sm"
+                onClick={() => void handleStartEmbeddings()}
+                disabled={embeddingIndexing || embeddingStatus?.state === "unavailable"}
+              >
+                {embeddingIndexing ? "Building embeddings..." : "Build embeddings"}
+              </button>
+              {embeddingIndexing && (
+                <button
+                  type="button"
+                  className="px-btn px-btn-sm px-btn-danger"
+                  onClick={() => void handleCancelEmbeddings()}
                 >
                   Cancel
                 </button>

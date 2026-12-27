@@ -15,9 +15,10 @@ use crate::ai;
 use crate::content;
 use crate::db::Db;
 use crate::models::{
-    AiConfig, AiStatus, AssistantAnswer, ContentHit, ContentStatus, DocumentInsight, FileMetadata,
-    FilePreview, FsEntry, PlayerState, RegionDetail, RelatedFile, ScanStatus, ScanSummary,
-    VirtualCollection, WorldState,
+    AiConfig, AiStatus, AssistantAnswer, AssistantMessage, AssistantReply, ContentHit,
+    ContentStatus, DocumentInsight, EmbeddingStatus, FileMetadata, FilePreview, FsEntry,
+    PlayerState, RegionDetail, RelatedFile, ScanStatus, ScanSummary, VirtualCollection,
+    WorldState,
 };
 use crate::scanner;
 use crate::world;
@@ -444,4 +445,73 @@ pub fn save_player_state(
     state: PlayerState,
 ) -> Result<(), String> {
     crate::db::save_player_state_db(&app_state.db, &state)
+}
+
+#[tauri::command]
+pub fn ask_assistant_turn(
+    state: State<'_, AppState>,
+    question: String,
+) -> Result<AssistantReply, String> {
+    ai::ask_assistant_turn(&state.db, &question)
+}
+
+#[tauri::command]
+pub fn get_assistant_history(state: State<'_, AppState>) -> Result<Vec<AssistantMessage>, String> {
+    ai::assistant_history(&state.db)
+}
+
+#[tauri::command]
+pub fn clear_assistant_history(state: State<'_, AppState>) -> Result<(), String> {
+    ai::clear_assistant_history(&state.db)
+}
+
+#[tauri::command]
+pub fn get_embedding_status(state: State<'_, AppState>) -> Result<EmbeddingStatus, String> {
+    let mut st = ai::get_embedding_status(&state.db)?;
+    // Merge the live background-job state (indexing progress, errors, cancel)
+    // over the counts computed from the database.
+    if let Ok(live) = state.embedding_status.lock() {
+        if !matches!(live.state, crate::models::EmbeddingState::Idle) {
+            st.state = live.state;
+            st.embedded_chunks = live.embedded_chunks;
+            st.total_chunks = live.total_chunks;
+            st.message = live.message.clone().or(st.message);
+            if live.provider.is_some() {
+                st.provider = live.provider.clone();
+            }
+            if live.model.is_some() {
+                st.model = live.model.clone();
+            }
+        }
+    }
+    Ok(st)
+}
+
+/// Start the background embedding index (no-op if already running).
+fn spawn_embedding_index(state: &AppState) -> bool {
+    if state.embedding_running.swap(true, Ordering::SeqCst) {
+        return false;
+    }
+    state.embedding_cancel.store(false, Ordering::SeqCst);
+    let db = state.db.clone();
+    let status = state.embedding_status.clone();
+    let cancel = state.embedding_cancel.clone();
+    let running = state.embedding_running.clone();
+    std::thread::spawn(move || {
+        ai::run_embedding_job(&db, status, cancel);
+        running.store(false, Ordering::SeqCst);
+    });
+    true
+}
+
+#[tauri::command]
+pub fn start_embedding_index(state: State<'_, AppState>) -> Result<(), String> {
+    let _ = spawn_embedding_index(&state);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_embedding_index(state: State<'_, AppState>) -> Result<(), String> {
+    state.embedding_cancel.store(true, Ordering::SeqCst);
+    Ok(())
 }

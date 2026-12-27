@@ -432,6 +432,33 @@ fn open_and_check(path: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
+/// v0.2.0 intelligence completion: embeddings + assistant conversation history.
+const SCHEMA_V3: &str = r#"
+CREATE TABLE IF NOT EXISTS document_embeddings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id INTEGER NOT NULL,
+    chunk_id INTEGER,
+    model TEXT NOT NULL,
+    dim INTEGER NOT NULL,
+    vector BLOB NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_doc_embeddings_entry ON document_embeddings(entry_id);
+CREATE INDEX IF NOT EXISTS idx_doc_embeddings_model ON document_embeddings(model);
+
+CREATE TABLE IF NOT EXISTS assistant_messages (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    conversation TEXT NOT NULL DEFAULT 'default',
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    used_ai INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_assistant_messages_conv ON assistant_messages(conversation, id);
+"#;
+
 /// Public wrapper so background jobs can migrate a connection they opened themselves.
 pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
     migrate(conn)
@@ -451,6 +478,12 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(SCHEMA_V2)
             .map_err(|e| format!("Could not create v2 schema: {}", e))?;
         conn.pragma_update(None, "user_version", 2)
+            .map_err(|e| format!("Could not record schema version: {}", e))?;
+    }
+    if version < 3 {
+        conn.execute_batch(SCHEMA_V3)
+            .map_err(|e| format!("Could not create v3 schema: {}", e))?;
+        conn.pragma_update(None, "user_version", 3)
             .map_err(|e| format!("Could not record schema version: {}", e))?;
     }
     Ok(())

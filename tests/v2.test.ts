@@ -135,3 +135,82 @@ describe("v2 related files, collections and player state", () => {
     expect(loaded.discoveredRegionIds).toEqual([1, 2]);
   });
 });
+
+describe("v2 assistant conversation history", () => {
+  it("records an offline user/assistant turn and clears history", async () => {
+    await mockApi.set_ai_config({
+      enabled: false,
+      provider: "none",
+      endpoint: null,
+      model: null,
+      apiKey: null,
+    });
+    await mockApi.clear_assistant_history();
+
+    const reply = await mockApi.ask_assistant_turn("Find my Chemistry IA sources");
+    expect(reply.mode).toBe("offline");
+    expect(reply.usedAi).toBe(false);
+    expect(reply.messageId).toBeGreaterThan(0);
+    expect(reply.answer.toLowerCase()).toContain("offline");
+    expect(reply.sources.length).toBeGreaterThan(0);
+
+    const history = await mockApi.get_assistant_history();
+    expect(history).toHaveLength(2);
+    expect(history[0].role).toBe("user");
+    expect(history[0].content).toBe("Find my Chemistry IA sources");
+    expect(history[1].role).toBe("assistant");
+    expect(history[1].id).toBe(reply.messageId);
+    expect(history[1].sources).toEqual(reply.sources);
+
+    await mockApi.clear_assistant_history();
+    expect(await mockApi.get_assistant_history()).toEqual([]);
+  });
+
+  it("uses AI mode with an enabled provider and keeps multi-turn history", async () => {
+    await mockApi.clear_assistant_history();
+    await mockApi.set_ai_config({
+      enabled: true,
+      provider: "local",
+      endpoint: null,
+      model: "mock-model",
+      apiKey: null,
+    });
+
+    const first = await mockApi.ask_assistant_turn("Chemistry revision");
+    const second = await mockApi.ask_assistant_turn("Maths revision");
+    expect(first.mode).toBe("ai");
+    expect(second.mode).toBe("ai");
+    expect(second.messageId).toBeGreaterThan(first.messageId);
+
+    const history = await mockApi.get_assistant_history();
+    expect(history).toHaveLength(4);
+    expect(history.map((m) => m.role)).toEqual(["user", "assistant", "user", "assistant"]);
+
+    await mockApi.set_ai_config({
+      enabled: false,
+      provider: "none",
+      endpoint: null,
+      model: null,
+      apiKey: null,
+    });
+    await mockApi.clear_assistant_history();
+  });
+});
+
+describe("v2 embedding status", () => {
+  it("reports idle status with stale false and supports build then cancel", async () => {
+    await mockApi.cancel_embedding_index();
+    const initial = await mockApi.get_embedding_status();
+    expect(initial.stale).toBe(false);
+
+    await mockApi.start_embedding_index();
+    const running = await mockApi.get_embedding_status();
+    expect(["indexing", "done"]).toContain(running.state);
+    expect(running.totalChunks).toBeGreaterThan(0);
+    expect(running.embeddedChunks).toBeLessThanOrEqual(running.totalChunks);
+
+    await mockApi.cancel_embedding_index();
+    const after = await mockApi.get_embedding_status();
+    expect(["cancelled", "done"]).toContain(after.state);
+  });
+});

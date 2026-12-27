@@ -18,6 +18,7 @@ import { SearchPalette } from "./SearchPalette";
 import { ThemeBadge } from "./ThemeBadge";
 import { type Notify } from "./Toasts";
 import { VirtualCollectionPanel } from "./VirtualCollectionPanel";
+import { StudyDeskOverlay } from "./inworld/StudyDeskOverlay";
 
 type ChildOverlay =
   | { kind: "file"; entryId: number }
@@ -30,6 +31,7 @@ type Overlay =
   | { kind: "ai" }
   | { kind: "assistant" }
   | { kind: "collection"; collectionId: number | null }
+  | { kind: "study_desk" }
   | { kind: "file"; entryId: number }
   | { kind: "folder"; parentId: number | null; folderName: string }
   | { kind: "noticeboard" }
@@ -296,7 +298,10 @@ export function WorldScreen({
       case "interact": {
         const obj = ev.object;
         setActiveObject(obj);
-        switch (obj.interactionType) {
+        // `open_study_desk` is a v0.2.0 interaction; cast so this switch keeps
+        // working even when the shared contracts types lag behind the backend.
+        const interaction = obj.interactionType as string;
+        switch (interaction) {
           case "open_file":
             if (obj.linkedEntryId != null) {
               setOverlay({ kind: "file", entryId: obj.linkedEntryId });
@@ -322,6 +327,9 @@ export function WorldScreen({
             break;
           case "open_collection":
             setOverlay({ kind: "collection", collectionId: obj.collectionId ?? null });
+            break;
+          case "open_study_desk":
+            setOverlay({ kind: "study_desk" });
             break;
           case "inspect":
             notify("info", flavourForObject(obj));
@@ -498,7 +506,8 @@ export function WorldScreen({
 
   const promptPrimary = () => {
     if (!activeObject) return null;
-    switch (activeObject.interactionType) {
+    const interaction = activeObject.interactionType as string;
+    switch (interaction) {
       case "open_file":
         return activeObject.linkedEntryId != null ? (
           <>
@@ -576,6 +585,16 @@ export function WorldScreen({
             }
           >
             Browse collection
+          </button>
+        );
+      case "open_study_desk":
+        return (
+          <button
+            type="button"
+            className="px-btn px-btn-sm px-btn-primary"
+            onClick={() => setOverlay({ kind: "study_desk" })}
+          >
+            Open study desk
           </button>
         );
       case "enter_region":
@@ -717,13 +736,15 @@ export function WorldScreen({
                     ? "Book"
                     : activeObject.interactionType === "open_folder"
                       ? "Shelf"
-                      : activeObject.interactionType === "enter_region"
-                        ? "Landmark"
-                        : activeObject.interactionType === "enter_overworld"
-                          ? "Waystone"
-                          : activeObject.objectType === "sign"
-                            ? "Sign"
-                            : "Curiosity"}
+                      : (activeObject.interactionType as string) === "open_study_desk"
+                        ? "Study desk"
+                        : activeObject.interactionType === "enter_region"
+                          ? "Landmark"
+                          : activeObject.interactionType === "enter_overworld"
+                            ? "Waystone"
+                            : activeObject.objectType === "sign"
+                              ? "Sign"
+                              : "Curiosity"}
                 </div>
                 <div className="truncate font-pixel text-[11px] uppercase leading-relaxed text-ink">
                   {activeObject.name}
@@ -938,6 +959,20 @@ export function WorldScreen({
             onClose={closeOverlay}
             notify={notify}
             onOpened={pushRecent}
+          />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "study_desk" && (
+        <ModalShell label="Study desk" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <StudyDeskOverlay
+            onClose={closeOverlay}
+            onOpenCollection={(collectionId) =>
+              setOverlay({ kind: "collection", collectionId })
+            }
+            onPreviewEntry={(entryId) => setOverlay({ kind: "file", entryId })}
+            onOpenSearch={() => setOverlay({ kind: "search", child: null })}
+            onOpenAssistant={() => setOverlay({ kind: "assistant" })}
           />
         </ModalShell>
       )}

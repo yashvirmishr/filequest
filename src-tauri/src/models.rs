@@ -297,3 +297,69 @@ impl Default for PlayerState {
         }
     }
 }
+
+/* ------------------------------------------------------------------ */
+/* v0.2.0 completion: embeddings + assistant conversation history      */
+/* ------------------------------------------------------------------ */
+
+/// Status of the vector-embedding index used by hybrid semantic search.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EmbeddingStatus {
+    pub state: EmbeddingState,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub total_chunks: u32,
+    pub embedded_chunks: u32,
+    pub stale: bool,
+    pub message: Option<String>,
+}
+
+impl Default for EmbeddingStatus {
+    fn default() -> Self {
+        EmbeddingStatus {
+            state: EmbeddingState::Idle,
+            provider: None,
+            model: None,
+            total_chunks: 0,
+            embedded_chunks: 0,
+            stale: false,
+            message: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum EmbeddingState {
+    Idle,
+    Indexing,
+    Done,
+    Error,
+    Cancelled,
+    Unavailable,
+}
+
+/// One persisted Archivist conversation turn.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantMessage {
+    pub id: i64,
+    pub role: String,
+    pub content: String,
+    pub sources: Vec<AssistantSource>,
+    pub used_ai: bool,
+    pub created_at: i64,
+}
+
+/// Assistant reply that also carries the persisted turn metadata.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AssistantReply {
+    pub answer: String,
+    pub sources: Vec<AssistantSource>,
+    pub used_ai: bool,
+    pub message_id: i64,
+    /// "ai" when a provider produced the answer, "offline" for the deterministic fallback.
+    pub mode: String,
+}
