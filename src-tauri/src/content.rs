@@ -584,6 +584,51 @@ fn sanitize_fts_tokens(query: &str) -> Vec<String> {
     }
 }
 
+/// Pull "quoted phrases" out of a query. Returns the normalised phrases
+/// (lowercase, single-spaced) and the remaining text. A quoted phrase is matched
+/// as an FTS5 phrase so "activation energy" requires the words to be adjacent.
+fn extract_quoted_phrases(query: &str) -> (Vec<String>, String) {
+    let mut phrases = Vec::new();
+    let mut rest = String::new();
+    let mut in_quote = false;
+    let mut buf = String::new();
+    for ch in query.chars() {
+        if ch == '"' {
+            if in_quote {
+                let words: Vec<String> = buf
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| w.len() >= 2)
+                    .map(|w| w.to_lowercase())
+                    .collect();
+                if words.len() >= 2 {
+                    phrases.push(words.join(" "));
+                } else if words.len() == 1 {
+                    // A one-word quoted string is just a term.
+                    rest.push(' ');
+                    rest.push_str(&words[0]);
+                }
+                buf.clear();
+            }
+            in_quote = !in_quote;
+            rest.push(' ');
+        } else if in_quote {
+            buf.push(ch);
+        } else {
+            rest.push(ch);
+        }
+    }
+    if in_quote && !buf.trim().is_empty() {
+        // Unterminated quote: fall back to ordinary terms.
+        rest.push(' ');
+        rest.push_str(&buf);
+    }
+    (phrases, rest)
+}
+
+fn fts_phrase(phrase: &str) -> String {
+    format!("\"{}\"", phrase)
+}
+
 /// True when any *folder* component of the relative path is a dot-folder such
 /// as `.cloud-attachments`. Such folders hold machine-generated scrapes that
 /// otherwise dominate content search.
@@ -668,24 +713,54 @@ pub fn search_content_conn(
         return Ok(Vec::new());
     }
     let limit = limit.clamp(1, 50);
-    let parsed = sanitize_fts_tokens(query);
-    if parsed.is_empty() {
+    let (phrases, rest) = extract_quoted_phrases(query);
+    let parsed = sanitize_fts_tokens(&rest);
+    if phrases.is_empty() && parsed.is_empty() {
         return Ok(Vec::new());
     }
-    // AND first (each token expands to its plural/singular group), then OR for broader recall.
-    let and_expr: String = parsed
-        .iter()
-        .map(|t| fts_token_group(t))
-        .collect::<Vec<_>>()
-        .join(" AND ");
+    // AND first: quoted phrases are mandatory and each term expands to its
+    // plural/singular group. If that is too strict we broaden to OR.
+    let mut clauses: Vec<String> = phrases.iter().map(|p| fts_phrase(p)).collect();
+    clauses.extend(parsed.iter().map(|t| fts_token_group(t)));
+    let and_expr = clauses.join(" AND ");
     let mut hits = fts_query(conn, &and_expr, limit)?;
     if hits.is_empty() {
-        let or_expr: String = parsed
-            .iter()
-            .map(|t| fts_token_group(t))
-            .collect::<Vec<_>>()
-            .join(" OR ");
+        let or_expr = if phrases.is_empty() {
+            parsed
+                .iter()
+                .map(|t| fts_token_group(t))
+                .collect::<Vec<_>>()
+                .join(" OR ")
+        } else if parsed.is_empty() {
+            phrases
+                .iter()
+                .map(|p| fts_phrase(p))
+                .collect::<Vec<_>>()
+                .join(" OR ")
+        } else {
+            // Keep the phrase requirement, relax the loose terms.
+            let p = phrases
+                .iter()
+                .map(|p| fts_phrase(p))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            let t = parsed
+                .iter()
+                .map(|t| fts_token_group(t))
+                .collect::<Vec<_>>()
+                .join(" OR ");
+            format!("({}) AND ({})", p, t)
+        };
         hits = fts_query(conn, &or_expr, limit)?;
+        if hits.is_empty() && !phrases.is_empty() && !parsed.is_empty() {
+            // The phrase alone is still a better answer than unrelated term matches.
+            let p = phrases
+                .iter()
+                .map(|p| fts_phrase(p))
+                .collect::<Vec<_>>()
+                .join(" AND ");
+            hits = fts_query(conn, &p, limit)?;
+        }
     }
     if !hits.is_empty() {
         return Ok(hits);
@@ -1573,5 +1648,58 @@ mod tests {
             "dot-folder document leaked into results"
         );
         assert!(hits.iter().any(|h| h.entry.id == note));
+    }
+
+    #[test]
+    fn quoted_phrases_require_adjacent_words() {
+        let conn = memory_db();
+        let make = |name: &str, text: &str| {
+            conn.execute(
+                "INSERT INTO filesystem_entries
+                    (parent_id, name, relative_path, absolute_path, extension, entry_type,
+                     file_size, modified_at, last_scanned_at)
+                 VALUES (NULL, ?1, ?2, ?3, 'txt', 'file', 1, 0, 0)",
+                params![
+                    name,
+                    format!("Textbooks/Chemistry/{}", name),
+                    format!("C:/root/{}", name)
+                ],
+            )
+            .unwrap();
+            let id = conn.last_insert_rowid();
+            conn.execute(
+                "INSERT INTO document_chunks (entry_id, chunk_index, text) VALUES (?1, 0, ?2)",
+                params![id, text],
+            )
+            .unwrap();
+            id
+        };
+        let adjacent = make(
+            "rates.txt",
+            "The rate constant depends on activation energy of the reaction.",
+        );
+        let separated = make(
+            "other.txt",
+            "Activation happens slowly; the energy of the rate constant differs.",
+        );
+
+        let hits = search_content_conn(&conn, "\"activation energy\"", 10).unwrap();
+        assert!(
+            hits.iter().any(|h| h.entry.id == adjacent),
+            "phrase hit missing"
+        );
+        assert!(
+            !hits.iter().any(|h| h.entry.id == separated),
+            "phrase must not match words that are not adjacent"
+        );
+
+        // Phrase + extra term: the phrase stays mandatory, the term narrows.
+        let hits = search_content_conn(&conn, "\"activation energy\" reaction", 10).unwrap();
+        assert!(hits.iter().any(|h| h.entry.id == adjacent));
+        assert!(!hits.iter().any(|h| h.entry.id == separated));
+
+        // Unterminated quote falls back to ordinary terms instead of failing.
+        let hits = search_content_conn(&conn, "\"activation energy", 10).unwrap();
+        assert!(hits.iter().any(|h| h.entry.id == adjacent));
     }
 }
