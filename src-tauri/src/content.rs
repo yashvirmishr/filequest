@@ -1,7 +1,7 @@
 //! Deterministic, offline content pipeline: extraction, chunking, FTS indexing,
 //! deterministic classification, virtual collections, search and previews.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -24,16 +24,49 @@ pub const MAX_PREVIEW_CHARS: usize = 8000;
 pub const MAX_IMAGE_BYTES: u64 = 1_500_000;
 pub const COLLECTION_MODEL: &str = "deterministic";
 
+/// Version of the content indexing algorithm. Bumping this makes the next
+/// content index run wipe and rebuild all derived content tables.
+pub const CONTENT_INDEX_VERSION: i64 = 3;
+pub const CONTENT_INDEX_VERSION_KEY: &str = "content_index_version";
+
+/// TF-IDF topic selection constants.
+pub const TOPIC_DF_MIN: usize = 2;
+pub const TOPIC_DF_MAX_FRACTION: f64 = 0.35;
+pub const MAX_TOPICS_PER_DOC: usize = 5;
+/// Virtual collection thresholds (as a fraction of all indexed documents).
+pub const COLLECTION_DF_MIN: usize = 3;
+pub const COLLECTION_DF_MAX_FRACTION: f64 = 0.20;
+pub const MAX_COLLECTIONS: usize = 6;
+/// At most this many chunks of one document are returned by content search.
+pub const MAX_CHUNKS_PER_ENTRY: usize = 2;
+
 const STOPWORDS: &[&str] = &[
     "about", "above", "after", "again", "against", "because", "before", "being", "below",
     "between", "could", "doing", "during", "every", "further", "having", "there", "these",
     "their", "those", "through", "under", "until", "where", "which", "while", "would",
-    "should", "other", "still", "where", "whose", "might", "shall", "being", "there", "here",
-    "from", "that", "this", "with", "have", "will", "your", "what", "when", "them", "then",
-    "than", "some", "into", "over", "also", "such", "only", "more", "most", "very", "much",
-    "many", "each", "both", "does", "done", "make", "made", "used", "using", "were", "been",
-    "itself", "yourself", "ourselves", "themselves", "however", "therefore", "without",
-    "within", "along", "across", "among", "around", "since", "though", "although", "cannot",
+    "should", "other", "still", "whose", "might", "shall", "here", "from", "that", "this",
+    "with", "have", "will", "your", "what", "when", "them", "then", "than", "some", "into",
+    "over", "also", "such", "only", "more", "most", "very", "much", "many", "each", "both",
+    "does", "done", "make", "made", "used", "using", "were", "been", "itself", "yourself",
+    "ourselves", "themselves", "however", "therefore", "without", "within", "along", "across",
+    "among", "around", "since", "though", "although", "cannot", "been", "being", "will",
+];
+
+/// Common code identifiers / language keywords that carry no topical signal.
+/// These otherwise dominate source-code corpora (they repeat in every file).
+const CODE_IDENTIFIERS: &[&str] = &[
+    "self", "none", "true", "false", "null", "undefined", "len", "print", "println",
+    "printf", "import", "return", "class", "const", "function", "void", "int", "integer",
+    "str", "string", "def", "var", "let", "console", "typeof", "public", "private",
+    "protected", "static", "final", "float", "double", "bool", "boolean", "else", "elif",
+    "lambda", "async", "await", "export", "default", "struct", "impl", "match", "enum",
+    "trait", "uint", "include", "define", "endif", "using", "namespace", "template",
+    "typename", "assert", "panic", "unwrap", "clone", "derive", "todo", "pass", "raise",
+    "yield", "break", "continue", "while", "for", "foreach", "switch", "case", "catch",
+    "throw", "throws", "sizeof", "extern", "inline", "args", "kwargs", "props", "render",
+    "module", "exports", "require", "package", "version", "config", "init", "main", "test",
+    "tests", "debug", "info", "warn", "trace", "logger", "http", "https", "json", "util",
+    "utils", "helper", "helpers", "repo", "file", "files", "line", "lines", "text", "data",
 ];
 
 pub fn supported_extension(ext: &str) -> bool {
@@ -42,6 +75,7 @@ pub fn supported_extension(ext: &str) -> bool {
         "txt" | "md" | "markdown" | "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "java" | "c"
             | "cpp" | "h" | "hpp" | "cs" | "go" | "json" | "yaml" | "yml" | "toml" | "xml"
             | "html" | "htm" | "csv" | "log" | "css" | "scss" | "sql" | "sh" | "bat" | "docx"
+            | "pdf"
     )
 }
 
@@ -58,34 +92,172 @@ pub fn doc_type_for(ext: &str) -> &'static str {
     }
 }
 
-fn tokenize_words(text: &str) -> Vec<String> {
+/// A candidate topic term matches `^[a-z][a-z0-9_-]{3,}$`.
+fn is_topic_term(word: &str) -> bool {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(c) if c.is_ascii_lowercase() => {}
+        _ => return false,
+    }
+    let rest: Vec<char> = chars.collect();
+    rest.len() >= 3
+        && rest
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+}
+
+fn is_stopword(word: &str) -> bool {
+    STOPWORDS.contains(&word) || CODE_IDENTIFIERS.contains(&word)
+}
+
+/// Tokenise document text into lowercase topic-candidate terms
+/// (`^[a-z][a-z0-9_-]{3,}$`), dropping stopwords and code identifiers.
+pub(crate) fn tokenize_terms(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
-    for ch in text.chars() {
-        if ch.is_alphanumeric() {
-            cur.push(ch.to_ascii_lowercase());
-        } else if !cur.is_empty() {
-            if cur.len() >= 5 && !STOPWORDS.contains(&cur.as_str()) {
+    let flush = |cur: &mut String, out: &mut Vec<String>| {
+        if !cur.is_empty() {
+            if is_topic_term(cur) && !is_stopword(cur) {
                 out.push(cur.clone());
             }
             cur.clear();
         }
+    };
+    for ch in text.chars() {
+        let lower = ch.to_ascii_lowercase();
+        if lower.is_ascii_alphanumeric() || lower == '_' || lower == '-' {
+            cur.push(lower);
+        } else {
+            flush(&mut cur, &mut out);
+        }
     }
-    if cur.len() >= 5 && !STOPWORDS.contains(&cur.as_str()) {
-        out.push(cur);
-    }
+    flush(&mut cur, &mut out);
     out
 }
 
-/// Top `max` frequent words (length >= 5, stopword-filtered), deterministic.
-pub fn top_topics(text: &str, max: usize) -> Vec<String> {
-    let mut counts: HashMap<String, usize> = HashMap::new();
-    for w in tokenize_words(text) {
-        *counts.entry(w).or_insert(0) += 1;
+// ------------------------------------------------------------------ TF-IDF
+
+/// Corpus-wide TF-IDF model of the indexed documents.
+pub struct TopicModel {
+    /// Number of indexed documents in the corpus.
+    pub n_docs: usize,
+    /// Document frequency per term.
+    pub df: HashMap<String, usize>,
+    /// entry_id -> `(term, score)` sorted best-first. Only terms that survive
+    /// the `df >= 2` and `df <= 35% of N` filter are present.
+    pub scores: HashMap<i64, Vec<(String, f64)>>,
+}
+
+impl TopicModel {
+    /// The top terms for one document (plain lowercase words), best first.
+    pub fn topics_for(&self, entry_id: i64, max: usize) -> Vec<String> {
+        self.scores
+            .get(&entry_id)
+            .map(|s| s.iter().take(max).map(|(t, _)| t.clone()).collect())
+            .unwrap_or_default()
     }
-    let mut items: Vec<(String, usize)> = counts.into_iter().collect();
-    items.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    items.into_iter().take(max).map(|(w, _)| w).collect()
+}
+
+/// Compute document frequency over every indexed document, then score each
+/// document's terms with `tf * ln(N / df)`. Only terms with `df >= 2` and
+/// `df <= 35% of N` are kept, so boilerplate shared by the whole corpus
+/// (or by a single file) is ignored.
+fn compute_topic_model(conn: &Connection) -> Result<TopicModel, String> {
+    let mut stmt = conn
+        .prepare("SELECT entry_id, text FROM document_content")
+        .map_err(|e| format!("Could not read document text: {}", e))?;
+    let rows = stmt
+        .query_map([], |row| {
+            let entry_id: i64 = row.get(0)?;
+            let text: Option<String> = row.get(1)?;
+            Ok((entry_id, text.unwrap_or_default()))
+        })
+        .map_err(|e| format!("Could not read document text: {}", e))?;
+
+    let mut docs: Vec<(i64, HashMap<String, usize>)> = Vec::new();
+    let mut df: HashMap<String, usize> = HashMap::new();
+    for row in rows {
+        let (entry_id, text) = row.map_err(|e| format!("Could not read document row: {}", e))?;
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for term in tokenize_terms(&text) {
+            *counts.entry(term).or_insert(0) += 1;
+        }
+        for term in counts.keys() {
+            *df.entry(term.clone()).or_insert(0) += 1;
+        }
+        docs.push((entry_id, counts));
+    }
+
+    let n_docs = docs.len();
+    let max_df = ((n_docs as f64) * TOPIC_DF_MAX_FRACTION).floor() as usize;
+    let mut scores: HashMap<i64, Vec<(String, f64)>> = HashMap::new();
+    if n_docs >= TOPIC_DF_MIN + 1 && max_df >= TOPIC_DF_MIN {
+        let n_f = n_docs as f64;
+        for (entry_id, counts) in docs {
+            let mut terms: Vec<(String, f64)> = Vec::new();
+            for (term, tf) in counts {
+                let d = df.get(&term).copied().unwrap_or(0);
+                if d < TOPIC_DF_MIN || d > max_df {
+                    continue;
+                }
+                let score = (tf as f64) * (n_f / (d as f64)).ln();
+                if score > 0.0 {
+                    terms.push((term, score));
+                }
+            }
+            // Highest score first; alphabetical tie-break keeps this deterministic.
+            terms.sort_by(|a, b| {
+                b.1.partial_cmp(&a.1)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            terms.truncate(MAX_TOPICS_PER_DOC);
+            if !terms.is_empty() {
+                scores.insert(entry_id, terms);
+            }
+        }
+    }
+    Ok(TopicModel { n_docs, df, scores })
+}
+
+/// Recompute `document_classifications.topics_json` for every indexed document
+/// with a corpus-wide TF-IDF pass. Must run after the indexing loop so document
+/// frequency is global. Idempotent.
+pub fn recompute_topics_conn(conn: &Connection) -> Result<(), String> {
+    let model = compute_topic_model(conn)?;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("Could not start topic transaction: {}", e))?;
+    // Every document gets rewritten, including ones with no surviving topics.
+    let entry_ids: Vec<i64> = {
+        let mut stmt = tx
+            .prepare("SELECT entry_id FROM document_content")
+            .map_err(|e| format!("Could not read document ids: {}", e))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, i64>(0))
+            .map_err(|e| format!("Could not read document ids: {}", e))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| format!("Could not read document id: {}", e))?);
+        }
+        out
+    };
+    let now = unix_ms();
+    for entry_id in entry_ids {
+        let topics = model.topics_for(entry_id, MAX_TOPICS_PER_DOC);
+        let json = serde_json::to_string(&topics).unwrap_or_else(|_| "[]".to_string());
+        tx.execute(
+            "INSERT INTO document_classifications
+                (entry_id, topics_json, provider, generated_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(entry_id) DO UPDATE SET topics_json = excluded.topics_json",
+            params![entry_id, json, COLLECTION_MODEL, now],
+        )
+        .map_err(|e| format!("Could not save topics: {}", e))?;
+    }
+    tx.commit()
+        .map_err(|e| format!("Could not commit topics: {}", e))?;
+    Ok(())
 }
 
 fn first_sentence(text: &str, max_chars: usize) -> String {
@@ -163,12 +335,25 @@ pub fn build_preview(entry: &FsEntry) -> crate::models::FilePreview {
             }
         }
     } else if ext == "pdf" {
-        let mut p = base("pdf");
-        p.message = Some(
-            "PDF text extraction is not supported in this build. Preview is unavailable."
-                .to_string(),
-        );
-        p
+        match extract::extract_text(path, "pdf") {
+            Ok(ex) => {
+                let mut text = ex.text;
+                let mut truncated = ex.truncated;
+                if text.chars().count() > MAX_PREVIEW_CHARS {
+                    text = text.chars().take(MAX_PREVIEW_CHARS).collect();
+                    truncated = true;
+                }
+                let mut p = base("pdf");
+                p.text = Some(text);
+                p.truncated = truncated;
+                p
+            }
+            Err(e) => {
+                let mut p = base("pdf");
+                p.message = Some(format!("Could not extract PDF text: {}", e));
+                p
+            }
+        }
     } else if ext == "docx" || extract::is_text_extension(&ext) {
         let kind = if ext == "docx" { "docx" } else { "text" };
         match extract::extract_text(path, &ext) {
@@ -199,23 +384,38 @@ pub fn build_preview(entry: &FsEntry) -> crate::models::FilePreview {
 
 // ------------------------------------------------------------------ classification
 
-fn subject_for(relative_path: &str, root_name: &str) -> String {
-    match relative_path.split_once('/') {
-        Some((first, _)) => first.to_string(),
-        None => root_name.to_string(),
-    }
+/// Derive the document subject from the *second* path segment of the relative
+/// path, e.g. `Textbooks/Computer_Science/ia.py` -> `Computer Science` and
+/// `IB Y1/Physics/notes.md` -> `Physics`. Underscores become spaces. A relative
+/// path with only two segments uses the first segment; the scan root's own
+/// folder name is never used as a subject.
+pub fn subject_for(relative_path: &str) -> String {
+    let segments: Vec<&str> = relative_path
+        .split(['/', '\\'])
+        .filter(|s| !s.is_empty())
+        .collect();
+    let raw = match segments.len() {
+        // A file sitting directly in the root has no subject folder.
+        0 | 1 => return String::new(),
+        2 => segments[0],
+        _ => segments[1],
+    };
+    raw.replace('_', " ").trim().to_string()
 }
 
 /// Upsert a deterministic classification (used during indexing).
+///
+/// `_root_name` is kept for signature compatibility but is deliberately unused:
+/// the subject comes from the relative path only. Topics are left empty here and
+/// filled in by the corpus-wide TF-IDF pass (`recompute_topics_conn`).
 pub fn deterministic_classification(
     entry: &FsEntry,
     text: &str,
-    root_name: &str,
+    _root_name: &str,
 ) -> DocumentInsight {
     let ext = entry.extension.clone().unwrap_or_default();
     let doc_type = doc_type_for(&ext).to_string();
-    let subject = subject_for(&entry.relative_path, root_name);
-    let topics = top_topics(text, 5);
+    let subject = subject_for(&entry.relative_path);
     let summary = if text.trim().is_empty() {
         None
     } else {
@@ -224,9 +424,13 @@ pub fn deterministic_classification(
     DocumentInsight {
         entry_id: entry.id,
         summary,
-        subject: Some(subject),
+        subject: if subject.is_empty() {
+            None
+        } else {
+            Some(subject)
+        },
         doc_type: Some(doc_type),
-        topics,
+        topics: Vec::new(),
         key_points: Vec::new(),
         provider: Some(COLLECTION_MODEL.to_string()),
         generated_at: Some(unix_ms()),
@@ -307,6 +511,18 @@ fn sanitize_fts_tokens(query: &str) -> Vec<String> {
         .collect()
 }
 
+/// True when any *folder* component of the relative path is a dot-folder such
+/// as `.cloud-attachments`. Such folders hold machine-generated scrapes that
+/// otherwise dominate content search.
+fn is_dot_folder_path(relative_path: &str) -> bool {
+    let segments: Vec<&str> = relative_path.split(['/', '\\']).collect();
+    let folder_count = segments.len().saturating_sub(1);
+    segments
+        .iter()
+        .take(folder_count)
+        .any(|s| s.starts_with('.') && *s != "." && *s != "..")
+}
+
 fn fts_query(conn: &Connection, match_expr: &str, limit: u32) -> Result<Vec<ContentHit>, String> {
     let mut stmt = conn
         .prepare(
@@ -318,12 +534,16 @@ fn fts_query(conn: &Connection, match_expr: &str, limit: u32) -> Result<Vec<Cont
              JOIN document_chunks c ON c.id = document_chunks_fts.rowid
              JOIN filesystem_entries e ON e.id = c.entry_id
              WHERE document_chunks_fts MATCH ?1
+               AND e.relative_path NOT LIKE '%/.%'
              ORDER BY rank ASC
              LIMIT ?2",
         )
         .map_err(|e| format!("Could not prepare content search: {}", e))?;
+    // Fetch a generous pool so the per-entry chunk cap and dot-folder filter can
+    // be applied without a single huge document starving the result list.
+    let pool = std::cmp::max((limit as i64) * 50, 500);
     let rows = stmt
-        .query_map(params![match_expr, (limit as i64) * 3], |row| {
+        .query_map(params![match_expr, pool], |row| {
             let entry = FsEntry {
                 id: row.get(0)?,
                 parent_id: row.get(1)?,
@@ -346,12 +566,18 @@ fn fts_query(conn: &Connection, match_expr: &str, limit: u32) -> Result<Vec<Cont
         })
         .map_err(|e| format!("Could not run content search: {}", e))?;
     let mut out: Vec<ContentHit> = Vec::new();
-    let mut seen: HashSet<i64> = HashSet::new();
+    let mut per_entry: HashMap<i64, usize> = HashMap::new();
     for row in rows {
         let hit = row.map_err(|e| format!("Could not read content hit: {}", e))?;
-        if seen.insert(hit.entry.id) {
-            out.push(hit);
+        if is_dot_folder_path(&hit.entry.relative_path) {
+            continue;
         }
+        let seen = per_entry.entry(hit.entry.id).or_insert(0);
+        if *seen >= MAX_CHUNKS_PER_ENTRY {
+            continue;
+        }
+        *seen += 1;
+        out.push(hit);
         if out.len() >= limit as usize {
             break;
         }
@@ -395,6 +621,7 @@ pub fn search_content_conn(
     let name_hits = db::search_conn(conn, query, limit)?;
     Ok(name_hits
         .into_iter()
+        .filter(|entry| !is_dot_folder_path(&entry.relative_path))
         .map(|entry| ContentHit {
             entry,
             snippet: String::new(),
@@ -406,60 +633,102 @@ pub fn search_content_conn(
 
 // ------------------------------------------------------------------ virtual collections
 
-/// Deterministic topic clustering over `document_classifications.topics_json`.
-/// Rebuilds the stored `virtual_collections` + items tables (model 'deterministic').
+/// Turn a lowercase topic term into a display title: `kinetics` -> `Kinetics`,
+/// `cell_division` -> `Cell Division`.
+fn topic_title(topic: &str) -> String {
+    topic
+        .split(['_', '-'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Deterministic topic clustering from the TF-IDF model.
+///
+/// One collection per topic whose document frequency is between 3 and 20% of
+/// the indexed documents (minimum 3 files). Each document joins the collection
+/// of its highest-scoring qualifying topic. Rebuilds the stored
+/// `virtual_collections` + items tables (model 'deterministic') and deletes
+/// stale collections, so repeated runs are idempotent.
 pub fn rebuild_virtual_collections_conn(
     conn: &Connection,
 ) -> Result<Vec<VirtualCollection>, String> {
-    let mut stmt = conn
-        .prepare("SELECT entry_id, topics_json FROM document_classifications")
-        .map_err(|e| format!("Could not read classifications: {}", e))?;
-    let rows = stmt
-        .query_map([], |row| {
-            let entry_id: i64 = row.get(0)?;
-            let topics_json: Option<String> = row.get(1)?;
-            Ok((entry_id, topics_json))
-        })
-        .map_err(|e| format!("Could not read classifications: {}", e))?;
+    let model = compute_topic_model(conn)?;
+    let n_docs = model.n_docs;
+    let max_df = ((n_docs as f64) * COLLECTION_DF_MAX_FRACTION).floor() as usize;
+    let qualifies = |term: &str| -> bool {
+        let d = model.df.get(term).copied().unwrap_or(0);
+        d >= COLLECTION_DF_MIN && d <= max_df
+    };
+
+    // Source-code files are indexed for search, but their identifiers
+    // ('client', 'cursor', 'endblock') make poor collection names: keep
+    // collections to prose/notes/data documents when possible.
+    let mut doc_types: HashMap<i64, String> = HashMap::new();
+    if let Ok(mut stmt) = conn.prepare("SELECT entry_id, doc_type FROM document_classifications") {
+        if let Ok(rows) = stmt.query_map([], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        }) {
+            for row in rows.flatten() {
+                doc_types.insert(row.0, row.1);
+            }
+        }
+    }
 
     let mut topic_docs: HashMap<String, Vec<i64>> = HashMap::new();
-    for row in rows {
-        let (entry_id, topics_json) = row.map_err(|e| format!("Could not read row: {}", e))?;
-        let topics: Vec<String> = topics_json
-            .and_then(|j| serde_json::from_str(&j).ok())
-            .unwrap_or_default();
-        for topic in topics {
-            let t = topic.trim().to_lowercase();
-            if t.len() >= 3 {
-                topic_docs.entry(t).or_default().push(entry_id);
-            }
+    let mut entry_ids: Vec<&i64> = model.scores.keys().collect();
+    entry_ids.sort_unstable();
+    for entry_id in entry_ids {
+        if doc_types
+            .get(entry_id)
+            .map(|t| t == "code")
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let scores = match model.scores.get(entry_id) {
+            Some(s) => s,
+            None => continue,
+        };
+        // Group by the document's highest-scoring topic that qualifies.
+        if let Some((term, _)) = scores.iter().find(|(t, _)| qualifies(t)) {
+            topic_docs.entry(term.clone()).or_default().push(*entry_id);
         }
     }
 
     let mut clusters: Vec<(String, Vec<i64>)> = topic_docs
         .into_iter()
-        .filter(|(_, docs)| docs.len() >= 3)
+        .filter(|(_, docs)| docs.len() >= COLLECTION_DF_MIN)
         .collect();
     for (_, docs) in clusters.iter_mut() {
         docs.sort_unstable();
         docs.dedup();
     }
     clusters.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
-    clusters.truncate(6);
+    clusters.truncate(MAX_COLLECTIONS);
 
     let now = unix_ms();
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| format!("Could not start collection transaction: {}", e))?;
+    // Drop every previously generated collection (and its items) so stale
+    // "Topic: <word>" collections from older versions disappear.
     tx.execute(
-        "DELETE FROM virtual_collections WHERE model = ?1",
+        "DELETE FROM virtual_collections WHERE model = ?1 OR title LIKE 'Topic: %'",
         params![COLLECTION_MODEL],
     )
     .map_err(|e| format!("Could not clear virtual collections: {}", e))?;
 
     let mut out = Vec::new();
     for (topic, entry_ids) in clusters {
-        let title = format!("Topic: {}", topic);
+        let title = format!("{} Notes", topic_title(&topic));
         let description = format!("{} documents about {}", entry_ids.len(), topic);
         tx.execute(
             "INSERT INTO virtual_collections (title, description, model, created_at)
@@ -624,6 +893,33 @@ fn load_indexable_files(conn: &Connection) -> Result<Vec<IndexFile>, String> {
     Ok(out)
 }
 
+/// Wipe every derived content table when the stored algorithm version differs
+/// from `CONTENT_INDEX_VERSION`, so stale junk from an older algorithm is
+/// rebuilt by the normal run. Returns true when a wipe happened.
+fn ensure_index_version(conn: &Connection) -> Result<bool, String> {
+    let stored = db::get_state_conn(conn, CONTENT_INDEX_VERSION_KEY)?
+        .and_then(|v| v.trim().parse::<i64>().ok());
+    if stored == Some(CONTENT_INDEX_VERSION) {
+        return Ok(false);
+    }
+    conn.execute_batch(
+        "DELETE FROM document_chunks;
+         DELETE FROM document_content;
+         DELETE FROM document_classifications;
+         DELETE FROM virtual_collections;",
+    )
+    .map_err(|e| format!("Could not reset content index: {}", e))?;
+    Ok(true)
+}
+
+fn mark_index_version(conn: &Connection) -> Result<(), String> {
+    db::set_state_conn(
+        conn,
+        CONTENT_INDEX_VERSION_KEY,
+        &CONTENT_INDEX_VERSION.to_string(),
+    )
+}
+
 fn already_indexed(conn: &Connection, entry: &FsEntry) -> Result<bool, String> {
     let row: Option<(Option<i64>, Option<i64>)> = conn
         .query_row(
@@ -717,6 +1013,16 @@ pub fn run_content_index(
         }
     };
 
+    // Rebuild derived data when the indexing algorithm has changed.
+    if let Err(e) = ensure_index_version(&conn) {
+        set_status(&status, |s| {
+            s.state = ContentState::Error;
+            s.message = Some(e.clone());
+            s.errors.push(e);
+        });
+        return;
+    }
+
     let files = match load_indexable_files(&conn) {
         Ok(f) => f,
         Err(e) => {
@@ -805,6 +1111,13 @@ pub fn run_content_index(
         return;
     }
 
+    // Corpus-wide TF-IDF topics: needs the whole corpus, so it runs after the
+    // indexing loop. Then rebuild collections from the fresh topics.
+    if let Err(e) = recompute_topics_conn(&conn) {
+        set_status(&status, |s| {
+            s.errors.push(format!("Topics: {}", e));
+        });
+    }
     match rebuild_virtual_collections_conn(&conn) {
         Ok(_) => {}
         Err(e) => {
@@ -816,6 +1129,11 @@ pub fn run_content_index(
     if let Err(e) = crate::world::sync_overlay_conn(&conn) {
         set_status(&status, |s| {
             s.errors.push(format!("World overlay: {}", e));
+        });
+    }
+    if let Err(e) = mark_index_version(&conn) {
+        set_status(&status, |s| {
+            s.errors.push(format!("Index version: {}", e));
         });
     }
 
@@ -836,4 +1154,351 @@ pub fn run_content_index(
 /// Ensure max preview image size constant is visible to tests.
 pub fn max_extract_bytes() -> u64 {
     MAX_EXTRACT_BYTES
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    // ---------------------------------------------------------- subject
+
+    #[test]
+    fn subject_comes_from_the_second_path_segment() {
+        assert_eq!(
+            subject_for("Textbooks/Computer_Science/ia.py"),
+            "Computer Science"
+        );
+        assert_eq!(subject_for("IB Y1/Physics/notes.md"), "Physics");
+        assert_eq!(
+            subject_for("Textbooks/Computer_Science/Unit_1/ia.py"),
+            "Computer Science"
+        );
+        // Two segments: use the first segment.
+        assert_eq!(subject_for("Bio/plant_0.txt"), "Bio");
+        // A file directly in the root has no subject folder.
+        assert_eq!(subject_for("readme.md"), "");
+        assert_eq!(subject_for(""), "");
+    }
+
+    #[test]
+    fn classification_never_uses_the_root_folder_name() {
+        let entry = FsEntry {
+            id: 7,
+            parent_id: None,
+            name: "ia.py".to_string(),
+            relative_path: "Textbooks/Computer_Science/ia.py".to_string(),
+            absolute_path: "C:/root/Textbooks/Computer_Science/ia.py".to_string(),
+            extension: Some("py".to_string()),
+            entry_type: "file".to_string(),
+            file_size: Some(10),
+            modified_at: Some(0),
+        };
+        let insight = deterministic_classification(&entry, "def solve(): pass", "Textbooks");
+        assert_eq!(insight.subject.as_deref(), Some("Computer Science"));
+        assert_ne!(insight.subject.as_deref(), Some("Textbooks"));
+        // Topics are filled in by the corpus-wide TF-IDF pass, not here.
+        assert!(insight.topics.is_empty());
+    }
+
+    // ---------------------------------------------------------- tokenizer
+
+    #[test]
+    fn tokenizer_keeps_only_topic_like_terms() {
+        let text = "Kinetics, thermodynamics! 4score ab abc abcd cell_division \
+                    self None True False len print import return class const \
+                    function void int str def var let console typeof assert unwrap";
+        let terms = tokenize_terms(text);
+        assert!(terms.contains(&"kinetics".to_string()));
+        assert!(terms.contains(&"thermodynamics".to_string()));
+        assert!(terms.contains(&"abcd".to_string()));
+        assert!(terms.contains(&"cell_division".to_string()));
+        // Rejected shapes.
+        assert!(!terms.contains(&"4score".to_string()));
+        assert!(!terms.contains(&"ab".to_string()));
+        assert!(!terms.contains(&"abc".to_string()));
+        // Stopwords / code identifiers.
+        for banned in [
+            "self", "none", "true", "false", "len", "print", "import", "return", "class",
+            "const", "function", "void", "int", "str", "def", "var", "let", "console", "typeof",
+            "assert", "unwrap",
+        ] {
+            assert!(
+                !terms.contains(&banned.to_string()),
+                "'{}' should have been dropped",
+                banned
+            );
+        }
+    }
+
+    // ---------------------------------------------------------- TF-IDF
+
+    fn memory_db() -> Connection {
+        let conn = Connection::open_in_memory().unwrap();
+        db::ensure_schema(&conn).unwrap();
+        conn
+    }
+
+    fn insert_doc(conn: &Connection, rel: &str, text: &str) -> i64 {
+        let name = rel.rsplit('/').next().unwrap_or(rel);
+        conn.execute(
+            "INSERT INTO filesystem_entries
+                (parent_id, name, relative_path, absolute_path, extension, entry_type,
+                 file_size, modified_at, last_scanned_at)
+             VALUES (NULL, ?1, ?2, ?3, 'txt', 'file', ?4, 0, 0)",
+            params![name, rel, format!("C:/root/{}", rel), text.len() as i64],
+        )
+        .unwrap();
+        let id = conn.last_insert_rowid();
+        conn.execute(
+            "INSERT INTO document_content
+                (entry_id, content_hash, mime, text, char_count, file_size, modified_at,
+                 extracted_at, state)
+             VALUES (?1, 'h', 'text/plain', ?2, ?3, ?3, 0, 0, 'ok')",
+            params![id, text, text.chars().count() as i64],
+        )
+        .unwrap();
+        id
+    }
+
+    /// 20 documents: `kinetics` in 4 (df=4 -> 20%), `titration` in 2 (df=2),
+    /// `archive` in 14 (> 35%, boilerplate) and a one-off word (df=1).
+    fn seed_corpus(conn: &Connection) -> Vec<i64> {
+        let mut ids = Vec::new();
+        for i in 0..20 {
+            let rel = format!("Textbooks/Physics/doc_{}.txt", i);
+            let text = if i < 4 {
+                format!("kinetics {}", "kinetics ".repeat(30))
+            } else if i < 6 {
+                "titration burette titration burette".to_string()
+            } else {
+                format!(
+                    "archive archive archive {}",
+                    if i == 19 { "solo999" } else { "archive" }
+                )
+            };
+            ids.push(insert_doc(conn, &rel, &text));
+        }
+        ids
+    }
+
+    fn topics_of(conn: &Connection, entry_id: i64) -> Vec<String> {
+        let json: String = conn
+            .query_row(
+                "SELECT topics_json FROM document_classifications WHERE entry_id = ?1",
+                params![entry_id],
+                |row| row.get(0),
+            )
+            .unwrap_or_else(|_| "[]".to_string());
+        serde_json::from_str(&json).unwrap_or_default()
+    }
+
+    #[test]
+    fn tfidf_topic_filter_drops_boilerplate_and_singletons() {
+        let conn = memory_db();
+        let ids = seed_corpus(&conn);
+        let model = compute_topic_model(&conn).unwrap();
+        assert_eq!(model.n_docs, 20);
+        assert_eq!(model.df.get("kinetics"), Some(&4));
+        assert_eq!(model.df.get("titration"), Some(&2));
+        assert_eq!(model.df.get("archive"), Some(&14));
+
+        // df=4 and df=2 are kept; boilerplate (df=14 > 35%) and singletons are not.
+        let kinetic_topics = model.topics_for(ids[0], MAX_TOPICS_PER_DOC);
+        assert_eq!(kinetic_topics, vec!["kinetics".to_string()]);
+        assert_eq!(model.df.get("burette"), Some(&2));
+        let titration_topics = model.topics_for(ids[4], MAX_TOPICS_PER_DOC);
+        assert!(titration_topics.contains(&"titration".to_string()));
+        assert!(titration_topics.contains(&"burette".to_string()));
+        for id in &ids[6..] {
+            let topics = model.topics_for(*id, MAX_TOPICS_PER_DOC);
+            assert!(!topics.contains(&"archive".to_string()), "boilerplate leaked");
+            assert!(
+                !topics.contains(&"solo999".to_string()),
+                "singleton leaked"
+            );
+        }
+        // Never more than five topics per document.
+        for id in &ids {
+            assert!(model.topics_for(*id, MAX_TOPICS_PER_DOC).len() <= MAX_TOPICS_PER_DOC);
+        }
+    }
+
+    #[test]
+    fn recompute_topics_merges_document_frequency_across_the_corpus() {
+        let conn = memory_db();
+        let ids = seed_corpus(&conn);
+        recompute_topics_conn(&conn).unwrap();
+        // Idempotent.
+        recompute_topics_conn(&conn).unwrap();
+
+        assert_eq!(topics_of(&conn, ids[0]), vec!["kinetics".to_string()]);
+        assert!(topics_of(&conn, ids[4]).contains(&"titration".to_string()));
+        assert!(topics_of(&conn, ids[10]).is_empty());
+    }
+
+    #[test]
+    fn virtual_collections_are_titled_from_tfidf_topics() {
+        let conn = memory_db();
+        let ids = seed_corpus(&conn);
+        recompute_topics_conn(&conn).unwrap();
+        let collections = rebuild_virtual_collections_conn(&conn).unwrap();
+        assert_eq!(collections.len(), 1);
+        let c = &collections[0];
+        assert_eq!(c.title, "Kinetics Notes");
+        assert_eq!(c.description, "4 documents about kinetics");
+        let mut got = c.entry_ids.clone();
+        got.sort_unstable();
+        assert_eq!(got, ids[0..4].to_vec());
+        assert!(collections.iter().all(|c| !c.title.starts_with("Topic: ")));
+
+        // Rebuilding again is idempotent and leaves no stale rows.
+        let again = rebuild_virtual_collections_conn(&conn).unwrap();
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].title, "Kinetics Notes");
+        let stored = list_virtual_collections_conn(&conn).unwrap();
+        assert_eq!(stored.len(), 1);
+    }
+
+    #[test]
+    fn stale_topic_collections_are_removed_on_recompute() {
+        let conn = memory_db();
+        seed_corpus(&conn);
+        conn.execute(
+            "INSERT INTO virtual_collections (title, description, model, created_at)
+             VALUES ('Topic: member', 'stale junk', 'deterministic', 0)",
+            [],
+        )
+        .unwrap();
+        recompute_topics_conn(&conn).unwrap();
+        rebuild_virtual_collections_conn(&conn).unwrap();
+        let titles: Vec<String> = list_virtual_collections_conn(&conn)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.title)
+            .collect();
+        assert!(
+            !titles.iter().any(|t| t == "Topic: member"),
+            "{:?}",
+            titles
+        );
+        assert!(titles.contains(&"Kinetics Notes".to_string()));
+    }
+
+    #[test]
+    fn index_version_wipe_is_detected_and_recorded() {
+        let conn = memory_db();
+        let ids = seed_corpus(&conn);
+        assert_eq!(ids.len(), 20);
+        recompute_topics_conn(&conn).unwrap();
+        assert!(ensure_index_version(&conn).unwrap(), "first run wipes");
+        let remaining: i64 = conn
+            .query_row("SELECT COUNT(*) FROM document_content", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 0);
+        let classifications: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM document_classifications",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(classifications, 0);
+
+        mark_index_version(&conn).unwrap();
+        assert!(!ensure_index_version(&conn).unwrap(), "same version keeps data");
+    }
+
+    #[test]
+    fn dot_folder_paths_are_recognised() {
+        assert!(is_dot_folder_path(".cloud-attachments/scrape.json"));
+        assert!(is_dot_folder_path("Textbooks/.cloud-attachments/scrape.json"));
+        assert!(is_dot_folder_path("a/.hidden/b/c.txt"));
+        assert!(!is_dot_folder_path("Textbooks/Computer_Science/ia.py"));
+        // A dot *file* inside a normal folder is not a dot-folder path.
+        assert!(!is_dot_folder_path("Textbooks/notes/.env"));
+        assert!(!is_dot_folder_path("notes.txt"));
+    }
+
+    #[test]
+    fn topic_titles_are_human_readable() {
+        assert_eq!(topic_title("kinetics"), "Kinetics");
+        assert_eq!(topic_title("cell_division"), "Cell Division");
+        assert_eq!(topic_title("half-life"), "Half Life");
+    }
+
+    #[test]
+    fn content_search_caps_chunks_per_entry_and_skips_dot_folders() {
+        let conn = memory_db();
+        let name = |rel: &str| rel.rsplit('/').next().unwrap_or(rel).to_string();
+        // One huge scraped document with 20 matching chunks.
+        conn.execute(
+            "INSERT INTO filesystem_entries
+                (parent_id, name, relative_path, absolute_path, extension, entry_type,
+                 file_size, modified_at, last_scanned_at)
+             VALUES (NULL, ?1, ?2, ?3, 'json', 'file', 1, 0, 0)",
+            params![
+                name("Textbooks/scrape.json"),
+                "Textbooks/scrape.json",
+                "C:/root/Textbooks/scrape.json"
+            ],
+        )
+        .unwrap();
+        let big = conn.last_insert_rowid();
+        // One normal note with a single matching chunk.
+        conn.execute(
+            "INSERT INTO filesystem_entries
+                (parent_id, name, relative_path, absolute_path, extension, entry_type,
+                 file_size, modified_at, last_scanned_at)
+             VALUES (NULL, ?1, ?2, ?3, 'txt', 'file', 1, 0, 0)",
+            params![
+                name("Textbooks/notes.txt"),
+                "Textbooks/notes.txt",
+                "C:/root/Textbooks/notes.txt"
+            ],
+        )
+        .unwrap();
+        let note = conn.last_insert_rowid();
+        // One document inside a dot-folder that must never be returned.
+        conn.execute(
+            "INSERT INTO filesystem_entries
+                (parent_id, name, relative_path, absolute_path, extension, entry_type,
+                 file_size, modified_at, last_scanned_at)
+             VALUES (NULL, ?1, ?2, ?3, 'json', 'file', 1, 0, 0)",
+            params![
+                name(".cloud-attachments/hidden.json"),
+                ".cloud-attachments/hidden.json",
+                "C:/root/.cloud-attachments/hidden.json"
+            ],
+        )
+        .unwrap();
+        let hidden = conn.last_insert_rowid();
+
+        for i in 0..20 {
+            conn.execute(
+                "INSERT INTO document_chunks (entry_id, chunk_index, text) VALUES (?1, ?2, ?3)",
+                params![big, i as i64, "needle in the scraped haystack"],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO document_chunks (entry_id, chunk_index, text) VALUES (?1, 0, ?2)",
+            params![note, "a note about a needle"],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO document_chunks (entry_id, chunk_index, text) VALUES (?1, 0, ?2)",
+            params![hidden, "needle in a dot folder"],
+        )
+        .unwrap();
+
+        let hits = search_content_conn(&conn, "needle", 10).unwrap();
+        let for_big = hits.iter().filter(|h| h.entry.id == big).count();
+        assert!(for_big <= MAX_CHUNKS_PER_ENTRY, "{} chunks of one file", for_big);
+        assert!(
+            !hits.iter().any(|h| h.entry.id == hidden),
+            "dot-folder document leaked into results"
+        );
+        assert!(hits.iter().any(|h| h.entry.id == note));
+    }
 }

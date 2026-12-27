@@ -25,6 +25,9 @@ const DEFAULT_LOCAL_ENDPOINT: &str = "http://localhost:11434/v1";
 const DEFAULT_LOCAL_MODEL: &str = "llama3.2";
 const DEFAULT_CLOUD_ENDPOINT: &str = "https://api.openai.com/v1";
 const DEFAULT_CLOUD_MODEL: &str = "gpt-4o-mini";
+// Google Gemini "AI API" is OpenAI-compatible at this endpoint (Bearer API key).
+const DEFAULT_GOOGLE_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
+const DEFAULT_GOOGLE_MODEL: &str = "gemini-2.5-flash";
 
 // ------------------------------------------------------------------ key storage
 
@@ -119,7 +122,7 @@ pub fn get_ai_status(db: &Db) -> Result<AiStatus, String> {
 
 pub fn set_ai_config(db: &Db, config: &AiConfig) -> Result<AiStatus, String> {
     let provider = match config.provider.as_str() {
-        "none" | "local" | "openai-compatible" => config.provider.clone(),
+        "none" | "local" | "openai-compatible" | "google" => config.provider.clone(),
         other => return Err(format!("Unknown AI provider '{}'.", other)),
     };
     let enabled = config.enabled && provider != "none";
@@ -178,6 +181,23 @@ pub fn build_provider(cfg: &StoredAiConfig) -> Box<dyn AiProvider> {
                 false,
             ))
         }
+        "google" => {
+            let endpoint = cfg
+                .endpoint
+                .clone()
+                .unwrap_or_else(|| DEFAULT_GOOGLE_ENDPOINT.to_string());
+            let model = cfg
+                .model
+                .clone()
+                .unwrap_or_else(|| DEFAULT_GOOGLE_MODEL.to_string());
+            Box::new(OpenAiCompatibleProvider::new(
+                "google",
+                &endpoint,
+                &model,
+                cfg.api_key.clone(),
+                false,
+            ))
+        }
         _ => Box::new(NoopProvider),
     }
 }
@@ -195,15 +215,27 @@ pub fn test_ai_connection(db: &Db) -> Result<AiStatus, String> {
         return Ok(status);
     }
     let provider = build_provider(&cfg);
+    // Try embeddings first (cheapest), then fall back to a chat completion:
+    // some gateways (e.g. Google's OpenAI-compatible endpoint) do not serve
+    // embeddings for a chat model name.
     match provider.embed(&["connection test".to_string()]) {
         Ok(_) => {
             status.connected = Some(true);
             status.message = Some("Connected successfully.".to_string());
         }
-        Err(e) => {
-            status.connected = Some(false);
-            status.message = Some(e);
-        }
+        Err(embed_err) => match provider.complete_json(
+            "Reply with a JSON object only.",
+            "Return {\"ok\": true}.",
+        ) {
+            Ok(_) => {
+                status.connected = Some(true);
+                status.message = Some("Connected successfully.".to_string());
+            }
+            Err(_) => {
+                status.connected = Some(false);
+                status.message = Some(embed_err);
+            }
+        },
     }
     Ok(status)
 }

@@ -5,7 +5,7 @@
 //! `SystemTime` is used for layout, so re-scanning the same root always yields
 //! the identical world.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use rusqlite::{Connection, OptionalExtension};
@@ -158,6 +158,78 @@ pub fn detect_theme(folder_name: &str) -> (&'static str, &'static str) {
     } else {
         ("village", "District")
     }
+}
+
+/// Display suffix matching a theme label (keeps `${folder_name} ${suffix}`
+/// consistent with the resolved theme, including content-based fallbacks).
+fn theme_suffix(theme: &str) -> &'static str {
+    match theme {
+        "observatory" => "Observatory",
+        "laboratory" => "Laboratory",
+        "archive" => "Archive",
+        "garden" => "Garden",
+        "district" => "District",
+        "village" => "Village",
+        _ => "Village",
+    }
+}
+
+const CODE_EXTENSIONS: &[&str] = &[
+    "py", "js", "ts", "tsx", "java", "c", "cpp", "rs", "html", "css", "ipynb",
+];
+const NOTE_EXTENSIONS: &[&str] = &["md", "txt", "docx"];
+const DATA_EXTENSIONS: &[&str] = &["csv", "xlsx", "json", "tsv"];
+const ADMIN_NAME_KEYWORDS: &[&str] = &["admin", "organis", "registr", "finance", "form"];
+
+/// Decide whether a region's theme should fall back to its file content.
+/// Pure decision function over counts so it is easy to test.
+fn content_theme(
+    folder_name: &str,
+    total_files: usize,
+    code_files: usize,
+    note_files: usize,
+    data_files: usize,
+) -> &'static str {
+    if total_files > 0 && code_files * 2 >= total_files {
+        "laboratory"
+    } else if total_files > 0 && note_files * 2 >= total_files {
+        "archive"
+    } else if total_files > 0 && data_files * 10 >= total_files * 4 {
+        "observatory"
+    } else if {
+        let lower = folder_name.to_lowercase();
+        ADMIN_NAME_KEYWORDS.iter().any(|k| lower.contains(k))
+    } {
+        "district"
+    } else if total_files < 3 {
+        "garden"
+    } else {
+        "village"
+    }
+}
+
+/// Decide whether regions should come from the children of the largest
+/// top-level folder rather than the top-level folders themselves.
+fn should_use_child_regions(
+    total_files: usize,
+    largest_top_level_files: usize,
+    largest_folder_child_counts: &[usize],
+) -> bool {
+    if total_files == 0 || largest_top_level_files * 100 < total_files * 60 {
+        return false;
+    }
+    let substantial_children = largest_folder_child_counts
+        .iter()
+        .filter(|&&count| count >= 3)
+        .count();
+    substantial_children >= 3
+}
+
+fn extension_group_count(counts: &HashMap<String, usize>, extensions: &[&str]) -> usize {
+    extensions
+        .iter()
+        .filter_map(|ext| counts.get(*ext))
+        .sum()
 }
 
 fn accent_hue(name: &str) -> i64 {
@@ -650,6 +722,75 @@ fn generate_interior(
 
 // ------------------------------------------------------------------ generation
 
+fn escape_like_pattern(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        if matches!(ch, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn count_all_files_conn(conn: &Connection) -> Result<usize, String> {
+    conn.query_row(
+        "SELECT COUNT(*) FROM filesystem_entries WHERE entry_type = 'file'",
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|count| count.max(0) as usize)
+    .map_err(|e| format!("Could not count files: {}", e))
+}
+
+fn count_files_under_path_conn(conn: &Connection, relative_path: &str) -> Result<usize, String> {
+    let prefix = if relative_path.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", relative_path)
+    };
+    let pattern = format!("{}%", escape_like_pattern(&prefix));
+    conn.query_row(
+        "SELECT COUNT(*) FROM filesystem_entries
+         WHERE entry_type = 'file' AND relative_path LIKE ?1 ESCAPE '\\'",
+        rusqlite::params![pattern],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|count| count.max(0) as usize)
+    .map_err(|e| format!("Could not count files under '{}': {}", relative_path, e))
+}
+
+fn extension_counts_under_path_conn(
+    conn: &Connection,
+    relative_path: &str,
+) -> Result<HashMap<String, usize>, String> {
+    let prefix = if relative_path.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", relative_path)
+    };
+    let pattern = format!("{}%", escape_like_pattern(&prefix));
+    let mut stmt = conn
+        .prepare(
+            "SELECT COALESCE(LOWER(extension), ''), COUNT(*)
+             FROM filesystem_entries
+             WHERE entry_type = 'file' AND relative_path LIKE ?1 ESCAPE '\\'
+             GROUP BY 1",
+        )
+        .map_err(|e| format!("Could not prepare extension counts: {}", e))?;
+    let rows = stmt
+        .query_map(rusqlite::params![pattern], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })
+        .map_err(|e| format!("Could not count extensions: {}", e))?;
+    let mut counts = HashMap::new();
+    for row in rows {
+        let (ext, count) = row.map_err(|e| format!("Could not read extension count: {}", e))?;
+        counts.insert(ext, count.max(0) as usize);
+    }
+    Ok(counts)
+}
+
 /// Generate and persist the full world inside an existing connection /
 /// transaction. Returns the number of non-overworld regions created.
 ///
@@ -665,8 +806,52 @@ pub fn generate_world_into(
     let seed_u = fnv1a(root_path);
     let seed = seed_u as i64;
 
-    // Top-level folders -> regions (alphabetical).
+    // Top-level folders -> regions (alphabetical), unless one top-level folder
+    // dominates the tree and contains several populated subject folders: then
+    // those subject folders become the regions instead.
     let top_folders = db::get_child_folders_conn(conn, root_entry_id)?;
+    let total_indexed_files = count_all_files_conn(conn)?;
+    let mut top_counts: Vec<usize> = Vec::with_capacity(top_folders.len());
+    for folder in &top_folders {
+        top_counts.push(count_files_under_path_conn(conn, &folder.relative_path)?);
+    }
+
+    let mut largest_top_index: Option<usize> = None;
+    let mut largest_top_count = 0usize;
+    for (i, &count) in top_counts.iter().enumerate() {
+        if count > largest_top_count {
+            largest_top_count = count;
+            largest_top_index = Some(i);
+        }
+    }
+
+    let (selected_folders, selected_counts) = match largest_top_index {
+        Some(index) => {
+            let child_folders = db::get_child_folders_conn(conn, top_folders[index].id)?;
+            let mut child_counts: Vec<usize> = Vec::with_capacity(child_folders.len());
+            for folder in &child_folders {
+                child_counts.push(count_files_under_path_conn(conn, &folder.relative_path)?);
+            }
+            if should_use_child_regions(
+                total_indexed_files,
+                largest_top_count,
+                &child_counts,
+            ) {
+                (child_folders, child_counts)
+            } else {
+                (top_folders, top_counts)
+            }
+        }
+        None => (top_folders, top_counts),
+    };
+
+    // Populated folders first (stable, so alphabetical order is preserved
+    // within each group); empty folders remain as regions afterwards.
+    let mut candidates: Vec<(FsEntry, usize)> = selected_folders
+        .into_iter()
+        .zip(selected_counts.into_iter())
+        .collect();
+    candidates.sort_by_key(|(_, count)| *count == 0);
 
     // Overworld region row (source_entry_id is null for the overworld per contract).
     let overworld_region_id = db::insert_region_conn(
@@ -682,10 +867,21 @@ pub fn generate_world_into(
         accent_hue(root_name),
     )?;
 
-    // Region rows for each top-level folder.
+    // Region rows for each selected folder.
     let mut plans: Vec<RegionPlan> = Vec::new();
-    for entry in top_folders {
-        let (theme, suffix) = detect_theme(&entry.name);
+    for (entry, _file_count) in candidates {
+        let keyword_theme = detect_theme(&entry.name).0;
+        let theme = if keyword_theme == "village" {
+            let ext_counts = extension_counts_under_path_conn(conn, &entry.relative_path)?;
+            let total: usize = ext_counts.values().sum();
+            let code = extension_group_count(&ext_counts, CODE_EXTENSIONS);
+            let notes = extension_group_count(&ext_counts, NOTE_EXTENSIONS);
+            let data = extension_group_count(&ext_counts, DATA_EXTENSIONS);
+            content_theme(&entry.name, total, code, notes, data)
+        } else {
+            keyword_theme
+        };
+        let suffix = theme_suffix(theme);
         let display_name = format!("{} {}", entry.name, suffix);
         let description = region_description(theme, &entry.name);
         let hue = accent_hue(&entry.name);
@@ -1017,4 +1213,63 @@ pub fn load_region(db: &Db, region_id: i64) -> Result<RegionDetail, String> {
         .get_region(region_id)?
         .ok_or_else(|| format!("Region {} was not found.", region_id))?;
     build_region_detail(db, &region)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn child_regions_used_for_dominant_populated_folder() {
+        // Textbooks holds 1552 of 1578 files (>= 60%) and has several
+        // subject children with >= 3 files each.
+        assert!(should_use_child_regions(
+            1578,
+            1552,
+            &[420, 300, 250, 200, 100, 2, 0]
+        ));
+        // Exact 60% boundary is inclusive.
+        assert!(should_use_child_regions(100, 60, &[10, 10, 10]));
+        // 59% is below the dominance threshold.
+        assert!(!should_use_child_regions(100, 59, &[10, 10, 10]));
+        // Needs at least three children that each hold >= 3 files.
+        assert!(!should_use_child_regions(100, 60, &[10, 10, 2]));
+        assert!(!should_use_child_regions(100, 60, &[10, 2, 2]));
+        assert!(!should_use_child_regions(100, 60, &[]));
+        // No files at all never triggers descent.
+        assert!(!should_use_child_regions(0, 0, &[0, 0, 0]));
+    }
+
+    #[test]
+    fn content_theme_fallback_uses_extension_counts() {
+        // Code-heavy (>= 50%).
+        assert_eq!(content_theme("Chemistry", 10, 5, 0, 0), "laboratory");
+        assert_eq!(content_theme("Chemistry", 10, 6, 4, 0), "laboratory");
+        assert_eq!(content_theme("Chemistry", 10, 4, 6, 0), "archive");
+        // Notes/markdown/text (>= 50%).
+        assert_eq!(content_theme("Psychology", 10, 0, 5, 0), "archive");
+        // Spreadsheets/data (>= 40%).
+        assert_eq!(content_theme("Economics", 10, 0, 0, 4), "observatory");
+        assert_eq!(content_theme("Economics", 10, 0, 0, 3), "village");
+        // Admin-like folder names become districts even with few files.
+        assert_eq!(content_theme("Admin matters", 0, 0, 0, 0), "district");
+        assert_eq!(content_theme("Student_Registrar", 1, 0, 0, 0), "district");
+        assert_eq!(content_theme("Finance", 8, 4, 0, 0), "laboratory");
+        // Fewer than 3 files without a stronger signal -> garden.
+        assert_eq!(content_theme("notes", 0, 0, 0, 0), "garden");
+        assert_eq!(content_theme("notes", 2, 0, 0, 0), "garden");
+        // Mixed content with enough files -> village.
+        assert_eq!(content_theme("Misc", 10, 3, 3, 3), "village");
+        assert_eq!(content_theme("Misc", 3, 1, 1, 0), "village");
+    }
+
+    #[test]
+    fn theme_suffix_matches_theme_label() {
+        assert_eq!(theme_suffix("observatory"), "Observatory");
+        assert_eq!(theme_suffix("laboratory"), "Laboratory");
+        assert_eq!(theme_suffix("archive"), "Archive");
+        assert_eq!(theme_suffix("garden"), "Garden");
+        assert_eq!(theme_suffix("district"), "District");
+        assert_eq!(theme_suffix("village"), "Village");
+    }
 }

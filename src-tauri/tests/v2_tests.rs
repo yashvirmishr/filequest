@@ -55,6 +55,30 @@ fn make_content_fixture() -> TempDir {
         );
         fs::write(p.join("Bio").join(format!("plant_{}.txt", i)), body).unwrap();
     }
+    // Twelve unrelated documents keep the corpus large enough that the TF-IDF
+    // pass keeps "photosynthesis" (df = 3 of 15: topical, but not boilerplate).
+    let others = [
+        ("History", "revolution", "cavalry logistics during the revolution"),
+        ("Maths", "derivative", "derivative calculus integrals limits"),
+        ("Physics", "pendulum", "pendulum oscillation harmonic motion"),
+        ("Chemistry", "titration", "titration reagents burette equivalence"),
+        ("Economics", "tariff", "tariff supply demand elasticity"),
+        ("Literature", "sonnet", "sonnet stanza metaphor imagery"),
+        ("Geography", "glacier", "glacier moraine erosion valley"),
+        ("Law", "verdict", "verdict precedent statute tribunal"),
+        ("Medicine", "antibody", "antibody antigen immune response"),
+        ("Music", "symphony", "symphony orchestra tempo motif"),
+        ("Statistics", "variance", "variance distribution sample mean"),
+        ("Computing", "compiler", "compiler parser syntax bytecode"),
+    ];
+    for (folder, _, text) in others {
+        fs::create_dir_all(p.join(folder)).unwrap();
+        fs::write(
+            p.join(folder).join("notes.txt"),
+            format!("{} {}", text, text),
+        )
+        .unwrap();
+    }
     root
 }
 
@@ -128,7 +152,7 @@ fn content_index_fts_incremental_collections_and_overlay() {
 
     let status = run_index(&db);
     assert_eq!(status.state, ContentState::Done);
-    assert_eq!(status.indexed_files, 3);
+    assert_eq!(status.indexed_files, 15);
     assert_eq!(status.skipped_files, 0);
 
     let hits = db
@@ -142,14 +166,14 @@ fn content_index_fts_incremental_collections_and_overlay() {
     let status2 = run_index(&db);
     assert_eq!(status2.state, ContentState::Done);
     assert_eq!(status2.indexed_files, 0);
-    assert_eq!(status2.skipped_files, 3);
+    assert_eq!(status2.skipped_files, 15);
 
     // Deterministic virtual collection.
     let collections = content::get_virtual_collections(&db).unwrap();
     assert!(!collections.is_empty());
     let photo = collections
         .iter()
-        .find(|c| c.title == "Topic: photosynthesis")
+        .find(|c| c.title.eq_ignore_ascii_case("photosynthesis notes"))
         .expect("photosynthesis collection");
     assert!(photo.entry_ids.len() >= 3);
 

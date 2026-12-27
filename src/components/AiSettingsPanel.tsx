@@ -7,10 +7,13 @@ import { ErrorBanner, LoadingRow, type Notify } from "./Toasts";
 
 const LOCAL_DEFAULT_ENDPOINT = "http://localhost:11434/v1";
 const OPENAI_DEFAULT_ENDPOINT = "https://api.openai.com/v1";
+const GOOGLE_DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai";
+const GOOGLE_DEFAULT_MODEL = "gemini-2.5-flash";
 
 function defaultEndpoint(provider: AiProviderId): string {
   if (provider === "local") return LOCAL_DEFAULT_ENDPOINT;
   if (provider === "openai-compatible") return OPENAI_DEFAULT_ENDPOINT;
+  if (provider === "google") return GOOGLE_DEFAULT_ENDPOINT;
   return "";
 }
 
@@ -98,9 +101,13 @@ export function AiSettingsPanel({
     if (
       !endpoint.trim() ||
       endpoint === LOCAL_DEFAULT_ENDPOINT ||
-      endpoint === OPENAI_DEFAULT_ENDPOINT
+      endpoint === OPENAI_DEFAULT_ENDPOINT ||
+      endpoint === GOOGLE_DEFAULT_ENDPOINT
     ) {
       setEndpoint(defaultEndpoint(next));
+    }
+    if (next === "google" && !model.trim()) {
+      setModel(GOOGLE_DEFAULT_MODEL);
     }
   };
 
@@ -124,7 +131,10 @@ export function AiSettingsPanel({
         provider,
         endpoint: provider === "none" ? null : endpoint.trim() || null,
         model: provider === "none" ? null : model.trim() || null,
-        apiKey: provider === "openai-compatible" && apiKey.trim() ? apiKey.trim() : null,
+        apiKey:
+          (provider === "openai-compatible" || provider === "google") && apiKey.trim()
+            ? apiKey.trim()
+            : null,
       };
       const next = await api.set_ai_config(config);
       applyStatus(next);
@@ -254,6 +264,7 @@ export function AiSettingsPanel({
                 <option value="none">None (offline only)</option>
                 <option value="local">Local (Ollama-compatible)</option>
                 <option value="openai-compatible">OpenAI-compatible</option>
+                <option value="google">Google Gemini (AI API)</option>
               </select>
             </label>
 
@@ -282,7 +293,11 @@ export function AiSettingsPanel({
                     value={model}
                     onChange={(e) => setModel(e.target.value)}
                     placeholder={
-                      provider === "local" ? "e.g. llama3.1" : "e.g. gpt-4o-mini"
+                      provider === "local"
+                        ? "e.g. llama3.1"
+                        : provider === "google"
+                          ? GOOGLE_DEFAULT_MODEL
+                          : "e.g. gpt-4o-mini"
                     }
                     spellCheck={false}
                   />
@@ -290,7 +305,7 @@ export function AiSettingsPanel({
               </>
             )}
 
-            {provider === "openai-compatible" && (
+            {(provider === "openai-compatible" || provider === "google") && (
               <label className="block">
                 <span className="font-pixel text-[8px] uppercase tracking-wider text-ink/80">
                   API key {status?.hasApiKey ? "(saved — leave blank to keep)" : "(write-only)"}
@@ -300,10 +315,22 @@ export function AiSettingsPanel({
                   type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={status?.hasApiKey ? "••••••••" : "sk-..."}
+                  placeholder={
+                    status?.hasApiKey
+                      ? "••••••••"
+                      : provider === "google"
+                        ? "AIza..."
+                        : "sk-..."
+                  }
                   autoComplete="off"
                   spellCheck={false}
                 />
+                {provider === "google" && (
+                  <p className="mt-1 text-[17px] leading-tight text-ink/70">
+                    Get a key from Google AI Studio. It is stored in the system keyring (or
+                    set FILEQUEST_AI_API_KEY), never in the database.
+                  </p>
+                )}
               </label>
             )}
 

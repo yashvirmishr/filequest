@@ -20,6 +20,46 @@ use crate::world;
 
 pub const MAX_ENTRIES: usize = 20_000;
 
+/// Directory names that are never indexed (exact, case-insensitive match).
+/// These are tool/VCS/dependency internals that pollute the index with
+/// thousands of irrelevant entries.
+pub const NOISE_DIRS: &[&str] = &[
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".pytest_cache",
+    ".venv",
+    "venv",
+    ".next",
+    ".turbo",
+    ".cache",
+    "dist",
+    "build",
+    "target",
+    "site-packages",
+    ".cloud-attachments",
+    ".idea",
+    ".vscode",
+    "coverage",
+    ".mypy_cache",
+    ".ruff_cache",
+];
+
+/// File names that are never indexed (exact, case-insensitive match).
+pub const NOISE_FILES: &[&str] = &[".ds_store", "thumbs.db"];
+
+/// True when `name` is a noise directory that should be skipped entirely.
+pub fn is_noise_dir(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    NOISE_DIRS.iter().any(|n| *n == lower)
+}
+
+/// True when `name` is a noise file that should be skipped.
+pub fn is_noise_file(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    NOISE_FILES.iter().any(|n| *n == lower)
+}
+
 /// Result of a scan plus the id of the inserted root entry.
 #[derive(Debug, Clone)]
 pub struct ScanOutcome {
@@ -246,6 +286,16 @@ pub fn scan_into(
                 .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                 .map(|d| d.as_millis() as i64);
             let is_dir = md.is_dir();
+
+            // Skip tool/VCS/dependency internals so they never pollute the index.
+            // The scan root itself is inserted before the walk starts, so it is
+            // never affected even when its own name matches a noise entry.
+            if is_dir && is_noise_dir(&name) {
+                continue;
+            }
+            if !is_dir && is_noise_file(&name) {
+                continue;
+            }
 
             let new_entry = if is_dir {
                 NewEntry {
@@ -478,5 +528,133 @@ pub fn scan_root(
             }
             Err(e)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn noise_dirs_are_matched_case_insensitively() {
+        assert!(is_noise_dir(".git"));
+        assert!(is_noise_dir("node_modules"));
+        assert!(is_noise_dir("NODE_MODULES"));
+        assert!(is_noise_dir("__pycache__"));
+        assert!(is_noise_dir("Site-Packages"));
+        assert!(is_noise_dir(".cloud-attachments"));
+        // Non-noise directories with similar names must be kept.
+        assert!(!is_noise_dir("git"));
+        assert!(!is_noise_dir("distribute"));
+        assert!(!is_noise_dir("building"));
+        assert!(!is_noise_dir("Textbooks"));
+        assert!(!is_noise_dir(""));
+    }
+
+    #[test]
+    fn noise_files_are_matched_case_insensitively() {
+        assert!(is_noise_file(".DS_Store"));
+        assert!(is_noise_file("Thumbs.db"));
+        assert!(is_noise_file("thumbs.DB"));
+        assert!(!is_noise_file("notes.txt"));
+        assert!(!is_noise_file("ds_store"));
+    }
+
+    #[test]
+    fn scan_skips_noise_dirs_and_noise_files() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "filequest_noise_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("Notes")).unwrap();
+        fs::create_dir_all(root.join(".git").join("objects")).unwrap();
+        fs::create_dir_all(root.join("node_modules").join("pkg")).unwrap();
+        fs::create_dir_all(root.join("__pycache__")).unwrap();
+        fs::write(root.join("Notes").join("a.md"), "real note").unwrap();
+        fs::write(root.join(".git").join("config"), "git config").unwrap();
+        fs::write(root.join(".git").join("objects").join("obj"), "obj").unwrap();
+        fs::write(
+            root.join("node_modules").join("pkg").join("index.js"),
+            "js",
+        )
+        .unwrap();
+        fs::write(root.join("__pycache__").join("a.pyc"), "pyc").unwrap();
+        fs::write(root.join(".DS_Store"), "junk").unwrap();
+        fs::write(root.join("Thumbs.db"), "junk").unwrap();
+
+        let db_path = root.with_extension("db");
+        let _ = fs::remove_file(&db_path);
+        let db = Db::open(&db_path).unwrap();
+        let status = Arc::new(Mutex::new(ScanStatus::default()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = scan_root(&db, &root.to_string_lossy(), &status, &cancel).unwrap();
+
+        // Root + Notes folder = 2 folders, only Notes/a.md = 1 file.
+        assert_eq!(outcome.summary.files, 1, "noise files must be skipped");
+        assert_eq!(outcome.summary.folders, 2, "noise dirs must be skipped");
+
+        let all = db
+            .with_connection_mut(|conn| {
+                let mut stmt = conn
+                    .prepare("SELECT relative_path FROM filesystem_entries ORDER BY relative_path")
+                    .map_err(|e| e.to_string())?;
+                let rows = stmt
+                    .query_map([], |row| row.get::<_, String>(0))
+                    .map_err(|e| e.to_string())?;
+                let mut out = Vec::new();
+                for r in rows {
+                    out.push(r.map_err(|e| e.to_string())?);
+                }
+                Ok(out)
+            })
+            .unwrap();
+        assert!(all.iter().any(|p| p == "Notes/a.md"));
+        assert!(
+            !all.iter()
+                .any(|p| p.contains(".git") || p.contains("node_modules") || p.contains("__pycache__")),
+            "noise dirs leaked into the index: {:?}",
+            all
+        );
+        assert!(!all.iter().any(|p| p.ends_with(".DS_Store") || p.ends_with("Thumbs.db")));
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&db_path);
+        let _ = fs::remove_file(db_path.with_extension("db-wal"));
+        let _ = fs::remove_file(db_path.with_extension("db-shm"));
+    }
+
+    #[test]
+    fn scan_root_named_like_noise_dir_is_still_indexed() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "filequest_noiseroot_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let root = root.join("target");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("keep.md"), "keep me").unwrap();
+
+        let db_path = root.with_extension("db");
+        let _ = fs::remove_file(&db_path);
+        let db = Db::open(&db_path).unwrap();
+        let status = Arc::new(Mutex::new(ScanStatus::default()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let outcome = scan_root(&db, &root.to_string_lossy(), &status, &cancel).unwrap();
+        assert_eq!(outcome.summary.files, 1);
+        assert_eq!(outcome.summary.root_name, "target");
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_file(&db_path);
     }
 }

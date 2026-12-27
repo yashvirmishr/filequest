@@ -24,7 +24,7 @@ Version: **0.2.0** · Stack: Tauri 2 · Rust · React 19 · TypeScript · Vite 7
 - **AI-provided insight (optional)**: summaries, classification, assistant answers grounded in your files with source references.
 - **AI Collections**: topic clusters (virtual collections) shown as glowing cabinets in the overworld and listed in the Noticeboard.
 - **Archivist NPC** (`ask_assistant`): answers questions about your files with citations; if AI is disabled it says so and falls back to offline content suggestions.
-- **AI provider layer**: `none` (default) · `local` (Ollama / LM Studio OpenAI-compatible endpoint) · `openai-compatible` (any compatible endpoint + API key stored in the Windows Credential Manager, never in SQLite or the frontend).
+- **AI provider layer**: `none` (default) · `local` (Ollama / LM Studio OpenAI-compatible endpoint) · `openai-compatible` (any compatible endpoint) · `google` (Google Gemini via Google AI Studio API key) — keys stored in the Windows Credential Manager, never in SQLite or the frontend).
 
 ### File management
 - Welcome → select folder → live scan → world generation flow.
@@ -81,6 +81,7 @@ npm run dev:vite       # http://127.0.0.1:1420
 3. Choose a provider:
    - **Local**: endpoint `http://localhost:11434/v1` (Ollama) or `http://localhost:1234/v1` (LM Studio), model e.g. `llama3.1` or whatever you have pulled. Nothing leaves your PC.
    - **OpenAI-compatible**: your endpoint + model + API key (stored in the OS credential store; write-only from the UI).
+   - **Google Gemini (AI API)**: paste an API key from Google AI Studio; the default endpoint is `https://generativelanguage.googleapis.com/v1beta/openai` and the default model `gemini-2.5-flash` (both editable).
 4. **Test connection**, then **Save**.
 5. Use **Summarise this document** in a file preview, the **AI** tab in search, or talk to the Archivist NPC.
 

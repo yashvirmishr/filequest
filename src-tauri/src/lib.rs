@@ -72,20 +72,57 @@ pub fn run() {
                         |r| r.get(0),
                     )
                     .ok();
-                if has_root.is_none() {
+                let Some(root_path) = has_root else {
                     return;
-                }
+                };
+                let cleanup_done: Option<String> = conn
+                    .query_row(
+                        "SELECT value FROM app_state WHERE key = 'scanner_cleanup_version'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .ok();
                 let indexed: i64 = conn
                     .query_row("SELECT COUNT(*) FROM document_content", [], |r| r.get(0))
                     .unwrap_or(0);
                 let classified: i64 = conn
                     .query_row("SELECT COUNT(*) FROM document_classifications", [], |r| r.get(0))
                     .unwrap_or(0);
+                let content_ver: Option<i64> = conn
+                    .query_row(
+                        "SELECT value FROM app_state WHERE key = 'content_index_version'",
+                        [],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .ok()
+                    .and_then(|v| v.parse::<i64>().ok());
                 drop(conn);
-                if indexed > 0 && classified > 0 {
+                let state = boot_handle.state::<AppState>();
+
+                // One-time rescan after the scanner started skipping noise
+                // directories (.git, node_modules, ...), so old indexes lose
+                // that clutter. Runs in this background thread, never the UI.
+                if cleanup_done.as_deref() != Some("1") {
+                    if !state.scan_running.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        let db = state.db.clone();
+                        let status = state.scan_status.clone();
+                        let cancel = state.cancel_flag.clone();
+                        let ok = scanner::perform_scan(&db, &root_path, &status, &cancel).is_ok();
+                        state
+                            .scan_running
+                            .store(false, std::sync::atomic::Ordering::SeqCst);
+                        if ok {
+                            let _ = db.set_state("scanner_cleanup_version", "1");
+                        }
+                        commands::spawn_content_index(&state);
+                        return;
+                    }
+                }
+
+                let stale_algorithm = content_ver != Some(content::CONTENT_INDEX_VERSION);
+                if indexed > 0 && classified > 0 && !stale_algorithm {
                     return;
                 }
-                let state = boot_handle.state::<AppState>();
                 commands::spawn_content_index(&state);
             });
 

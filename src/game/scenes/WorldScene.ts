@@ -101,7 +101,6 @@ export class WorldScene extends Phaser.Scene {
   private solidCollider: Phaser.Physics.Arcade.Collider | null = null;
 
   private marker!: Phaser.GameObjects.Text;
-  private interactionLabel!: Phaser.GameObjects.Text;
   private currentTarget: WorldObject | null = null;
   private highlightRing!: Phaser.GameObjects.Ellipse;
   private highlightLabel!: Phaser.GameObjects.Text;
@@ -144,30 +143,22 @@ export class WorldScene extends Phaser.Scene {
     this.solidCollider = this.physics.add.collider(this.player, this.solids);
 
     // --- Interaction prompt marker ---
+    // Text is rasterised at 3x resolution because the camera is zoomed 2.5x:
+    // without it a 7-8px glyph texture gets upscaled and the outline smears.
+    const TEXT_RES = Math.max(2, Math.ceil((window.devicePixelRatio || 1) * CAMERA_ZOOM));
     this.marker = this.add
       .text(0, 0, "[E]", {
         fontFamily: "VT323, monospace",
-        fontSize: "8px",
-        color: "#f4e4c1",
+        fontSize: "11px",
+        color: "#fff6df",
         backgroundColor: "#2b1d2a",
-        padding: { x: 1, y: 1 },
+        padding: { x: 2, y: 1 },
       })
       .setOrigin(0.5, 1)
       .setDepth(1_000_000)
+      .setResolution(TEXT_RES)
       .setVisible(false);
 
-    this.interactionLabel = this.add
-      .text(0, 0, "", {
-        fontFamily: "VT323, monospace",
-        fontSize: "7px",
-        color: "#f4e4c1",
-        stroke: "#2b1d2a",
-        strokeThickness: 2,
-        align: "center",
-      })
-      .setOrigin(0.5, 1)
-      .setDepth(1_000_001)
-      .setVisible(false);
 
     // --- highlightEntry marker (ring + label) ---
     this.highlightRing = this.add
@@ -179,14 +170,15 @@ export class WorldScene extends Phaser.Scene {
     this.highlightLabel = this.add
       .text(0, 0, "", {
         fontFamily: "VT323, monospace",
-        fontSize: "7px",
-        color: "#ffe066",
-        stroke: "#2b1d2a",
-        strokeThickness: 2,
+        fontSize: "11px",
+        color: "#fff6df",
+        backgroundColor: "#2b1d2a",
+        padding: { x: 2, y: 1 },
         align: "center",
       })
       .setOrigin(0.5, 1)
       .setDepth(1_000_002)
+      .setResolution(TEXT_RES)
       .setVisible(false);
 
     // --- Camera ---
@@ -329,7 +321,6 @@ export class WorldScene extends Phaser.Scene {
     if (!enabled) {
       this.currentTarget = null;
       if (this.marker) this.marker.setVisible(false);
-      if (this.interactionLabel) this.interactionLabel.setVisible(false);
       if (this.player && this.player.body) {
         this.player.setVelocity(0, 0);
         this.player.anims.stop();
@@ -467,7 +458,6 @@ export class WorldScene extends Phaser.Scene {
 
     this.currentTarget = null;
     this.marker.setVisible(false);
-    this.interactionLabel.setVisible(false);
 
     if (zoneChanged) {
       this.highlightTarget = null;
@@ -768,15 +758,8 @@ export class WorldScene extends Phaser.Scene {
       this.marker.setVisible(true);
       const pulse = 0.7 + 0.3 * Math.sin(time / 180);
       this.marker.setAlpha(pulse);
-
-      const target = this.currentTarget;
-      const labelText = target.subtitle ? `${target.name} - ${target.subtitle}` : target.name;
-      this.interactionLabel.setText(labelText);
-      this.interactionLabel.setPosition(pos.x, pos.y - 9);
-      this.interactionLabel.setVisible(true);
     } else {
       if (this.marker) this.marker.setVisible(false);
-      if (this.interactionLabel) this.interactionLabel.setVisible(false);
     }
 
     // Pulsing highlight marker from highlightEntry().

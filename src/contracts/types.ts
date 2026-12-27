@@ -232,7 +232,7 @@ export interface ContentStatus {
   message: string | null;
 }
 
-export type AiProviderId = "none" | "local" | "openai-compatible";
+export type AiProviderId = "none" | "local" | "openai-compatible" | "google";
 
 export interface AiStatus {
   enabled: boolean;
