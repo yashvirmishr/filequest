@@ -26,7 +26,7 @@ pub const COLLECTION_MODEL: &str = "deterministic";
 
 /// Version of the content indexing algorithm. Bumping this makes the next
 /// content index run wipe and rebuild all derived content tables.
-pub const CONTENT_INDEX_VERSION: i64 = 3;
+pub const CONTENT_INDEX_VERSION: i64 = 4;
 pub const CONTENT_INDEX_VERSION_KEY: &str = "content_index_version";
 
 /// TF-IDF topic selection constants.
@@ -272,6 +272,36 @@ fn first_sentence(text: &str, max_chars: usize) -> String {
     format!("{}…", &flat[..end])
 }
 
+/// Pick an informative opening sentence for the deterministic summary.
+/// PDFs often begin with exam/paper headers ("Page No:1 Name: ____ Subject: Chemistry"),
+/// so header-like and symbol-heavy lines are skipped when real prose exists.
+fn best_excerpt(text: &str, max_chars: usize) -> String {
+    for line in text.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).take(240) {
+        let words = line.split_whitespace().count();
+        if words < 5 {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        let headerish = [
+            "page no", "name:", "subject:", "version", "date:", "total marks", "marks:",
+            "class:", "candidate", "session:", "duration", "answer all questions",
+            "©", "copyright", "turn over", "do not write",
+        ]
+        .iter()
+        .any(|h| lower.contains(h));
+        if headerish {
+            continue;
+        }
+        let total = line.chars().count().max(1);
+        let alpha = line.chars().filter(|c| c.is_alphabetic()).count();
+        if (alpha as f64) < (total as f64) * 0.55 {
+            continue;
+        }
+        return first_sentence(line, max_chars);
+    }
+    first_sentence(text, max_chars)
+}
+
 // ------------------------------------------------------------------ status
 
 fn set_status(status: &Arc<Mutex<ContentStatus>>, f: impl FnOnce(&mut ContentStatus)) {
@@ -419,7 +449,7 @@ pub fn deterministic_classification(
     let summary = if text.trim().is_empty() {
         None
     } else {
-        Some(first_sentence(text, 180))
+        Some(best_excerpt(text, 180))
     };
     DocumentInsight {
         entry_id: entry.id,
