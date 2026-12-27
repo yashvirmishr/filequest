@@ -286,9 +286,7 @@ fn document_text(db: &Db, entry: &FsEntry) -> Result<String, String> {
         }
     }
     let ext = entry.extension.clone().unwrap_or_default().to_lowercase();
-    if ext == "pdf" {
-        return Err("PDF text extraction is not supported in this build.".to_string());
-    }
+    // Shared extractor: PDF text layers (and OCR fallback), DOCX and plain text.
     let extracted = crate::extract::extract_text(std::path::Path::new(&entry.absolute_path), &ext)?;
     Ok(extracted.text)
 }
@@ -531,7 +529,8 @@ pub fn semantic_search(db: &Db, query: &str, limit: u32) -> Result<Vec<ContentHi
                 })
                 .unwrap_or(0);
             hit.score += overlap as f64 * 1.5;
-            hit.source = "semantic".to_string();
+            // Lexical results stay labelled "content" / "name": only real
+            // vector matches are allowed to claim the "semantic" source tag.
         }
         hits.sort_by(|a, b| {
             b.score
@@ -664,9 +663,9 @@ If the excerpts do not contain the answer, say so plainly and return an empty us
         if !seen.insert(id) {
             continue;
         }
-        let entry = entries.get(&id).cloned().or_else(|| {
-            db.get_entry(id).ok().flatten()
-        });
+        // Sources must come from what was retrieved for this question: an id
+        // the model invented (even one that exists in the index) is dropped.
+        let entry = entries.get(&id).cloned();
         if let Some(entry) = entry {
             let snippet = hits
                 .iter()

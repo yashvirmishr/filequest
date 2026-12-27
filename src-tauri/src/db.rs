@@ -167,8 +167,11 @@ impl Db {
         }
         let conn = match open_and_check(&path) {
             Ok(conn) => conn,
-            Err(_) if path.exists() => {
-                // Corrupt database: move it aside so the app can still launch.
+            // Only a genuinely corrupt database is moved aside. A transient
+            // failure (file locked by another process, permission denied, a
+            // full disk) must surface as an error instead of quarantining a
+            // perfectly healthy index.
+            Err(e) if path.exists() && is_corruption_error(&e) => {
                 let stamp = unix_ms();
                 let corrupt = PathBuf::from(format!(
                     "{}.corrupt-{}",
@@ -412,6 +415,17 @@ impl Db {
     }
 }
 
+/// True only for SQLite corruption / wrong-format errors. Lock timeouts, IO
+/// errors and permission problems are *not* corruption and must never rename
+/// the user's database.
+fn is_corruption_error(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("not a database")
+        || m.contains("malformed")
+        || m.contains("corrupt")
+        || m.contains("integrity check failed")
+}
+
 fn open_and_check(path: &Path) -> Result<Connection, String> {
     let conn = Connection::open(path)
         .map_err(|e| format!("Could not open database at {}: {}", path.display(), e))?;
@@ -541,6 +555,121 @@ pub fn insert_entry_conn(conn: &Connection, entry: &NewEntry) -> rusqlite::Resul
         ],
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+/// Update an existing entry in place (keeps its id, so links stay valid).
+#[allow(clippy::too_many_arguments)]
+pub fn update_entry_conn(
+    conn: &Connection,
+    id: i64,
+    name: &str,
+    absolute_path: &str,
+    extension: Option<&str>,
+    file_size: Option<i64>,
+    modified_at: Option<i64>,
+    last_scanned_at: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE filesystem_entries
+         SET name = ?2, absolute_path = ?3, extension = ?4, file_size = ?5,
+             modified_at = ?6, last_scanned_at = ?7
+         WHERE id = ?1",
+        params![id, name, absolute_path, extension, file_size, modified_at, last_scanned_at],
+    )
+    .map_err(|e| format!("Could not update entry: {}", e))?;
+    Ok(())
+}
+
+/// Drop all content-derived rows for one entry (used when the file changed or
+/// was replaced). The content job re-extracts it on the next run.
+pub fn invalidate_entry_derived_conn(conn: &Connection, entry_id: i64) -> Result<(), String> {
+    conn.execute(
+        "DELETE FROM document_embeddings WHERE entry_id = ?1",
+        params![entry_id],
+    )
+    .map_err(|e| format!("Could not clear entry embeddings: {}", e))?;
+    // Deleting chunks fires the FTS cleanup trigger.
+    conn.execute(
+        "DELETE FROM document_chunks WHERE entry_id = ?1",
+        params![entry_id],
+    )
+    .map_err(|e| format!("Could not clear entry chunks: {}", e))?;
+    conn.execute(
+        "DELETE FROM document_content WHERE entry_id = ?1",
+        params![entry_id],
+    )
+    .map_err(|e| format!("Could not clear entry content: {}", e))?;
+    conn.execute(
+        "DELETE FROM document_classifications WHERE entry_id = ?1",
+        params![entry_id],
+    )
+    .map_err(|e| format!("Could not clear entry classification: {}", e))?;
+    conn.execute(
+        "DELETE FROM virtual_collection_items WHERE entry_id = ?1",
+        params![entry_id],
+    )
+    .map_err(|e| format!("Could not clear entry collection links: {}", e))?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn insert_region_with_id_conn(
+    conn: &Connection,
+    id: i64,
+    name: &str,
+    source_entry_id: Option<i64>,
+    theme: &str,
+    description: &str,
+    is_overworld: bool,
+    accent_hue: i64,
+) -> Result<i64, String> {
+    conn.execute(
+        "INSERT INTO world_regions
+            (id, name, source_entry_id, theme, description, map_id, is_overworld, accent_hue)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7)",
+        params![
+            id,
+            name,
+            source_entry_id,
+            theme,
+            description,
+            if is_overworld { 1 } else { 0 },
+            accent_hue
+        ],
+    )
+    .map_err(|e| format!("Could not insert region: {}", e))?;
+    Ok(id)
+}
+
+/// Update an existing region row in place (used by incremental world refresh).
+#[allow(clippy::too_many_arguments)]
+pub fn update_region_conn(
+    conn: &Connection,
+    id: i64,
+    name: &str,
+    source_entry_id: Option<i64>,
+    theme: &str,
+    description: &str,
+    is_overworld: bool,
+    accent_hue: i64,
+) -> Result<(), String> {
+    conn.execute(
+        "UPDATE world_regions
+         SET name = ?2, source_entry_id = ?3, theme = ?4, description = ?5,
+             map_id = 0, is_overworld = ?6, accent_hue = ?7
+         WHERE id = ?1",
+        params![
+            id,
+            name,
+            source_entry_id,
+            theme,
+            description,
+            if is_overworld { 1 } else { 0 },
+            accent_hue
+        ],
+    )
+    .map_err(|e| format!("Could not update region: {}", e))?;
+    Ok(())
 }
 
 pub fn get_entry_conn(conn: &Connection, id: i64) -> Result<Option<FsEntry>, String> {

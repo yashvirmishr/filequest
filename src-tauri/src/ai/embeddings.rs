@@ -20,6 +20,10 @@ const EMBEDDING_BATCH_SIZE: usize = 16;
 const MAX_EMBED_CHARS: usize = 2000;
 const MAX_CHUNKS_PER_FILE: usize = 64;
 const MAX_CHUNKS_PER_ENTRY_RESULT: usize = 2;
+/// Minimum cosine similarity for a vector hit to count as a semantic match.
+/// Without a floor, every stored chunk would be a "match" and unrelated
+/// documents would be promoted into the fused results.
+const MIN_SEMANTIC_SIMILARITY: f64 = 0.10;
 const RRF_K: f64 = 60.0;
 
 // ------------------------------------------------------------------ config / model selection
@@ -737,7 +741,7 @@ fn hybrid_search_core(
     let mut scored: Vec<(f64, ContentHit, i64)> = Vec::new();
     for row in rows {
         let similarity = cosine(&query_vec, &row.vector) as f64;
-        if !similarity.is_finite() {
+        if !similarity.is_finite() || similarity < MIN_SEMANTIC_SIMILARITY {
             continue;
         }
         let hit = ContentHit {

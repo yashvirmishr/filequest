@@ -22,6 +22,9 @@ const MAX_EVIDENCE: usize = 6;
 const MAX_EXCERPT_CHARS: usize = 1500;
 const MAX_SOURCE_SNIPPET_CHARS: usize = 220;
 const MAX_HISTORY_CONTEXT: usize = 6;
+/// Persisted conversation cap; older turns are pruned on write so long chats
+/// never make history loads or prompts slow.
+const MAX_STORED_HISTORY_MESSAGES: i64 = 200;
 const EXCERPT_TAG: &str = "</excerpt";
 
 // ------------------------------------------------------------------ evidence
@@ -142,6 +145,32 @@ fn source_for_evidence(ev: &Evidence) -> AssistantSource {
         relative_path: ev.entry.relative_path.clone(),
         snippet: normalize_snippet(&ev.snippet, MAX_SOURCE_SNIPPET_CHARS),
     }
+}
+
+/// Heuristic: an uncited answer that already says it could not answer does not
+/// need the "no source was cited" warning.
+fn looks_like_refusal(answer: &str) -> bool {
+    let a = answer.to_lowercase();
+    [
+        "couldn't",
+        "could not",
+        "cannot",
+        "can't",
+        "no relevant",
+        "not enough",
+        "insufficient",
+        "doesn't mention",
+        "does not mention",
+        "don't mention",
+        "do not mention",
+        "not mentioned",
+        "no information",
+        "no documents",
+        "not found",
+        "unable to",
+    ]
+    .iter()
+    .any(|p| a.contains(p))
 }
 
 /// Keep only ids that exist in the retrieved evidence (deduped, in model order).
@@ -377,7 +406,19 @@ fn insert_message_conn(
         ],
     )
     .map_err(|e| format!("Could not save assistant message: {}", e))?;
-    Ok(conn.last_insert_rowid())
+    let id = conn.last_insert_rowid();
+    conn.execute(
+        "DELETE FROM assistant_messages
+         WHERE conversation = ?1 AND id NOT IN (
+             SELECT id FROM assistant_messages
+             WHERE conversation = ?1
+             ORDER BY id DESC
+             LIMIT ?2
+         )",
+        params![CONVERSATION, MAX_STORED_HISTORY_MESSAGES],
+    )
+    .map_err(|e| format!("Could not trim assistant history: {}", e))?;
+    Ok(id)
 }
 
 fn load_prior_turns_conn(
@@ -507,6 +548,12 @@ pub fn ask_turn(db: &Db, question: &str) -> Result<AssistantReply, String> {
                 answer = if model_answer.is_empty() {
                     "I couldn't produce a grounded answer from your library for that question. Try rephrasing it."
                         .to_string()
+                } else if validated.is_empty() && !looks_like_refusal(&model_answer) {
+                    // Never present an uncited answer as if it came from the files.
+                    format!(
+                        "{}\n\n(No source was cited for this answer — treat it as unverified against your library.)",
+                        model_answer
+                    )
                 } else {
                     model_answer
                 };
