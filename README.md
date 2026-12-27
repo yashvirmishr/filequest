@@ -113,13 +113,14 @@ docs/                   ARCHITECTURE.md, V0.2.0_BLUEPRINT.md, V0.2.0_ENHANCEMENT
 - `docs/ARCHITECTURE.md` — contracts, commands, schema, world rules
 - `docs/V0.2.0_BLUEPRINT.md` — audit, roadmap, AI/world/test plans
 - `docs/V0.2.0_ENHANCEMENT.md` — v0.2.0 intelligence + experience sprint record
+- `docs/V0.2.0_COMPLETION.md` — v0.2.0 requirements audit and release report
 - `docs/ART_CREDITS.md` — asset provenance (all CC0 1.0)
 
 ## Troubleshooting
 
 - **`dlltool.exe not found` / sqlite build errors** — the bundled SQLite needs MSVC. `src-tauri/rust-toolchain.toml` pins `stable-x86_64-pc-windows-msvc`; if your install lacks it: `rustup toolchain install stable-x86_64-pc-windows-msvc`.
 - **Database location** — `%APPDATA%\com.filequest.app\filequest.db`. A corrupt DB is renamed to `filequest.db.corrupt-<ts>` and recreated automatically. Override the path with `FILEQUEST_DB_PATH`.
-- **PDF preview shows a notice** — PDF text extraction is not included in this build yet; open the file with the OS app instead.
+- **PDF preview shows a notice** — PDF text extraction is included, but scanned (image-only) PDFs have no text layer, so there is nothing to show. Open those files with the OS app instead.
 - **AI key** — set via AI Settings (keyring) or the `FILEQUEST_AI_API_KEY` environment variable as a fallback.
 
 ## Credits

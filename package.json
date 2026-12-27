@@ -10,8 +10,7 @@
     "build:vite": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "gen:assets": "node tools/gen_assets.mjs",
+    "test:rust": "cd src-tauri && cargo test",
     "tauri": "tauri"
   },
   "dependencies": {
