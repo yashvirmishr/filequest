@@ -18,12 +18,14 @@ Version: **0.2.0** · Stack: Tauri 2 · Rust · React 19 · TypeScript · Vite 7
 - Player region/position persists between sessions.
 
 ### Intelligence (works offline by default)
-- **Content indexing**: extracts text from txt, md, code, csv, json, html, docx; images get inline previews; PDFs are detected and shown with a graceful message (text extraction not yet built in).
+- **Content indexing**: extracts text from txt, md, code, csv, json, html, docx and PDFs (native text; scanned image-only PDFs are reported as failures, no OCR); images get inline previews.
+- **Hybrid semantic search**: chunk embeddings are built on demand (AI Settings → Build embeddings; provider-agnostic: `nomic-embed-text` for local, `text-embedding-004` for Google, `text-embedding-3-small` for OpenAI-compatible, override with `FILEQUEST_EMBEDDING_MODEL`) and fused with FTS5 via reciprocal rank fusion; falls back to keyword search when unavailable.
 - **Full-text search (SQLite FTS5)** with ranked matches and snippets — no AI key required.
 - **Deterministic document insight**: doc type, subject, topics, key points; related documents by topic/name similarity.
 - **AI-provided insight (optional)**: summaries, classification, assistant answers grounded in your files with source references.
 - **AI Collections**: topic clusters (virtual collections) shown as glowing cabinets in the overworld and listed in the Noticeboard.
-- **Archivist NPC** (`ask_assistant`): answers questions about your files with citations; if AI is disabled it says so and falls back to offline content suggestions.
+- **Archivist NPC** (multi-turn, persisted conversation): answers questions grounded in retrieved excerpts with validated, clickable source citations; follow-up questions keep context. Without an AI provider it answers offline with a deterministic library search (`Library (offline)` badge).
+- **Study Desk** (one per region + overworld): a focused revision workspace with topic chips from your collections, recent documents and quick actions.
 - **AI provider layer**: `none` (default) · `local` (Ollama / LM Studio OpenAI-compatible endpoint) · `openai-compatible` (any compatible endpoint) · `google` (Google Gemini via Google AI Studio API key) — keys stored in the Windows Credential Manager, never in SQLite or the frontend).
 
 ### File management
