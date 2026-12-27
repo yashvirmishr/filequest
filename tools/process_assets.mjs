@@ -694,7 +694,9 @@ function buildPlayer() {
   for (let row = 0; row < 4; row++) {
     const dir = dirs[row];
     for (let col = 0; col < 4; col++) {
-      const frame = drawPlayerFrame(dir, col);
+      // The side-view art is drawn for 'left' only; 'right' is produced by
+      // flipping the LEFT frame (flipping the front-facing frame looked "straight").
+      const frame = drawPlayerFrame(dir === 'right' ? 'left' : dir, col);
       if (dir === 'right') {
         // derive right by horizontal flip of the left-facing frame
         for (let y = 0; y < 24; y++) for (let x = 0; x < 16; x++) {
