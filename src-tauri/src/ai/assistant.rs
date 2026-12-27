@@ -414,6 +414,29 @@ fn load_prior_turns_conn(
     Ok(out)
 }
 
+
+/// Returns a retrieval query for this turn. Short or referential questions
+/// (`those`, `them`, `which of`, `more`, ...) inherit the previous user
+/// question so multi-turn follow-ups stay on topic.
+fn build_retrieval_query(question: &str, last_user: Option<&str>) -> String {
+    let q = question.trim();
+    let words = q.split_whitespace().count();
+    let lower = q.to_lowercase();
+    let referential = [
+        "those", "these", "that ", "they", "them", "their", " it ", "its ", "which of",
+        "same", "what else", "more about", " also", "the first", "the second", "both",
+        "compare them", "which one", "this document", "that document", "explain that",
+    ]
+    .iter()
+    .any(|w| lower.contains(w));
+    match last_user {
+        Some(prev) if !prev.trim().is_empty() && (referential || words <= 5) => {
+            format!("{} {}", q, prev.trim())
+        }
+        _ => q.to_string(),
+    }
+}
+
 // ------------------------------------------------------------------ public API
 
 /// Answer one assistant turn, persisting both the user question and the reply.
@@ -435,18 +458,29 @@ pub fn ask_turn(db: &Db, question: &str) -> Result<AssistantReply, String> {
         load_prior_turns_conn(conn, user_message_id, MAX_HISTORY_CONTEXT)
     })?;
 
-    // Retrieval over the local index. Embed the question BEFORE taking the DB
+    // Follow-up questions (“which of those mention catalysts?”) refer to the
+    // previous turn: fold that question into the retrieval query so the search
+    // itself keeps the context, not only the prompt.
+    let last_user_question = prior_turns
+        .iter()
+        .rev()
+        .find(|m| m.role == "user")
+        .map(|m| m.content.clone());
+    let retrieval_query = build_retrieval_query(question, last_user_question.as_deref());
+
+    // Retrieval over the local index. Embed the query BEFORE taking the DB
     // lock so a slow provider never stalls other commands.
     let has_vec = db
         .with_connection_mut(|conn| Ok(crate::ai::embeddings::has_embeddings_conn(conn, &cfg)))
         .unwrap_or(false);
     let query_vec = if has_vec {
-        crate::ai::embeddings::embed_query_text(&cfg, question)
+        crate::ai::embeddings::embed_query_text(&cfg, &retrieval_query)
     } else {
         None
     };
-    let (evidence, total_matches) = db
-        .with_connection_mut(|conn| retrieve_evidence(conn, question, &cfg, query_vec.as_deref()))?;
+    let (evidence, total_matches) = db.with_connection_mut(|conn| {
+        retrieve_evidence(conn, &retrieval_query, &cfg, query_vec.as_deref())
+    })?;
 
     let used_ai;
     let answer;

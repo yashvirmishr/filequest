@@ -502,13 +502,56 @@ pub fn get_insight_conn(
 
 // ------------------------------------------------------------------ FTS search
 
+/// Common English question/filler words that wreck natural-language search:
+/// without this filter the OR fallback matches on “what/do/my/about”
+/// and returns unrelated books.
+const FTS_STOPWORDS: &[&str] = &[
+    "a","an","the","and","or","but","if","then","of","to","in","on","at","by","for","with","from","into","onto","about","as","is","are","was","were","be","been","being","am","do","does","did","doing","done","have","has","had","having","i","me","my","mine","we","us","our","ours","you","your","yours","he","him","his","she","her","hers","it","its","they","them","their","theirs","this","that","these","those","there","here","who","whom","whose","which","what","when","where","why","how","can","could","should","would","will","shall","may","might","must","not","no","yes","so","than","too","very","just","also","any","some","all","each","every","more","most","much","many","such","only","own","same","other","another","please","tell","show","find","give","list","explain","say","says","said","mention","mentions","discuss","discusses","about","lets","let","again","over","under","up","down","out","off","between","through","during","before","after","above","below",
+];
+
+/// Reduce a plural token to a likely singular so “catalysts” still finds
+/// documents that only say “catalyst” (FTS5 has no stemming).
+fn singular_candidate(token: &str) -> Option<String> {
+    let n = token.chars().count();
+    if n >= 5 && token.ends_with("ies") {
+        return Some(format!("{}y", &token[..token.len() - 3]));
+    }
+    if n >= 4
+        && token.ends_with("s")
+        && !token.ends_with("ss")
+        && !token.ends_with("us")
+        && !token.ends_with("is")
+    {
+        return Some(token[..token.len() - 1].to_string());
+    }
+    None
+}
+
+/// One FTS group per meaningful token: `"catalysts" OR "catalyst"`.
+fn fts_token_group(token: &str) -> String {
+    match singular_candidate(token) {
+        Some(stem) if stem != token => format!("(\"{}\" OR \"{}\")", token, stem),
+        _ => format!("\"{}\"", token),
+    }
+}
+
 fn sanitize_fts_tokens(query: &str) -> Vec<String> {
-    query
+    let raw: Vec<String> = query
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .take(12)
+        .filter(|w| w.len() >= 2)
+        .take(16)
         .map(|w| w.to_lowercase())
-        .collect()
+        .collect();
+    let filtered: Vec<String> = raw
+        .iter()
+        .filter(|w| !FTS_STOPWORDS.contains(&w.as_str()))
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        raw
+    } else {
+        filtered
+    }
 }
 
 /// True when any *folder* component of the relative path is a dot-folder such
@@ -599,17 +642,17 @@ pub fn search_content_conn(
     if parsed.is_empty() {
         return Ok(Vec::new());
     }
-    // AND first, then OR for broader recall.
+    // AND first (each token expands to its plural/singular group), then OR for broader recall.
     let and_expr: String = parsed
         .iter()
-        .map(|t| format!("\"{}\"", t))
+        .map(|t| fts_token_group(t))
         .collect::<Vec<_>>()
-        .join(" ");
+        .join(" AND ");
     let mut hits = fts_query(conn, &and_expr, limit)?;
     if hits.is_empty() {
         let or_expr: String = parsed
             .iter()
-            .map(|t| format!("\"{}\"", t))
+            .map(|t| fts_token_group(t))
             .collect::<Vec<_>>()
             .join(" OR ");
         hits = fts_query(conn, &or_expr, limit)?;
