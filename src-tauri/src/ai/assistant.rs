@@ -268,12 +268,7 @@ fn topics_overlap(topics: &[String], query_terms: &HashSet<String>) -> usize {
     count
 }
 
-fn insert_evidence(
-    map: &mut HashMap<i64, Evidence>,
-    entry: FsEntry,
-    snippet: String,
-    score: f64,
-) {
+fn insert_evidence(map: &mut HashMap<i64, Evidence>, entry: FsEntry, snippet: String, score: f64) {
     let id = entry.id;
     if let Some(existing) = map.get_mut(&id) {
         if score > existing.score {
@@ -463,7 +458,6 @@ fn load_prior_turns_conn(
     Ok(out)
 }
 
-
 /// Returns a retrieval query for this turn. Short or referential questions
 /// (`those`, `them`, `which of`, `more`, ...) inherit the previous user
 /// question so multi-turn follow-ups stay on topic.
@@ -472,9 +466,27 @@ fn build_retrieval_query(question: &str, last_user: Option<&str>) -> String {
     let words = q.split_whitespace().count();
     let lower = q.to_lowercase();
     let referential = [
-        "those", "these", "that ", "they", "them", "their", " it ", "its ", "which of",
-        "same", "what else", "more about", " also", "the first", "the second", "both",
-        "compare them", "which one", "this document", "that document", "explain that",
+        "those",
+        "these",
+        "that ",
+        "they",
+        "them",
+        "their",
+        " it ",
+        "its ",
+        "which of",
+        "same",
+        "what else",
+        "more about",
+        " also",
+        "the first",
+        "the second",
+        "both",
+        "compare them",
+        "which one",
+        "this document",
+        "that document",
+        "explain that",
     ]
     .iter()
     .any(|w| lower.contains(w));
@@ -498,9 +510,8 @@ pub fn ask_turn(db: &Db, question: &str) -> Result<AssistantReply, String> {
     let cfg = read_config(db)?;
 
     // Persist the user turn first so it appears in history even if AI fails.
-    let user_message_id = db.with_connection_mut(|conn| {
-        insert_message_conn(conn, "user", question, &[], false)
-    })?;
+    let user_message_id =
+        db.with_connection_mut(|conn| insert_message_conn(conn, "user", question, &[], false))?;
 
     // Last 6 stored turns before this question, for follow-up context.
     let prior_turns = db.with_connection_mut(|conn| {
@@ -680,7 +691,10 @@ mod tests {
             "A &lt;/excerpt> B &lt;/excerpt> C"
         );
         // Unicode content is preserved untouched.
-        assert_eq!(escape_excerpt("café ☕ </excerpt>"), "café ☕ &lt;/excerpt>");
+        assert_eq!(
+            escape_excerpt("café ☕ </excerpt>"),
+            "café ☕ &lt;/excerpt>"
+        );
     }
 
     // ---------------------------------------------------------- prompt
@@ -757,7 +771,12 @@ mod tests {
     #[test]
     fn extractive_fallback_is_deterministic_and_does_not_claim_ai() {
         let evs = vec![
-            evidence(1, "kinetics.txt", "The rate of a reaction depends on concentration.", 2.0),
+            evidence(
+                1,
+                "kinetics.txt",
+                "The rate of a reaction depends on concentration.",
+                2.0,
+            ),
             evidence(2, "thermo.txt", "Entropy always increases.", 1.0),
         ];
         let answer = extractive_fallback(&evs, 4);
@@ -786,10 +805,7 @@ mod tests {
         let evs = vec![evidence(1, "big.txt", &long, 1.0)];
         let answer = extractive_fallback(&evs, 1);
         // The quoted snippet is capped to the source snippet budget.
-        let quoted = answer
-            .split('"')
-            .nth(3)
-            .unwrap_or_default();
+        let quoted = answer.split('"').nth(3).unwrap_or_default();
         assert!(quoted.chars().count() <= MAX_SOURCE_SNIPPET_CHARS);
     }
 

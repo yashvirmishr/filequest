@@ -95,8 +95,7 @@ impl AiProvider for OpenAiCompatibleProvider {
     fn embed(&self, texts: &[String]) -> Result<Vec<Vec<f32>>, String> {
         let url = format!("{}/embeddings", self.endpoint);
         let body = json!({ "model": self.model, "input": texts });
-        let req = self
-            .auth_request(ureq::post(&url).timeout(Duration::from_secs(60)));
+        let req = self.auth_request(ureq::post(&url).timeout(Duration::from_secs(60)));
         let resp = req
             .send_json(body)
             .map_err(|e| format!("Embedding request failed: {}", e))?;
@@ -130,16 +129,19 @@ impl AiProvider for OpenAiCompatibleProvider {
                 { "role": "user", "content": user }
             ]
         });
-        let resp = self.auth_request(self.request()).send_json(body).map_err(|e| match e {
-            // Surface the provider's own error message (bad model, quota, key)
-            // instead of a bare status code.
-            ureq::Error::Status(code, response) => {
-                let detail = response.into_string().unwrap_or_default();
-                let detail = detail.trim().chars().take(400).collect::<String>();
-                format!("AI request failed (HTTP {}): {}", code, detail)
-            }
-            other => format!("AI request failed: {}", other),
-        })?;
+        let resp = self
+            .auth_request(self.request())
+            .send_json(body)
+            .map_err(|e| match e {
+                // Surface the provider's own error message (bad model, quota, key)
+                // instead of a bare status code.
+                ureq::Error::Status(code, response) => {
+                    let detail = response.into_string().unwrap_or_default();
+                    let detail = detail.trim().chars().take(400).collect::<String>();
+                    format!("AI request failed (HTTP {}): {}", code, detail)
+                }
+                other => format!("AI request failed: {}", other),
+            })?;
         let value: Value = resp
             .into_json()
             .map_err(|e| format!("AI response was not JSON: {}", e))?;
@@ -147,7 +149,6 @@ impl AiProvider for OpenAiCompatibleProvider {
             .as_str()
             .ok_or_else(|| "AI response missing message content.".to_string())?;
         let cleaned = strip_code_fence(content);
-        serde_json::from_str(&cleaned)
-            .map_err(|e| format!("AI did not return valid JSON: {}", e))
+        serde_json::from_str(&cleaned).map_err(|e| format!("AI did not return valid JSON: {}", e))
     }
 }

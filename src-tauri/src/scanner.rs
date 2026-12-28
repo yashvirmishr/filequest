@@ -122,13 +122,10 @@ pub fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
 pub fn prepare_root(root_path: &str) -> Result<(PathBuf, String), String> {
     let raw = Path::new(root_path);
     if root_path.trim().is_empty() || !raw.is_absolute() {
-        return Err(format!(
-            "'{}' must be an absolute folder path.",
-            root_path
-        ));
+        return Err(format!("'{}' must be an absolute folder path.", root_path));
     }
-    let meta = fs::metadata(raw)
-        .map_err(|e| format!("Cannot access folder '{}': {}", root_path, e))?;
+    let meta =
+        fs::metadata(raw).map_err(|e| format!("Cannot access folder '{}': {}", root_path, e))?;
     if !meta.is_dir() {
         return Err(format!("'{}' is not a directory.", root_path));
     }
@@ -149,8 +146,8 @@ pub fn scan_into(
     status: &Arc<Mutex<ScanStatus>>,
     cancel: &Arc<AtomicBool>,
 ) -> Result<ScanOutcome, String> {
-    let meta = fs::metadata(root)
-        .map_err(|e| format!("Cannot access folder '{}': {}", root_abs, e))?;
+    let meta =
+        fs::metadata(root).map_err(|e| format!("Cannot access folder '{}': {}", root_abs, e))?;
     if !meta.is_dir() {
         return Err(format!("'{}' is not a directory.", root_abs));
     }
@@ -435,8 +432,8 @@ fn walk_tree(
     status: &Arc<Mutex<ScanStatus>>,
     cancel: &Arc<AtomicBool>,
 ) -> Result<WalkOutcome, String> {
-    let meta = fs::metadata(root)
-        .map_err(|e| format!("Cannot access folder '{}': {}", root_abs, e))?;
+    let meta =
+        fs::metadata(root).map_err(|e| format!("Cannot access folder '{}': {}", root_abs, e))?;
     if !meta.is_dir() {
         return Err(format!("'{}' is not a directory.", root_abs));
     }
@@ -731,8 +728,7 @@ pub fn perform_incremental_scan(
                 })
                 .map_err(|e| format!("Could not read the existing index: {}", e))?;
             for row in rows {
-                let (rel, info) =
-                    row.map_err(|e| format!("Could not read an index row: {}", e))?;
+                let (rel, info) = row.map_err(|e| format!("Could not read an index row: {}", e))?;
                 existing.insert(rel, info);
             }
         }
@@ -766,8 +762,11 @@ pub fn perform_incremental_scan(
                     } else {
                         id_by_rel.get(&entry.parent_relative).copied()
                     };
-                    let new_id = insert_entry_conn(&tx, &new_entry_from_walk(entry, parent_id, now))
-                        .map_err(|e| format!("Could not insert '{}': {}", entry.relative_path, e))?;
+                    let new_id =
+                        insert_entry_conn(&tx, &new_entry_from_walk(entry, parent_id, now))
+                            .map_err(|e| {
+                                format!("Could not insert '{}': {}", entry.relative_path, e)
+                            })?;
                     id_by_rel.insert(entry.relative_path.clone(), new_id);
                     updated += 1;
                     world_dirty = true;
@@ -809,8 +808,11 @@ pub fn perform_incremental_scan(
                     } else {
                         id_by_rel.get(&entry.parent_relative).copied()
                     };
-                    let new_id = insert_entry_conn(&tx, &new_entry_from_walk(entry, parent_id, now))
-                        .map_err(|e| format!("Could not insert '{}': {}", entry.relative_path, e))?;
+                    let new_id =
+                        insert_entry_conn(&tx, &new_entry_from_walk(entry, parent_id, now))
+                            .map_err(|e| {
+                                format!("Could not insert '{}': {}", entry.relative_path, e)
+                            })?;
                     id_by_rel.insert(entry.relative_path.clone(), new_id);
                     added += 1;
                     world_dirty = true;
@@ -1079,11 +1081,8 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_nanos())
             .unwrap_or(0);
-        let root = std::env::temp_dir().join(format!(
-            "filequest_noise_{}_{}",
-            std::process::id(),
-            nanos
-        ));
+        let root =
+            std::env::temp_dir().join(format!("filequest_noise_{}_{}", std::process::id(), nanos));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("Notes")).unwrap();
         fs::create_dir_all(root.join(".git").join("objects")).unwrap();
@@ -1092,11 +1091,7 @@ mod tests {
         fs::write(root.join("Notes").join("a.md"), "real note").unwrap();
         fs::write(root.join(".git").join("config"), "git config").unwrap();
         fs::write(root.join(".git").join("objects").join("obj"), "obj").unwrap();
-        fs::write(
-            root.join("node_modules").join("pkg").join("index.js"),
-            "js",
-        )
-        .unwrap();
+        fs::write(root.join("node_modules").join("pkg").join("index.js"), "js").unwrap();
         fs::write(root.join("__pycache__").join("a.pyc"), "pyc").unwrap();
         fs::write(root.join(".DS_Store"), "junk").unwrap();
         fs::write(root.join("Thumbs.db"), "junk").unwrap();
@@ -1129,12 +1124,15 @@ mod tests {
             .unwrap();
         assert!(all.iter().any(|p| p == "Notes/a.md"));
         assert!(
-            !all.iter()
-                .any(|p| p.contains(".git") || p.contains("node_modules") || p.contains("__pycache__")),
+            !all.iter().any(|p| p.contains(".git")
+                || p.contains("node_modules")
+                || p.contains("__pycache__")),
             "noise dirs leaked into the index: {:?}",
             all
         );
-        assert!(!all.iter().any(|p| p.ends_with(".DS_Store") || p.ends_with("Thumbs.db")));
+        assert!(!all
+            .iter()
+            .any(|p| p.ends_with(".DS_Store") || p.ends_with("Thumbs.db")));
 
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_file(&db_path);

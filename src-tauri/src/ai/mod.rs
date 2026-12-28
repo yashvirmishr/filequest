@@ -85,18 +85,26 @@ pub struct StoredAiConfig {
 }
 
 pub fn read_config(db: &Db) -> Result<StoredAiConfig, String> {
-    let enabled = db.get_state("ai_enabled")?.unwrap_or_else(|| "0".to_string()) == "1";
+    let enabled = db
+        .get_state("ai_enabled")?
+        .unwrap_or_else(|| "0".to_string())
+        == "1";
     let provider = db
         .get_state("ai_provider")?
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "none".to_string());
-    let endpoint = db.get_state("ai_endpoint")?.filter(|e| !e.trim().is_empty());
+    let endpoint = db
+        .get_state("ai_endpoint")?
+        .filter(|e| !e.trim().is_empty());
     let mut model = db.get_state("ai_model")?.filter(|m| !m.trim().is_empty());
     // Google retired `gemini-2.5-flash` for new API keys (404 "no longer available").
     // Saved configs that still point at it transparently use the current default.
     if provider == "google" {
         if let Some(m) = model.as_deref() {
-            if matches!(m, "gemini-2.5-flash" | "gemini-1.5-flash" | "gemini-1.5-pro") {
+            if matches!(
+                m,
+                "gemini-2.5-flash" | "gemini-1.5-flash" | "gemini-1.5-pro"
+            ) {
                 model = Some(DEFAULT_GOOGLE_MODEL.to_string());
             }
         }
@@ -168,11 +176,7 @@ pub fn build_provider(cfg: &StoredAiConfig) -> Box<dyn AiProvider> {
                 .clone()
                 .unwrap_or_else(|| DEFAULT_LOCAL_MODEL.to_string());
             Box::new(OpenAiCompatibleProvider::new(
-                "local",
-                &endpoint,
-                &model,
-                None,
-                true,
+                "local", &endpoint, &model, None, true,
             ))
         }
         "openai-compatible" => {
@@ -234,10 +238,9 @@ pub fn test_ai_connection(db: &Db) -> Result<AiStatus, String> {
             status.connected = Some(true);
             status.message = Some("Connected successfully.".to_string());
         }
-        Err(embed_err) => match provider.complete_json(
-            "Reply with a JSON object only.",
-            "Return {\"ok\": true}.",
-        ) {
+        Err(embed_err) => match provider
+            .complete_json("Reply with a JSON object only.", "Return {\"ok\": true}.")
+        {
             Ok(_) => {
                 status.connected = Some(true);
                 status.message = Some("Connected successfully.".to_string());
@@ -403,11 +406,7 @@ fn load_classifications(conn: &Connection) -> Result<Vec<ClassificationRow>, Str
     Ok(out)
 }
 
-pub fn get_related_files(
-    db: &Db,
-    entry_id: i64,
-    limit: u32,
-) -> Result<Vec<RelatedFile>, String> {
+pub fn get_related_files(db: &Db, entry_id: i64, limit: u32) -> Result<Vec<RelatedFile>, String> {
     let limit = limit.clamp(1, 50) as usize;
     let target = entry_by_id(db, entry_id)?;
     if target.entry_type != "file" {
@@ -523,10 +522,8 @@ pub fn semantic_search(db: &Db, query: &str, limit: u32) -> Result<Vec<ContentHi
     db.with_connection_mut(|conn| {
         let mut hits = crate::content::search_content_conn(conn, query, limit * 3)?;
         let rows = load_classifications(conn)?;
-        let topics_by_entry: HashMap<i64, Vec<String>> = rows
-            .into_iter()
-            .map(|r| (r.entry_id, r.topics))
-            .collect();
+        let topics_by_entry: HashMap<i64, Vec<String>> =
+            rows.into_iter().map(|r| (r.entry_id, r.topics)).collect();
         for hit in hits.iter_mut() {
             let overlap = topics_by_entry
                 .get(&hit.entry.id)
@@ -614,7 +611,9 @@ pub fn ask_assistant(db: &Db, question: &str) -> Result<AssistantAnswer, String>
                 )
                 .map_err(|e| format!("Could not load summaries: {}", e))?;
             let rows = stmt
-                .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+                .query_map([], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
                 .map_err(|e| format!("Could not load summaries: {}", e))?;
             let mut summaries = Vec::new();
             for row in rows {

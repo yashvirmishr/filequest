@@ -219,11 +219,7 @@ pub fn get_embedding_status_conn(
     Ok(EmbeddingStatus {
         state,
         provider: Some(cfg.provider.clone()),
-        model: if model.is_empty() {
-            None
-        } else {
-            Some(model)
-        },
+        model: if model.is_empty() { None } else { Some(model) },
         total_chunks: total_chunks.max(0) as u32,
         embedded_chunks: embedded_chunks.max(0) as u32,
         stale: different_model > 0,
@@ -281,10 +277,7 @@ fn load_target_chunks(conn: &Connection) -> Result<Vec<ChunkRow>, String> {
     Ok(out)
 }
 
-fn load_existing_hashes(
-    conn: &Connection,
-    model: &str,
-) -> Result<HashMap<i64, String>, String> {
+fn load_existing_hashes(conn: &Connection, model: &str) -> Result<HashMap<i64, String>, String> {
     let mut stmt = conn
         .prepare(
             "SELECT chunk_id, content_hash FROM document_embeddings
@@ -337,7 +330,8 @@ fn run_embedding_index_inner(
             } else {
                 Some(model.clone())
             };
-            s.message = Some("Embeddings are not supported by the configured provider.".to_string());
+            s.message =
+                Some("Embeddings are not supported by the configured provider.".to_string());
         });
         return Ok(());
     }
@@ -697,7 +691,11 @@ pub fn hybrid_search_conn(
     cfg: &StoredAiConfig,
 ) -> Result<Vec<ContentHit>, String> {
     let has_vec = has_embeddings_conn(conn, cfg);
-    let query_vec = if has_vec { embed_query_text(cfg, query) } else { None };
+    let query_vec = if has_vec {
+        embed_query_text(cfg, query)
+    } else {
+        None
+    };
     hybrid_search_core(conn, query, limit, cfg, query_vec)
 }
 
@@ -779,12 +777,7 @@ fn hybrid_search_core(
         hit_map.insert(key, hit.clone());
     }
 
-    let fused = rrf_fuse(
-        keys_lex,
-        keys_sem,
-        limit_usize,
-        MAX_CHUNKS_PER_ENTRY_RESULT,
-    );
+    let fused = rrf_fuse(keys_lex, keys_sem, limit_usize, MAX_CHUNKS_PER_ENTRY_RESULT);
 
     let mut out = Vec::with_capacity(fused.len());
     for (key, _entry_id, score, semantic) in fused {
@@ -844,14 +837,8 @@ mod tests {
 
     #[test]
     fn rrf_fusion_combines_and_orders() {
-        let lexical = vec![
-            ("a".to_string(), 1i64),
-            ("b".to_string(), 2i64),
-        ];
-        let semantic = vec![
-            ("b".to_string(), 2i64),
-            ("c".to_string(), 3i64),
-        ];
+        let lexical = vec![("a".to_string(), 1i64), ("b".to_string(), 2i64)];
+        let semantic = vec![("b".to_string(), 2i64), ("c".to_string(), 3i64)];
         let fused = rrf_fuse(lexical, semantic, 10, 2);
         assert_eq!(fused.len(), 3);
         // "b" appears in both lists and therefore ranks first.

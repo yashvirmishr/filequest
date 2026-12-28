@@ -41,40 +41,242 @@ pub const MAX_COLLECTIONS: usize = 6;
 pub const MAX_CHUNKS_PER_ENTRY: usize = 2;
 
 const STOPWORDS: &[&str] = &[
-    "about", "above", "after", "again", "against", "because", "before", "being", "below",
-    "between", "could", "doing", "during", "every", "further", "having", "there", "these",
-    "their", "those", "through", "under", "until", "where", "which", "while", "would",
-    "should", "other", "still", "whose", "might", "shall", "here", "from", "that", "this",
-    "with", "have", "will", "your", "what", "when", "them", "then", "than", "some", "into",
-    "over", "also", "such", "only", "more", "most", "very", "much", "many", "each", "both",
-    "does", "done", "make", "made", "used", "using", "were", "been", "itself", "yourself",
-    "ourselves", "themselves", "however", "therefore", "without", "within", "along", "across",
-    "among", "around", "since", "though", "although", "cannot", "been", "being", "will",
+    "about",
+    "above",
+    "after",
+    "again",
+    "against",
+    "because",
+    "before",
+    "being",
+    "below",
+    "between",
+    "could",
+    "doing",
+    "during",
+    "every",
+    "further",
+    "having",
+    "there",
+    "these",
+    "their",
+    "those",
+    "through",
+    "under",
+    "until",
+    "where",
+    "which",
+    "while",
+    "would",
+    "should",
+    "other",
+    "still",
+    "whose",
+    "might",
+    "shall",
+    "here",
+    "from",
+    "that",
+    "this",
+    "with",
+    "have",
+    "will",
+    "your",
+    "what",
+    "when",
+    "them",
+    "then",
+    "than",
+    "some",
+    "into",
+    "over",
+    "also",
+    "such",
+    "only",
+    "more",
+    "most",
+    "very",
+    "much",
+    "many",
+    "each",
+    "both",
+    "does",
+    "done",
+    "make",
+    "made",
+    "used",
+    "using",
+    "were",
+    "been",
+    "itself",
+    "yourself",
+    "ourselves",
+    "themselves",
+    "however",
+    "therefore",
+    "without",
+    "within",
+    "along",
+    "across",
+    "among",
+    "around",
+    "since",
+    "though",
+    "although",
+    "cannot",
+    "been",
+    "being",
+    "will",
 ];
 
 /// Common code identifiers / language keywords that carry no topical signal.
 /// These otherwise dominate source-code corpora (they repeat in every file).
 const CODE_IDENTIFIERS: &[&str] = &[
-    "self", "none", "true", "false", "null", "undefined", "len", "print", "println",
-    "printf", "import", "return", "class", "const", "function", "void", "int", "integer",
-    "str", "string", "def", "var", "let", "console", "typeof", "public", "private",
-    "protected", "static", "final", "float", "double", "bool", "boolean", "else", "elif",
-    "lambda", "async", "await", "export", "default", "struct", "impl", "match", "enum",
-    "trait", "uint", "include", "define", "endif", "using", "namespace", "template",
-    "typename", "assert", "panic", "unwrap", "clone", "derive", "todo", "pass", "raise",
-    "yield", "break", "continue", "while", "for", "foreach", "switch", "case", "catch",
-    "throw", "throws", "sizeof", "extern", "inline", "args", "kwargs", "props", "render",
-    "module", "exports", "require", "package", "version", "config", "init", "main", "test",
-    "tests", "debug", "info", "warn", "trace", "logger", "http", "https", "json", "util",
-    "utils", "helper", "helpers", "repo", "file", "files", "line", "lines", "text", "data",
+    "self",
+    "none",
+    "true",
+    "false",
+    "null",
+    "undefined",
+    "len",
+    "print",
+    "println",
+    "printf",
+    "import",
+    "return",
+    "class",
+    "const",
+    "function",
+    "void",
+    "int",
+    "integer",
+    "str",
+    "string",
+    "def",
+    "var",
+    "let",
+    "console",
+    "typeof",
+    "public",
+    "private",
+    "protected",
+    "static",
+    "final",
+    "float",
+    "double",
+    "bool",
+    "boolean",
+    "else",
+    "elif",
+    "lambda",
+    "async",
+    "await",
+    "export",
+    "default",
+    "struct",
+    "impl",
+    "match",
+    "enum",
+    "trait",
+    "uint",
+    "include",
+    "define",
+    "endif",
+    "using",
+    "namespace",
+    "template",
+    "typename",
+    "assert",
+    "panic",
+    "unwrap",
+    "clone",
+    "derive",
+    "todo",
+    "pass",
+    "raise",
+    "yield",
+    "break",
+    "continue",
+    "while",
+    "for",
+    "foreach",
+    "switch",
+    "case",
+    "catch",
+    "throw",
+    "throws",
+    "sizeof",
+    "extern",
+    "inline",
+    "args",
+    "kwargs",
+    "props",
+    "render",
+    "module",
+    "exports",
+    "require",
+    "package",
+    "version",
+    "config",
+    "init",
+    "main",
+    "test",
+    "tests",
+    "debug",
+    "info",
+    "warn",
+    "trace",
+    "logger",
+    "http",
+    "https",
+    "json",
+    "util",
+    "utils",
+    "helper",
+    "helpers",
+    "repo",
+    "file",
+    "files",
+    "line",
+    "lines",
+    "text",
+    "data",
 ];
 
 pub fn supported_extension(ext: &str) -> bool {
     matches!(
         ext.to_lowercase().as_str(),
-        "txt" | "md" | "markdown" | "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "java" | "c"
-            | "cpp" | "h" | "hpp" | "cs" | "go" | "json" | "yaml" | "yml" | "toml" | "xml"
-            | "html" | "htm" | "csv" | "log" | "css" | "scss" | "sql" | "sh" | "bat" | "docx"
+        "txt"
+            | "md"
+            | "markdown"
+            | "rs"
+            | "ts"
+            | "tsx"
+            | "js"
+            | "jsx"
+            | "py"
+            | "java"
+            | "c"
+            | "cpp"
+            | "h"
+            | "hpp"
+            | "cs"
+            | "go"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "xml"
+            | "html"
+            | "htm"
+            | "csv"
+            | "log"
+            | "css"
+            | "scss"
+            | "sql"
+            | "sh"
+            | "bat"
+            | "docx"
             | "pdf"
     )
 }
@@ -84,8 +286,8 @@ pub fn doc_type_for(ext: &str) -> &'static str {
         "txt" | "md" | "markdown" | "log" => "notes",
         "csv" => "spreadsheet",
         "json" | "yaml" | "yml" | "toml" | "xml" => "data",
-        "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "java" | "c" | "cpp" | "h" | "hpp"
-        | "cs" | "go" | "css" | "scss" | "sql" | "sh" | "bat" | "html" | "htm" => "code",
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "java" | "c" | "cpp" | "h" | "hpp" | "cs"
+        | "go" | "css" | "scss" | "sql" | "sh" | "bat" | "html" | "htm" => "code",
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp" | "svg" => "image",
         "docx" | "pdf" => "document",
         _ => "other",
@@ -276,16 +478,34 @@ fn first_sentence(text: &str, max_chars: usize) -> String {
 /// PDFs often begin with exam/paper headers ("Page No:1 Name: ____ Subject: Chemistry"),
 /// so header-like and symbol-heavy lines are skipped when real prose exists.
 fn best_excerpt(text: &str, max_chars: usize) -> String {
-    for line in text.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).take(240) {
+    for line in text
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .take(240)
+    {
         let words = line.split_whitespace().count();
         if words < 5 {
             continue;
         }
         let lower = line.to_ascii_lowercase();
         let headerish = [
-            "page no", "name:", "subject:", "version", "date:", "total marks", "marks:",
-            "class:", "candidate", "session:", "duration", "answer all questions",
-            "©", "copyright", "turn over", "do not write",
+            "page no",
+            "name:",
+            "subject:",
+            "version",
+            "date:",
+            "total marks",
+            "marks:",
+            "class:",
+            "candidate",
+            "session:",
+            "duration",
+            "answer all questions",
+            "©",
+            "copyright",
+            "turn over",
+            "do not write",
         ]
         .iter()
         .any(|h| lower.contains(h));
@@ -536,7 +756,146 @@ pub fn get_insight_conn(
 /// without this filter the OR fallback matches on “what/do/my/about”
 /// and returns unrelated books.
 const FTS_STOPWORDS: &[&str] = &[
-    "a","an","the","and","or","but","if","then","of","to","in","on","at","by","for","with","from","into","onto","about","as","is","are","was","were","be","been","being","am","do","does","did","doing","done","have","has","had","having","i","me","my","mine","we","us","our","ours","you","your","yours","he","him","his","she","her","hers","it","its","they","them","their","theirs","this","that","these","those","there","here","who","whom","whose","which","what","when","where","why","how","can","could","should","would","will","shall","may","might","must","not","no","yes","so","than","too","very","just","also","any","some","all","each","every","more","most","much","many","such","only","own","same","other","another","please","tell","show","find","give","list","explain","say","says","said","mention","mentions","discuss","discusses","about","lets","let","again","over","under","up","down","out","off","between","through","during","before","after","above","below",
+    "a",
+    "an",
+    "the",
+    "and",
+    "or",
+    "but",
+    "if",
+    "then",
+    "of",
+    "to",
+    "in",
+    "on",
+    "at",
+    "by",
+    "for",
+    "with",
+    "from",
+    "into",
+    "onto",
+    "about",
+    "as",
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "been",
+    "being",
+    "am",
+    "do",
+    "does",
+    "did",
+    "doing",
+    "done",
+    "have",
+    "has",
+    "had",
+    "having",
+    "i",
+    "me",
+    "my",
+    "mine",
+    "we",
+    "us",
+    "our",
+    "ours",
+    "you",
+    "your",
+    "yours",
+    "he",
+    "him",
+    "his",
+    "she",
+    "her",
+    "hers",
+    "it",
+    "its",
+    "they",
+    "them",
+    "their",
+    "theirs",
+    "this",
+    "that",
+    "these",
+    "those",
+    "there",
+    "here",
+    "who",
+    "whom",
+    "whose",
+    "which",
+    "what",
+    "when",
+    "where",
+    "why",
+    "how",
+    "can",
+    "could",
+    "should",
+    "would",
+    "will",
+    "shall",
+    "may",
+    "might",
+    "must",
+    "not",
+    "no",
+    "yes",
+    "so",
+    "than",
+    "too",
+    "very",
+    "just",
+    "also",
+    "any",
+    "some",
+    "all",
+    "each",
+    "every",
+    "more",
+    "most",
+    "much",
+    "many",
+    "such",
+    "only",
+    "own",
+    "same",
+    "other",
+    "another",
+    "please",
+    "tell",
+    "show",
+    "find",
+    "give",
+    "list",
+    "explain",
+    "say",
+    "says",
+    "said",
+    "mention",
+    "mentions",
+    "discuss",
+    "discusses",
+    "about",
+    "lets",
+    "let",
+    "again",
+    "over",
+    "under",
+    "up",
+    "down",
+    "out",
+    "off",
+    "between",
+    "through",
+    "during",
+    "before",
+    "after",
+    "above",
+    "below",
 ];
 
 /// Reduce a plural token to a likely singular so “catalysts” still finds
@@ -821,9 +1180,8 @@ pub fn rebuild_virtual_collections_conn(
     // collections to prose/notes/data documents when possible.
     let mut doc_types: HashMap<i64, String> = HashMap::new();
     if let Ok(mut stmt) = conn.prepare("SELECT entry_id, doc_type FROM document_classifications") {
-        if let Ok(rows) = stmt.query_map([], |r| {
-            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
-        }) {
+        if let Ok(rows) = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        {
             for row in rows.flatten() {
                 doc_types.insert(row.0, row.1);
             }
@@ -955,11 +1313,9 @@ pub fn get_virtual_collections(db: &Db) -> Result<Vec<VirtualCollection>, String
     }
     db.with_connection_mut(|conn| {
         let has_classifications: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM document_classifications",
-                [],
-                |row| row.get(0),
-            )
+            .query_row("SELECT COUNT(*) FROM document_classifications", [], |row| {
+                row.get(0)
+            })
             .unwrap_or(0);
         if has_classifications == 0 {
             return Ok(Vec::new());
@@ -977,8 +1333,8 @@ struct IndexFile {
 }
 
 fn open_worker_conn(db_path: &Path) -> Result<Connection, String> {
-    let conn = Connection::open(db_path)
-        .map_err(|e| format!("Could not open content DB: {}", e))?;
+    let conn =
+        Connection::open(db_path).map_err(|e| format!("Could not open content DB: {}", e))?;
     conn.busy_timeout(Duration::from_secs(5))
         .map_err(|e| format!("Could not set busy timeout: {}", e))?;
     conn.pragma_update(None, "journal_mode", "WAL")
@@ -1080,17 +1436,16 @@ fn already_indexed(conn: &Connection, entry: &FsEntry) -> Result<bool, String> {
     Ok(matches!(row, Some((fs, ma)) if fs == entry.file_size && ma == entry.modified_at))
 }
 
-fn index_one(
-    conn: &Connection,
-    entry: &FsEntry,
-    root_name: &str,
-) -> Result<(), String> {
+fn index_one(conn: &Connection, entry: &FsEntry, root_name: &str) -> Result<(), String> {
     let ext = entry.extension.clone().unwrap_or_default();
     let extracted = extract::extract_text(Path::new(&entry.absolute_path), &ext)?;
     let text = extracted.text;
     let chunks = chunk_text(&text, 1000, 150);
     let insight = deterministic_classification(entry, &text, root_name);
-    let content_hash = format!("{:x}", crate::world::fnv1a(&text.chars().take(4096).collect::<String>()));
+    let content_hash = format!(
+        "{:x}",
+        crate::world::fnv1a(&text.chars().take(4096).collect::<String>())
+    );
 
     let tx = conn
         .unchecked_transaction()
@@ -1367,9 +1722,9 @@ mod tests {
         assert!(!terms.contains(&"abc".to_string()));
         // Stopwords / code identifiers.
         for banned in [
-            "self", "none", "true", "false", "len", "print", "import", "return", "class",
-            "const", "function", "void", "int", "str", "def", "var", "let", "console", "typeof",
-            "assert", "unwrap",
+            "self", "none", "true", "false", "len", "print", "import", "return", "class", "const",
+            "function", "void", "int", "str", "def", "var", "let", "console", "typeof", "assert",
+            "unwrap",
         ] {
             assert!(
                 !terms.contains(&banned.to_string()),
@@ -1460,11 +1815,11 @@ mod tests {
         assert!(titration_topics.contains(&"burette".to_string()));
         for id in &ids[6..] {
             let topics = model.topics_for(*id, MAX_TOPICS_PER_DOC);
-            assert!(!topics.contains(&"archive".to_string()), "boilerplate leaked");
             assert!(
-                !topics.contains(&"solo999".to_string()),
-                "singleton leaked"
+                !topics.contains(&"archive".to_string()),
+                "boilerplate leaked"
             );
+            assert!(!topics.contains(&"solo999".to_string()), "singleton leaked");
         }
         // Never more than five topics per document.
         for id in &ids {
@@ -1525,11 +1880,7 @@ mod tests {
             .into_iter()
             .map(|c| c.title)
             .collect();
-        assert!(
-            !titles.iter().any(|t| t == "Topic: member"),
-            "{:?}",
-            titles
-        );
+        assert!(!titles.iter().any(|t| t == "Topic: member"), "{:?}", titles);
         assert!(titles.contains(&"Kinetics Notes".to_string()));
     }
 
@@ -1545,22 +1896,25 @@ mod tests {
             .unwrap();
         assert_eq!(remaining, 0);
         let classifications: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM document_classifications",
-                [],
-                |r| r.get(0),
-            )
+            .query_row("SELECT COUNT(*) FROM document_classifications", [], |r| {
+                r.get(0)
+            })
             .unwrap();
         assert_eq!(classifications, 0);
 
         mark_index_version(&conn).unwrap();
-        assert!(!ensure_index_version(&conn).unwrap(), "same version keeps data");
+        assert!(
+            !ensure_index_version(&conn).unwrap(),
+            "same version keeps data"
+        );
     }
 
     #[test]
     fn dot_folder_paths_are_recognised() {
         assert!(is_dot_folder_path(".cloud-attachments/scrape.json"));
-        assert!(is_dot_folder_path("Textbooks/.cloud-attachments/scrape.json"));
+        assert!(is_dot_folder_path(
+            "Textbooks/.cloud-attachments/scrape.json"
+        ));
         assert!(is_dot_folder_path("a/.hidden/b/c.txt"));
         assert!(!is_dot_folder_path("Textbooks/Computer_Science/ia.py"));
         // A dot *file* inside a normal folder is not a dot-folder path.
@@ -1642,7 +1996,11 @@ mod tests {
 
         let hits = search_content_conn(&conn, "needle", 10).unwrap();
         let for_big = hits.iter().filter(|h| h.entry.id == big).count();
-        assert!(for_big <= MAX_CHUNKS_PER_ENTRY, "{} chunks of one file", for_big);
+        assert!(
+            for_big <= MAX_CHUNKS_PER_ENTRY,
+            "{} chunks of one file",
+            for_big
+        );
         assert!(
             !hits.iter().any(|h| h.entry.id == hidden),
             "dot-folder document leaked into results"

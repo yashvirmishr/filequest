@@ -44,9 +44,36 @@ pub struct Extracted {
 pub fn is_text_extension(ext: &str) -> bool {
     matches!(
         ext,
-        "txt" | "md" | "markdown" | "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "java" | "c"
-            | "cpp" | "h" | "hpp" | "cs" | "go" | "json" | "yaml" | "yml" | "toml" | "xml"
-            | "html" | "htm" | "csv" | "log" | "css" | "scss" | "sql" | "sh" | "bat"
+        "txt"
+            | "md"
+            | "markdown"
+            | "rs"
+            | "ts"
+            | "tsx"
+            | "js"
+            | "jsx"
+            | "py"
+            | "java"
+            | "c"
+            | "cpp"
+            | "h"
+            | "hpp"
+            | "cs"
+            | "go"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "xml"
+            | "html"
+            | "htm"
+            | "csv"
+            | "log"
+            | "css"
+            | "scss"
+            | "sql"
+            | "sh"
+            | "bat"
     )
 }
 
@@ -180,8 +207,9 @@ fn extract_pdf_text_layer(path: &Path) -> Result<String, String> {
             let result = match std::panic::catch_unwind(|| pdf_extract::extract_text(&owned)) {
                 Ok(Ok(text)) => Ok(text),
                 Ok(Err(e)) => Err(format!("Could not extract PDF text: {}", e)),
-                Err(_) => Err("Could not extract PDF text: parser failed on a malformed PDF."
-                    .to_string()),
+                Err(_) => {
+                    Err("Could not extract PDF text: parser failed on a malformed PDF.".to_string())
+                }
             };
             let _ = tx.send(result);
         })
@@ -341,9 +369,10 @@ fn ocr_pdf_text_with_runner<F>(path: &Path, mut run: F) -> Result<String, String
 where
     F: FnMut(&Path, &Path, u64) -> Result<String, String>,
 {
-    let doc = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lopdf::Document::load(path)))
-        .map_err(|_| "Could not open the PDF for OCR: parser failed.".to_string())?
-        .map_err(|e| format!("Could not open the PDF for OCR: {}", e))?;
+    let doc =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| lopdf::Document::load(path)))
+            .map_err(|_| "Could not open the PDF for OCR: parser failed.".to_string())?
+            .map_err(|e| format!("Could not open the PDF for OCR: {}", e))?;
 
     let mut images: Vec<PreparedImage> = Vec::new();
     for stream in collect_page_image_streams(&doc) {
@@ -366,11 +395,7 @@ where
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!(
-        "filequest_ocr_{}_{}",
-        std::process::id(),
-        nanos
-    ));
+    let dir = std::env::temp_dir().join(format!("filequest_ocr_{}_{}", std::process::id(), nanos));
     fs::create_dir_all(&dir).map_err(|e| format!("Could not create OCR work folder: {}", e))?;
 
     let result = (|| -> Result<String, String> {
@@ -411,8 +436,8 @@ fn run_tesseract(
     timeout_secs: u64,
 ) -> Result<String, String> {
     let stderr_path = out_base.with_extension("stderr");
-    let stderr_file = File::create(&stderr_path)
-        .map_err(|e| format!("Could not prepare OCR output: {}", e))?;
+    let stderr_file =
+        File::create(&stderr_path).map_err(|e| format!("Could not prepare OCR output: {}", e))?;
     let mut cmd = Command::new(engine);
     cmd.arg(image)
         .arg(out_base)
@@ -598,10 +623,7 @@ fn resolve_colorspace(doc: &lopdf::Document, obj: &lopdf::Object) -> Option<OcrC
 /// (JBIG2, CCITT, JPX, indexed colour, predictors) return `None` and are
 /// simply skipped; if every image is skipped the caller reports a clear
 /// "no OCR-able page images" fallback.
-fn prepare_ocr_image(
-    doc: &lopdf::Document,
-    stream: &lopdf::Stream,
-) -> Option<PreparedImage> {
+fn prepare_ocr_image(doc: &lopdf::Document, stream: &lopdf::Stream) -> Option<PreparedImage> {
     if stream
         .dict
         .get(b"ImageMask")
@@ -657,9 +679,9 @@ fn prepare_ocr_image(
         .ok()
         .and_then(|o| match o {
             lopdf::Object::Dictionary(d) => dict_i64(d, b"Predictor"),
-            lopdf::Object::Array(a) => a.iter().find_map(|item| {
-                item.as_dict().ok().and_then(|d| dict_i64(d, b"Predictor"))
-            }),
+            lopdf::Object::Array(a) => a
+                .iter()
+                .find_map(|item| item.as_dict().ok().and_then(|d| dict_i64(d, b"Predictor"))),
             _ => None,
         })
         .unwrap_or(1);
@@ -670,10 +692,7 @@ fn prepare_ocr_image(
     let raw: Vec<u8> = if last_filter == "FlateDecode" {
         let decoder = flate2::read::ZlibDecoder::new(stream.content.as_slice());
         let mut out = Vec::new();
-        decoder
-            .take(64 * 1024 * 1024)
-            .read_to_end(&mut out)
-            .ok()?;
+        decoder.take(64 * 1024 * 1024).read_to_end(&mut out).ok()?;
         out
     } else {
         stream.content.clone()
@@ -777,7 +796,10 @@ pub fn extract_text(path: &Path, ext: &str) -> Result<Extracted, String> {
         return extract_pdf(path);
     }
     if !is_text_extension(&ext) {
-        return Err(format!("Text extraction is not supported for .{} files.", ext));
+        return Err(format!(
+            "Text extraction is not supported for .{} files.",
+            ext
+        ));
     }
     let (buf, truncated) = read_limited(path, MAX_EXTRACT_BYTES)?;
     let raw = String::from_utf8_lossy(&buf).to_string();
@@ -963,9 +985,8 @@ mod tests {
         let path = dir.join("scan.pdf");
         fs::write(&path, build_image_only_pdf(64, 64)).unwrap();
         // Force the unavailable path deterministically (ignore a machine install).
-        let mut ocr = |_p: &Path| -> Result<String, String> {
-            Err(OCR_UNAVAILABLE_MESSAGE.to_string())
-        };
+        let mut ocr =
+            |_p: &Path| -> Result<String, String> { Err(OCR_UNAVAILABLE_MESSAGE.to_string()) };
         let err = extract_pdf_with_ocr(&path, &mut ocr).unwrap_err();
         assert!(
             err.contains("no text layer"),
@@ -1019,12 +1040,18 @@ mod tests {
         let mut seen_bytes: Vec<u8> = Vec::new();
         let result = ocr_pdf_text_with_runner(&path, |image_path, _base, _timeout| {
             seen_bytes = fs::read(image_path).map_err(|e| e.to_string())?;
-            Ok(format!("recognized text from {}", image_path.extension().unwrap().to_string_lossy()))
+            Ok(format!(
+                "recognized text from {}",
+                image_path.extension().unwrap().to_string_lossy()
+            ))
         });
         let text = result.unwrap();
         assert!(text.contains("recognized text from pnm"), "got {:?}", text);
         // PGM header: P5, 64x64, maxval 255, then 64*64 pixels.
-        assert!(seen_bytes.starts_with(b"P5\n64 64\n255\n"), "unexpected PNM header");
+        assert!(
+            seen_bytes.starts_with(b"P5\n64 64\n255\n"),
+            "unexpected PNM header"
+        );
         assert_eq!(seen_bytes.len(), "P5\n64 64\n255\n".len() + 64 * 64);
         // The dark stripes must survive decoding (some pixels are dark).
         assert!(seen_bytes.iter().skip(13).any(|b| *b < 50));
@@ -1037,7 +1064,9 @@ mod tests {
         let path = dir.join("scan.pdf");
         fs::write(&path, build_image_only_pdf(32, 32)).unwrap();
         let err = ocr_pdf_text_with_runner(&path, |_img, _base, _timeout| {
-            Err(format!("Could not start Tesseract OCR (missing): not found"))
+            Err(format!(
+                "Could not start Tesseract OCR (missing): not found"
+            ))
         })
         .unwrap_err();
         assert!(err.contains("Tesseract"), "unexpected error: {}", err);
