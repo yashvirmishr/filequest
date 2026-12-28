@@ -4,7 +4,7 @@
 
 FileQuest turns a local school directory into a cozy top-down pixel-art RPG you can explore — while remaining a real, read-only file explorer. Folders become regions, documents become books and shelves, and optional on-device/cloud AI helps you understand what is inside.
 
-Version: **0.2.0** · Stack: Tauri 2 · Rust · React 19 · TypeScript · Vite 7 · Phaser 3.90 · Tailwind CSS 4 · SQLite (rusqlite)
+Version: **0.5.0-dev** · Stack: Tauri 2 · Rust · React 19 · TypeScript · Vite 7 · Phaser 3.90 · Tailwind CSS 4 · SQLite (rusqlite)
 
 ---
 
