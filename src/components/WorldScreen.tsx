@@ -19,6 +19,7 @@ import { ModalShell } from "./PanelFrame";
 import { PauseMenu } from "./PauseMenu";
 import { ArchivistTutorial, tutorialSeen } from "./ArchivistTutorial";
 import { QuestMasterDialogue } from "./QuestMasterDialogue";
+import { ShopPanel } from "./ShopPanel";
 import { SearchPalette } from "./SearchPalette";
 import { ThemeBadge } from "./ThemeBadge";
 import { type Notify } from "./Toasts";
@@ -36,6 +37,7 @@ type Overlay =
   | { kind: "ai" }
   | { kind: "assistant" }
   | { kind: "questmaster" }
+  | { kind: "shop" }
   | { kind: "collection"; collectionId: number | null }
   | { kind: "study_desk" }
   | { kind: "file"; entryId: number }
@@ -1089,12 +1091,19 @@ export function WorldScreen({
             onOpenStudyDesk={() => setOverlay({ kind: "study_desk" })}
             onOpenNoticeboard={() => setOverlay({ kind: "noticeboard" })}
             onReplayTutorial={() => setTutorialOpen(true)}
+            onOpenShop={() => setOverlay({ kind: "shop" })}
             studyOpen={studyOpen}
             journalFound={foundCount}
             questsDone={questsDone}
             questsTotal={quests.length}
             notify={notify}
           />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "shop" && (
+        <ModalShell label="Village Shop" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <ShopPanel onClose={closeOverlay} notify={notify} />
         </ModalShell>
       )}
 

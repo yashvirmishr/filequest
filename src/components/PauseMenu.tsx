@@ -25,6 +25,7 @@ export function PauseMenu({
   onOpenStudyDesk,
   onOpenNoticeboard,
   onReplayTutorial,
+  onOpenShop,
   studyOpen,
   journalFound,
   questsDone,
@@ -42,6 +43,7 @@ export function PauseMenu({
   onOpenStudyDesk: () => void;
   onOpenNoticeboard: () => void;
   onReplayTutorial: () => void;
+  onOpenShop: () => void;
   studyOpen: number;
   journalFound: number;
   questsDone: number;
@@ -125,6 +127,9 @@ export function PauseMenu({
             </button>
             <button type="button" className="px-btn px-btn-sm" onClick={onOpenNoticeboard}>
               Noticeboard · {questsDone}/{questsTotal} goals
+            </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenShop}>
+              Shop
             </button>
             <button type="button" className="px-btn px-btn-sm" onClick={onReplayTutorial}>
               Replay tutorial
