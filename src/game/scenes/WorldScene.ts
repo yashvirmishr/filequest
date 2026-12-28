@@ -25,6 +25,7 @@ import {
 } from "../../contracts/game";
 import type { KnowledgeDisplay, RegionDetail, WorldObject } from "../../contracts/types";
 import type { GameBridge } from "../createGame";
+import { equippedOutfit } from "../../lib/shop";
 import {
   INTERACT_RANGE_TILES,
   NON_WALKABLE_TILE_IDS,
@@ -138,6 +139,15 @@ export class WorldScene extends Phaser.Scene {
     super("World");
   }
 
+  /** Tint the player to match the currently equipped shop outfit, if any. */
+  private applyOutfit(): void {
+    if (!this.player) return;
+    this.player.clearTint();
+    const outfit = equippedOutfit();
+    if (!outfit) return;
+    this.player.setTint(Number.parseInt(outfit.swatch.slice(1), 16) || 0xffffff);
+  }
+
   create(): void {
     const bridge = this.registry.get("bridge") as GameBridge | undefined;
     if (!bridge) {
@@ -151,6 +161,9 @@ export class WorldScene extends Phaser.Scene {
     this.player = this.physics.add.sprite(0, 0, ASSET_KEYS.player, 0);
     this.player.setOrigin(0.5, 1);
     this.player.setDepth(0);
+    this.applyOutfit();
+    const onOutfit = () => this.applyOutfit();
+    window.addEventListener("filequest:outfit", onOutfit);
     const body = this.player.body as Phaser.Physics.Arcade.Body;
     body.setSize(PLAYER_BODY_WIDTH, PLAYER_BODY_HEIGHT);
     body.setOffset(
@@ -234,6 +247,7 @@ export class WorldScene extends Phaser.Scene {
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off(Phaser.Scale.Events.RESIZE, this.updateCameraZoom, this);
       this.input.off(Phaser.Input.Events.POINTER_DOWN, this.handlePointerDown, this);
+      window.removeEventListener("filequest:outfit", onOutfit);
       this.clickTween?.stop();
       this.clickTween = null;
       this.removeKeyboardBindings();

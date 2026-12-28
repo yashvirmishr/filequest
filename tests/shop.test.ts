@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   buyItem,
   credits,
+  equippedOutfit,
   loadShopState,
   SHOP_ITEMS,
   toggleEquip,
@@ -58,6 +59,18 @@ describe("village shop", () => {
     expect(equipped).not.toContain(outfits[0].id);
     toggleEquip(outfits[1].id);
     expect(loadShopState().equipped).not.toContain(outfits[1].id);
+  });
+
+  it("reports the equipped outfit and ignores priced decor", () => {
+    saveQuestmasterState({ credits: 500, active: [], completed: [] });
+    const outfit = SHOP_ITEMS.find((i) => i.kind === "outfit")!;
+    const decor = SHOP_ITEMS.find((i) => i.kind === "decor")!;
+    expect(equippedOutfit()).toBeUndefined();
+    buyItem(outfit.id);
+    buyItem(decor.id);
+    toggleEquip(outfit.id);
+    toggleEquip(decor.id);
+    expect(equippedOutfit()?.id).toBe(outfit.id);
   });
 
   it("grows the village level every five knowledge pieces", () => {

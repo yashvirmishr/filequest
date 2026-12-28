@@ -35,6 +35,7 @@ export function ShopPanel({ onClose, notify }: { onClose: () => void; notify: No
     if (result.ok) {
       // Buying a cosmetic equips it right away for a satisfying moment.
       setShop(toggleEquip(id));
+      window.dispatchEvent(new Event("filequest:outfit"));
     }
   };
 
@@ -90,7 +91,10 @@ export function ShopPanel({ onClose, notify }: { onClose: () => void; notify: No
                     <button
                       type="button"
                       className={`px-btn px-btn-xs ${equipped ? "px-btn-primary" : ""}`}
-                      onClick={() => setShop(toggleEquip(item.id))}
+                      onClick={() => {
+                        setShop(toggleEquip(item.id));
+                        window.dispatchEvent(new Event("filequest:outfit"));
+                      }}
                     >
                       {equipped ? "Equipped" : "Equip"}
                     </button>

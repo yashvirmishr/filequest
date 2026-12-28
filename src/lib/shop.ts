@@ -111,6 +111,16 @@ export function toggleEquip(id: string): ShopState {
   return next;
 }
 
+/** The single outfit currently worn, if any. */
+export function equippedOutfit(): ShopItem | undefined {
+  const state = loadShopState();
+  for (const id of state.equipped) {
+    const item = itemById(id);
+    if (item && item.kind === "outfit") return item;
+  }
+  return undefined;
+}
+
 /** True when a decor item is currently equipped. */
 export function decorEquipped(id: string): boolean {
   return loadShopState().equipped.includes(id);
