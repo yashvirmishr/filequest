@@ -89,10 +89,13 @@ function TopicSection({
 
 export function KnowledgeJournalPanel({
   rootName,
+  focus,
   onClose,
   onViewEntry,
 }: {
   rootName: string;
+  /** Set when opened from a building's topic display: start on that building's topics. */
+  focus?: { regionName: string; titles: string[] } | null;
   onClose: () => void;
   onViewEntry: (entry: FsEntry) => void;
 }) {
@@ -100,6 +103,13 @@ export function KnowledgeJournalPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [showAll, setShowAll] = useState(false);
+
+  // A new building focus always starts on that building's topics.
+  const focusKey = focus ? `${focus.regionName}:${focus.titles.join("|")}` : "";
+  useEffect(() => {
+    setShowAll(false);
+  }, [focusKey]);
 
   useEffect(() => {
     let alive = true;
@@ -121,22 +131,34 @@ export function KnowledgeJournalPanel({
     };
   }, [attempt]);
 
-  const started = journal ? journal.topics.filter((t) => t.found > 0).length : 0;
+  const focusTitles = focus ? focus.titles.map((t) => t.toLowerCase()) : [];
+  const focusMatches =
+    journal && focusTitles.length > 0
+      ? journal.topics.filter((t) => focusTitles.includes(t.title.toLowerCase()))
+      : [];
+  const showingBuilding = !!(focus && !showAll && focusMatches.length > 0);
+  const topics = showingBuilding ? focusMatches : journal?.topics ?? [];
+  const started = topics.filter((t) => t.found > 0).length;
+  const foundShown = topics.reduce((sum, t) => sum + t.found, 0);
 
   return (
     <PanelFrame
       title="Knowledge Journal"
-      eyebrow={`${rootName} · found pieces`}
+      eyebrow={
+        showingBuilding && focus
+          ? `${rootName} · ${focus.regionName} topics`
+          : `${rootName} · found pieces`
+      }
       onClose={onClose}
       footer={
         journal ? (
           <div className="flex flex-wrap items-center justify-between gap-2 text-[18px] text-ink/75">
             <span>
-              {journal.totalFound} piece{journal.totalFound === 1 ? "" : "s"} found
+              {foundShown} piece{foundShown === 1 ? "" : "s"} found
             </span>
             <span>
-              {started} of {journal.topics.length} topic
-              {journal.topics.length === 1 ? "" : "s"} started
+              {started} of {topics.length} topic
+              {topics.length === 1 ? "" : "s"} started
             </span>
           </div>
         ) : undefined
@@ -150,6 +172,28 @@ export function KnowledgeJournalPanel({
             fill topics as you explore, so you can see what you know and what is still
             unopened.
           </p>
+          {focus && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t-2 border-ink/15 pt-2">
+              <span className="text-[18px] leading-tight text-ink/75">
+                {focus.titles.length === 0
+                  ? `${focus.regionName} has no topics yet. Showing all topics.`
+                  : showingBuilding
+                    ? `Showing the topics of ${focus.regionName}.`
+                    : showAll
+                      ? "Showing all topics."
+                      : `No journal topics match ${focus.regionName} yet. Showing all topics.`}
+              </span>
+              {focus.titles.length > 0 && (
+                <button
+                  type="button"
+                  className="px-btn px-btn-xs"
+                  onClick={() => setShowAll((v) => !v)}
+                >
+                  {showAll ? `Back to ${focus.regionName}` : "Show all topics"}
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         {loading && <LoadingRow label="Opening the journal..." />}
@@ -162,9 +206,9 @@ export function KnowledgeJournalPanel({
             will start your journal.
           </div>
         )}
-        {!loading && !error && journal && journal.topics.length > 0 && (
+        {!loading && !error && journal && topics.length > 0 && (
           <div className="space-y-3">
-            {journal.topics.map((topic) => (
+            {topics.map((topic) => (
               <TopicSection key={topic.title} topic={topic} onViewEntry={onViewEntry} />
             ))}
           </div>

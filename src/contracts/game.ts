@@ -1,4 +1,4 @@
-import type { ObjectType, RegionDetail, WorldObject } from "./types";
+import type { KnowledgeDisplay, ObjectType, RegionDetail, WorldObject } from "./types";
 
 /**
  * Contract between the React shell and the Phaser game engine.
@@ -53,6 +53,19 @@ export const OBJECT_FRAMES: Record<ObjectType, number> = {
   study_desk: 15,
   shrine: 16,
   cabinet_virtual: 17,
+  // v0.4.0 knowledge loop: the board itself is drawn by WorldScene over this frame.
+  knowledge_display: 3,
+  // v0.5.0 cozy interior furniture kit (objects.png has 28 frames = 448x16)
+  table: 18,
+  chair: 19,
+  plant: 20,
+  lamp: 21,
+  bed: 22,
+  counter: 23,
+  wardrobe: 24,
+  painting: 25,
+  shelf_decor: 26,
+  stool: 27,
 };
 
 export type ZoneKind = "overworld" | "region";
@@ -88,5 +101,7 @@ export interface GameController {
   highlightEntry(entryId: number): boolean;
   /** Remove any active highlight. */
   clearHighlight(): void;
+  /** Topic slots shown on the current building's knowledge_display (null clears it). */
+  setKnowledgeDisplay(display: KnowledgeDisplay | null): void;
   destroy(): void;
 }

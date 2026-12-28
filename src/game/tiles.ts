@@ -35,6 +35,16 @@ export const BLOCKING_OBJECT_TYPES: ReadonlySet<ObjectType> = new Set<ObjectType
   "study_desk",
   "shrine",
   "cabinet_virtual",
+  "knowledge_display",
+  "table",
+  "chair",
+  "plant",
+  "lamp",
+  "bed",
+  "counter",
+  "wardrobe",
+  "shelf_decor",
+  "stool",
 ]);
 
 export interface TilePoint {

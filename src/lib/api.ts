@@ -16,6 +16,7 @@ import type {
   FileQuestApi,
   FileQuestApiV2,
   FsEntry,
+  KnowledgeDisplay,
   KnowledgeJournal,
   MarkFileFoundResult,
   PlayerState,
@@ -227,6 +228,10 @@ const tauriApi: FileQuestApiFull = {
 
   get_topic_progress(): Promise<TopicProgress[]> {
     return invoke<TopicProgress[]>("get_topic_progress");
+  },
+
+  get_knowledge_display(regionId: number): Promise<KnowledgeDisplay> {
+    return invoke<KnowledgeDisplay>("get_knowledge_display", { regionId });
   },
 };
 

@@ -275,8 +275,8 @@ fn worldgen_is_deterministic_and_links_real_entries() {
     assert_eq!(state_a.regions.len(), 2);
     for region in &state_a.regions {
         let detail = world::load_region(&db_a, region.id).unwrap();
-        assert_eq!(detail.map.width, 28);
-        assert_eq!(detail.map.height, 20);
+        assert_eq!(detail.map.width, 34);
+        assert_eq!(detail.map.height, 24);
         assert!(detail
             .objects
             .iter()
@@ -665,7 +665,7 @@ fn layout_upgrade_keeps_region_ids_and_saved_player_region() {
                 false,
                 0,
             )?;
-            filequest_lib::db::insert_map_conn(conn, id, 28, 20, &vec![0u8; 28 * 20], 1)?;
+            filequest_lib::db::insert_map_conn(conn, id, 34, 24, &vec![0u8; 34 * 24], 1)?;
         }
         filequest_lib::db::set_state_conn(conn, "world_layout_version", "1")?;
         Ok(())
@@ -683,7 +683,7 @@ fn layout_upgrade_keeps_region_ids_and_saved_player_region() {
     let upgraded = world::load_world_state(&db).unwrap().unwrap();
     assert_eq!(
         db.get_state("world_layout_version").unwrap().as_deref(),
-        Some("3")
+        Some("4")
     );
     assert_eq!(upgraded.overworld.region.id, 900, "overworld id kept");
     assert_eq!(upgraded.regions.len(), 3, "subject regions after upgrade");

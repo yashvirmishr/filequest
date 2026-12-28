@@ -95,6 +95,9 @@ export function PhaserGame({
       clearHighlight: () => {
         holder.scene?.clearHighlight();
       },
+      setKnowledgeDisplay: (display) => {
+        withScene((scene) => scene.setKnowledgeDisplay(display));
+      },
       setInputEnabled: (enabled: boolean) => {
         inputEnabledRef.current = enabled;
         holder.scene?.setInputEnabled(enabled);

@@ -32,20 +32,29 @@ pub const TILE_VOID: u8 = 12;
 pub const TILE_GRASS_TUFTS: u8 = 13;
 pub const TILE_GRASS_PEBBLES: u8 = 14;
 pub const TILE_PATH_ALT2: u8 = 15;
+/// v0.5 cozy interior kit tiles (terrain.png now has 23 frames).
+pub const TILE_CHECKER: u8 = 16;
+pub const TILE_PLANK_DARK: u8 = 17;
+pub const TILE_RUG_RED: u8 = 18;
+pub const TILE_RUG_TEAL: u8 = 19;
+pub const TILE_WALL_ART: u8 = 20;
+#[allow(dead_code)]
+pub const TILE_RUG_CREAM: u8 = 21;
+pub const TILE_PLANK_ALT: u8 = 22;
 
 pub const OVERWORLD_WIDTH: i32 = 40;
 pub const OVERWORLD_HEIGHT: i32 = 28;
-pub const REGION_WIDTH: i32 = 28;
-pub const REGION_HEIGHT: i32 = 20;
+pub const REGION_WIDTH: i32 = 34;
+pub const REGION_HEIGHT: i32 = 24;
 
 pub const MAX_BUILDINGS: usize = 12;
 pub const MAX_BOOKSHELVES: usize = 8;
-pub const MAX_BOOKS: usize = 12;
+pub const MAX_BOOKS: usize = 16;
 pub const MAX_BOOK_SUBFOLDERS: usize = 3;
 
 /// Bump when the generated map layout should replace worlds built by older
 /// versions (existing region ids and player state stay valid).
-const WORLD_LAYOUT_VERSION: &str = "3";
+const WORLD_LAYOUT_VERSION: &str = "4";
 
 // Plaza bounds (inclusive).
 const PLAZA_MIN_X: i32 = 15;
@@ -683,185 +692,168 @@ fn generate_overworld(
 
 fn interior_floor(theme: &str) -> u8 {
     match theme {
-        "observatory" | "laboratory" | "archive" => TILE_STONE,
+        "observatory" => TILE_STONE,
+        "laboratory" => TILE_CHECKER,
+        "archive" => TILE_PLANK,
+        "garden" => TILE_PLANK_ALT,
         _ => TILE_PLANK,
     }
+}
+
+fn theme_rug(theme: &str) -> u8 {
+    match theme {
+        "archive" => TILE_RUG_RED,
+        "observatory" | "laboratory" => TILE_RUG_TEAL,
+        _ => TILE_RUG_CREAM,
+    }
+}
+
+/// Deterministic slots for books in tidy shelf rows along the left and right
+/// walls (3 books per row per side, alternating sides per row).
+fn book_slots(w: i32) -> Vec<(i32, i32)> {
+    let mut slots = Vec::new();
+    let mut y = 8;
+    while y <= 14 {
+        for dx in 0..3 {
+            slots.push((3 + dx, y));
+        }
+        for dx in 0..3 {
+            slots.push((w - 4 - dx, y));
+        }
+        y += 2;
+    }
+    slots
 }
 
 fn generate_interior_tiles(theme: &str, seed: u64) -> Vec<u8> {
     let w = REGION_WIDTH;
     let h = REGION_HEIGHT;
     let floor = interior_floor(theme);
-    let alt = if floor == TILE_STONE {
-        TILE_PLANK
-    } else {
-        TILE_STONE
-    };
+    let rug = theme_rug(theme);
     let mut rng = Rng::new(derive_seed(seed, &format!("interior:{}", theme)));
     let mut tiles = vec![floor; (w * h) as usize];
-    let cx = w / 2;
-    let cy = 10;
+    let door_x = w / 2;
 
+    // --- walls with windows and framed art ---
     for y in 0..h {
         for x in 0..w {
             let border = x == 0 || y == 0 || x == w - 1 || y == h - 1;
-            if border {
-                let window = ((x % 5 == 2) && (y == 0 || y == h - 1))
-                    || ((y % 4 == 2) && (x == 0 || x == w - 1));
-                tiles[idx(x, y, w)] = if window { TILE_WALL_WINDOW } else { TILE_WALL };
-            } else {
-                // Theme-specific floor pattern so every interior has its own feel.
-                let mut tile = floor;
-                match theme {
-                    "observatory" => {
-                        let ring = (x - cx).abs() + (y - cy).abs();
-                        if ring == 7 || ring == 8 {
-                            tile = alt;
-                        } else if rng.chance(3) {
-                            tile = alt;
-                        }
-                    }
-                    "laboratory" => {
-                        if (y % 4 == 0 && x > 2 && x < w - 3) || rng.chance(4) {
-                            tile = alt;
-                        }
-                    }
-                    "archive" => {
-                        if rng.chance(7) {
-                            tile = alt;
-                        }
-                    }
-                    "garden" => {
-                        if (x + y) % 5 == 0 || rng.chance(5) {
-                            tile = alt;
-                        }
-                    }
-                    _ => {
-                        // Stone walkway from the door towards the centre rug.
-                        if (x == cx || x == cx - 1) && y >= 11 && y < h - 1 {
-                            tile = alt;
-                        } else if rng.chance(4) {
-                            tile = alt;
-                        }
+            if !border {
+                continue;
+            }
+            let mut tile = TILE_WALL;
+            if y == 0 {
+                if x == 6 || x == w - 7 {
+                    tile = TILE_WALL_WINDOW;
+                } else if x == door_x - 7 || x == door_x + 6 {
+                    tile = TILE_WALL_ART;
+                }
+            } else if (x == 0 || x == w - 1) && (y == 7 || y == h - 8) {
+                tile = TILE_WALL_WINDOW;
+            }
+            tiles[idx(x, y, w)] = tile;
+        }
+    }
+
+    // --- gentle floor variation so the room doesn't tile flat ---
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let accent = match theme {
+                "observatory" => {
+                    let ring = ((x - door_x).abs() + (y - h / 2).abs()) % 7 == 0;
+                    if ring {
+                        Some(TILE_PLANK_DARK)
+                    } else if rng.chance(14) {
+                        Some(TILE_STONE)
+                    } else {
+                        None
                     }
                 }
-                tiles[idx(x, y, w)] = tile;
+                "archive" => {
+                    if rng.chance(12) {
+                        Some(TILE_PLANK_DARK)
+                    } else {
+                        None
+                    }
+                }
+                "garden" => {
+                    if rng.chance(12) {
+                        Some(TILE_PLANK)
+                    } else {
+                        None
+                    }
+                }
+                _ => {
+                    if rng.chance(16) {
+                        Some(if floor == TILE_CHECKER {
+                            TILE_STONE
+                        } else {
+                            TILE_PLANK_ALT
+                        })
+                    } else {
+                        None
+                    }
+                }
+            };
+            if let Some(t) = accent {
+                tiles[idx(x, y, w)] = t;
             }
         }
     }
 
-    // Doorway at bottom centre + carpet strip leading up into the room.
-    let door_x = w / 2; // 14
-    tiles[idx(door_x, h - 1, w)] = TILE_DOORWAY;
-    for y in (h - 4)..(h - 1) {
-        tiles[idx(door_x, y, w)] = TILE_CARPET;
+    // --- room zones ---
+    // Kitchen corner (top right): warm kitchen checker tiles.
+    for y in 1..=5 {
+        for x in (w - 12)..=(w - 2) {
+            if in_bounds(x, y, w, h) {
+                tiles[idx(x, y, w)] = TILE_CHECKER;
+            }
+        }
     }
-
-    // Theme-specific rug shapes in the middle of the room.
-    let mut paint = |x: i32, y: i32| {
-        if in_bounds(x, y, w, h) {
+    // Dining nook rug (top left).
+    for y in 4..=7 {
+        for x in 2..=9 {
+            tiles[idx(x, y, w)] = rug;
+        }
+    }
+    // Small centre mat under the topic display.
+    for y in 2..=4 {
+        for x in (door_x - 3)..=(door_x + 3) {
+            tiles[idx(x, y, w)] = TILE_PLANK_DARK;
+        }
+    }
+    // Library aisle rugs (between the book rows).
+    for y in 8..=15 {
+        for x in 2..=6 {
+            if (y - 8) % 2 == 0 {
+                tiles[idx(x, y, w)] = rug;
+            }
+        }
+    }
+    for y in 8..=15 {
+        for x in (w - 7)..=(w - 3) {
+            if (y - 8) % 2 == 0 {
+                tiles[idx(x, y, w)] = rug;
+            }
+        }
+    }
+    // Bedroom nook rug (bottom left).
+    for y in (h - 8)..=(h - 4) {
+        for x in 2..=7 {
+            tiles[idx(x, y, w)] = TILE_RUG_TEAL;
+        }
+    }
+    // Entry runner from the doorway into the hall.
+    for y in (h - 5)..=(h - 2) {
+        for x in (door_x - 1)..=(door_x + 1) {
             tiles[idx(x, y, w)] = TILE_CARPET;
         }
-    };
-    match theme {
-        "archive" => {
-            // Long study runner from the shelves to the door.
-            for y in 5..(h - 2) {
-                for x in 13..=15 {
-                    paint(x, y);
-                }
-            }
-        }
-        "observatory" => {
-            // Compass-cross rug under the dome.
-            for y in 8..=10 {
-                for x in 12..=16 {
-                    paint(x, y);
-                }
-            }
-            for y in 5..=13 {
-                for x in 13..=15 {
-                    paint(x, y);
-                }
-            }
-        }
-        "garden" => {
-            for y in 8..=10 {
-                for x in 12..=16 {
-                    paint(x, y);
-                }
-            }
-            for (x, y) in [
-                (11, 7),
-                (11, 8),
-                (11, 9),
-                (11, 10),
-                (17, 7),
-                (17, 8),
-                (17, 9),
-                (17, 10),
-            ] {
-                paint(x, y);
-            }
-        }
-        "laboratory" => {
-            for y in 9..=11 {
-                for x in 13..=15 {
-                    paint(x, y);
-                }
-            }
-        }
-        _ => {
-            for y in 8..=10 {
-                for x in 12..=16 {
-                    paint(x, y);
-                }
-            }
-        }
     }
+
+    // Doorway at the bottom centre.
+    tiles[idx(door_x, h - 1, w)] = TILE_DOORWAY;
 
     tiles
-}
-
-/// Pick up to `count` book positions on interior floor tiles with some spacing.
-fn choose_book_positions(rng: &mut Rng, count: usize) -> Vec<(i32, i32)> {
-    let w = REGION_WIDTH;
-    let mut candidates: Vec<(i32, i32)> = Vec::new();
-    for y in 2..=15 {
-        for x in 2..=25 {
-            if x == w / 2 && y >= 8 {
-                continue;
-            }
-            candidates.push((x, y));
-        }
-    }
-    // Deterministic Fisher-Yates shuffle.
-    for i in (1..candidates.len()).rev() {
-        let j = rng.below((i + 1) as u32) as usize;
-        candidates.swap(i, j);
-    }
-    let mut placed: Vec<(i32, i32)> = Vec::new();
-    for spacing in [2i32, 1i32] {
-        for &c in &candidates {
-            if placed.len() >= count {
-                break;
-            }
-            if placed.contains(&c) {
-                continue;
-            }
-            let too_close = placed
-                .iter()
-                .any(|p| (p.0 - c.0).abs() < spacing && (p.1 - c.1).abs() < spacing);
-            if !too_close {
-                placed.push(c);
-            }
-        }
-        if placed.len() >= count {
-            break;
-        }
-    }
-    placed.truncate(count);
-    placed
 }
 
 fn generate_interior(
@@ -871,262 +863,200 @@ fn generate_interior(
     book_files: &[FsEntry],
 ) -> (Vec<u8>, Vec<ObjectSpec>) {
     let w = REGION_WIDTH;
+    let h = REGION_HEIGHT;
     let mut tiles = generate_interior_tiles(plan.theme, seed);
-    // Seed from the stable relative path (never from AUTOINCREMENT ids) so that
-    // re-scanning the same root yields identical book positions.
-    let mut rng = Rng::new(derive_seed(
+    let _rng = Rng::new(derive_seed(
         seed,
         &format!("region:positions:{}", plan.entry.relative_path),
     ));
     let mut objects: Vec<ObjectSpec> = Vec::new();
-
-    // Portal at bottom-centre (on the carpet, just above the doorway).
+    let mut occupied: HashSet<(i32, i32)> = HashSet::new();
     let door_x = w / 2;
-    let portal_y = REGION_HEIGHT - 2;
-    tiles[idx(door_x, portal_y, w)] = TILE_CARPET;
-    objects.push(ObjectSpec {
-        linked_entry_id: None,
-        target_region_id: None,
-        object_type: "portal",
-        name: "Exit to Overworld".to_string(),
-        position_x: door_x,
-        position_y: portal_y,
-        interaction_type: "enter_overworld",
-        subtitle: Some("Return to the plaza".to_string()),
-        variant: Some(plan.theme.to_string()),
-    });
+    let portal_y = h - 2;
 
-    // Bookshelves / cabinets for direct subfolders (max 8, alphabetical order).
-    for (i, sub) in subfolders.iter().take(MAX_BOOKSHELVES).enumerate() {
-        let (sx, sy) = BOOKSHELF_SLOTS[i];
-        let is_cabinet = i % 2 == 1;
-        objects.push(ObjectSpec {
-            linked_entry_id: Some(sub.id),
-            target_region_id: None,
-            object_type: if is_cabinet { "cabinet" } else { "bookshelf" },
-            name: sub.name.clone(),
-            position_x: sx,
-            position_y: sy,
-            interaction_type: "open_folder",
-            subtitle: Some("Folder".to_string()),
-            variant: Some(plan.theme.to_string()),
-        });
-    }
+    let mut place = |objects: &mut Vec<ObjectSpec>, spec: ObjectSpec| {
+        let key = (spec.position_x, spec.position_y);
+        if !in_bounds(key.0, key.1, w, h) || !occupied.insert(key) {
+            return;
+        }
+        objects.push(spec);
+    };
 
-    // Books linked to real files (max 12).
-    let book_count = book_files.len().min(MAX_BOOKS);
-    let positions = choose_book_positions(&mut rng, book_count);
-    for (i, file) in book_files.iter().take(book_count).enumerate() {
-        let (bx, by) = positions[i];
-        objects.push(ObjectSpec {
-            linked_entry_id: Some(file.id),
-            target_region_id: None,
-            object_type: "book",
-            name: file.name.clone(),
-            position_x: bx,
-            position_y: by,
-            interaction_type: "open_file",
-            subtitle: file
-                .extension
-                .as_ref()
-                .map(|e| e.to_uppercase())
-                .or_else(|| Some("File".to_string())),
-            variant: Some(plan.theme.to_string()),
-        });
-    }
-
-    // Empty folder sign.
-    if book_files.is_empty() {
-        let (sx, sy) = (door_x + 4, 9);
-        objects.push(ObjectSpec {
+    // Portal (exit to the overworld) just above the doorway.
+    place(
+        &mut objects,
+        ObjectSpec {
             linked_entry_id: None,
             target_region_id: None,
-            object_type: "sign",
-            name: "Empty folder".to_string(),
-            position_x: sx,
-            position_y: sy,
-            interaction_type: "inspect",
-            subtitle: Some(format!("{} has no files yet.", plan.entry.name)),
+            object_type: "portal",
+            name: "Exit to Overworld".to_string(),
+            position_x: door_x,
+            position_y: portal_y,
+            interaction_type: "enter_overworld",
+            subtitle: Some("Return to the plaza".to_string()),
             variant: Some(plan.theme.to_string()),
-        });
+        },
+    );
+
+    // Library wall: shelves/cabinets for direct subfolders (max 8, alphabetical).
+    let shelf_xs = [3, 5, 7, 9, w - 4, w - 6, w - 8, w - 10];
+    for (i, sub) in subfolders.iter().take(MAX_BOOKSHELVES).enumerate() {
+        let is_cabinet = i % 2 == 1;
+        place(
+            &mut objects,
+            ObjectSpec {
+                linked_entry_id: Some(sub.id),
+                target_region_id: None,
+                object_type: if is_cabinet { "cabinet" } else { "bookshelf" },
+                name: sub.name.clone(),
+                position_x: shelf_xs[i],
+                position_y: 1,
+                interaction_type: "open_folder",
+                subtitle: Some("Folder".to_string()),
+                variant: Some(plan.theme.to_string()),
+            },
+        );
+    }
+
+    // Books linked to real files (max MAX_BOOKS), neatly placed in shelf rows.
+    let slots = book_slots(w);
+    let book_count = book_files.len().min(MAX_BOOKS);
+    for (i, file) in book_files.iter().take(book_count).enumerate() {
+        let (bx, by) = slots[i];
+        place(
+            &mut objects,
+            ObjectSpec {
+                linked_entry_id: Some(file.id),
+                target_region_id: None,
+                object_type: "book",
+                name: file.name.clone(),
+                position_x: bx,
+                position_y: by,
+                interaction_type: "open_file",
+                subtitle: file
+                    .extension
+                    .as_ref()
+                    .map(|e| e.to_uppercase())
+                    .or_else(|| Some("File".to_string())),
+                variant: Some(plan.theme.to_string()),
+            },
+        );
     }
 
     // Topic display in the main hall: one knowledge_display per building.
-    // Placed high in the centre of the hall so the whole room can see it.
-    let display_candidates: [(i32, i32); 10] = [
-        (door_x, 3),
-        (door_x, 2),
-        (door_x - 2, 3),
-        (door_x + 2, 3),
-        (door_x - 4, 3),
-        (door_x + 4, 3),
-        (door_x, 4),
-        (door_x - 2, 2),
-        (door_x + 2, 2),
-        (door_x - 3, 2),
-    ];
-    let mut occupied_for_display: HashSet<(i32, i32)> = objects
-        .iter()
-        .map(|o| (o.position_x, o.position_y))
-        .collect();
-    for (dx, dy) in display_candidates {
-        if !in_bounds(dx, dy, w, REGION_HEIGHT)
-            || occupied_for_display.contains(&(dx, dy))
-            || (dx == door_x && (dy - portal_y).abs() <= 1)
-        {
-            continue;
-        }
-        let t = tiles[idx(dx, dy, w)];
-        if matches!(
-            t,
-            TILE_WALL | TILE_WALL_WINDOW | TILE_DOORWAY | TILE_CARPET | TILE_VOID
-        ) {
-            continue;
-        }
-        occupied_for_display.insert((dx, dy));
-        objects.push(ObjectSpec {
+    place(
+        &mut objects,
+        ObjectSpec {
             linked_entry_id: None,
             target_region_id: None,
             object_type: "knowledge_display",
             name: "Topic Display".to_string(),
-            position_x: dx,
-            position_y: dy,
+            position_x: door_x,
+            position_y: 3,
             interaction_type: "open_journal",
             subtitle: Some("See the topics you have found".to_string()),
             variant: Some(plan.theme.to_string()),
-        });
-        break;
+        },
+    );
+
+    // Empty folder sign.
+    if book_files.is_empty() {
+        place(
+            &mut objects,
+            ObjectSpec {
+                linked_entry_id: None,
+                target_region_id: None,
+                object_type: "sign",
+                name: "Empty folder".to_string(),
+                position_x: door_x + 5,
+                position_y: 6,
+                interaction_type: "inspect",
+                subtitle: Some(format!("{} has no files yet.", plan.entry.name)),
+                variant: Some(plan.theme.to_string()),
+            },
+        );
     }
 
-    // Theme furniture along the walls (non-structural, never on the rug,
-    // door lane or existing objects).
-    let themed_furniture: &[(&str, &str, &str)] = match plan.theme {
-        "observatory" => &[
-            (
-                "lantern",
-                "Star Lantern",
-                "A lantern shaped like a little moon.",
-            ),
-            ("lantern", "Star Lantern", "It hums with a soft glow."),
-            ("flower", "Moonflower", "Blooms only under the dome."),
-            ("flower", "Moonflower", "Pale petals that face the sky."),
-            ("rock", "Meteorite", "A cool stone from far away."),
-        ],
-        "laboratory" => &[
-            (
-                "lantern",
-                "Work Lamp",
-                "Bright enough for late experiments.",
-            ),
-            ("rock", "Mineral Sample", "A labelled specimen on a stand."),
-            (
-                "flower",
-                "Glass Fern",
-                "A fern that thrives in humid rooms.",
-            ),
-            (
-                "bush",
-                "Herb Planter",
-                "Fresh herbs for the next practical.",
-            ),
-        ],
-        "archive" => &[
-            ("lantern", "Reading Lamp", "A warm lamp for quiet study."),
-            (
-                "bench",
-                "Reading Bench",
-                "A quiet seat between the shelves.",
-            ),
-            ("lantern", "Reading Lamp", "The wick flickers gently."),
-            ("flower", "Dusty Rose", "Pressed between old pages."),
-        ],
-        "garden" => &[
-            ("flower", "Wildflower", "A bright patch of petals."),
-            ("flower", "Wildflower", "It leans towards the window."),
-            ("bush", "Berry Bush", "A few ripe berries dot the leaves."),
-            ("bush", "Berry Bush", "A soft green shrub."),
-            ("flower", "Lavender", "The room smells faintly of it."),
-            ("flower", "Daisy", "A cheerful little bloom."),
-        ],
-        "district" => &[
-            ("bench", "Study Bench", "A seat for a quick read."),
-            ("flower", "Window Box", "Flowers boxed by the pane."),
-            ("lantern", "Hall Lantern", "Light for the evening crowd."),
-            ("bush", "Potted Shrub", "A neat little plant."),
-        ],
-        _ => &[
-            ("bench", "Town Bench", "A cosy spot to rest."),
-            ("flower", "Garden Flower", "A homely splash of colour."),
-            ("lantern", "Porch Lantern", "A welcoming amber glow."),
-            ("bush", "Shrub", "Trimmed with care."),
-        ],
+    // --- Cozy interior furniture kit (non-interactive decor) ---
+    let decor = |object_type: &'static str, x: i32, y: i32| ObjectSpec {
+        linked_entry_id: None,
+        target_region_id: None,
+        object_type,
+        name: String::new(),
+        position_x: x,
+        position_y: y,
+        interaction_type: "decor",
+        subtitle: None,
+        variant: Some(plan.theme.to_string()),
     };
-    let mut occupied: HashSet<(i32, i32)> = objects
-        .iter()
-        .map(|o| (o.position_x, o.position_y))
-        .collect();
-    let portal_pos = (door_x, REGION_HEIGHT - 2);
-    let mut candidates: Vec<(i32, i32)> = Vec::new();
-    for y in [
-        2,
-        3,
-        4,
-        REGION_HEIGHT - 5,
-        REGION_HEIGHT - 4,
-        REGION_HEIGHT - 3,
-    ] {
-        for x in [
-            2,
-            3,
-            4,
-            REGION_WIDTH - 5,
-            REGION_WIDTH - 4,
-            REGION_WIDTH - 3,
-        ] {
-            candidates.push((x, y));
+
+    // Keep decor off the doorway lane so the entrance stays clear.
+    let spacing_ok = |x: i32, y: i32| !((x - door_x).abs() <= 1 && y >= h - 5);
+
+    let mut try_decor = |objects: &mut Vec<ObjectSpec>, kind: &'static str, x: i32, y: i32| {
+        if spacing_ok(x, y) {
+            place(objects, decor(kind, x, y));
         }
+    };
+
+    // Dining nook (top left): rug, table, two chairs, lamp, plant.
+    try_decor(&mut objects, "table", 5, 5);
+    try_decor(&mut objects, "chair", 4, 5);
+    try_decor(&mut objects, "chair", 6, 5);
+    try_decor(&mut objects, "lamp", 2, 4);
+    try_decor(&mut objects, "plant", 9, 7);
+
+    // Kitchen corner (top right): counter run, stool, plant.
+    try_decor(&mut objects, "counter", 25, 2);
+    try_decor(&mut objects, "counter", 26, 2);
+    try_decor(&mut objects, "counter", 27, 2);
+    try_decor(&mut objects, "counter", 31, 2);
+    try_decor(&mut objects, "stool", 29, 4);
+    try_decor(&mut objects, "plant", 23, 5);
+
+    // Centre hall: lamps and plants framing the topic display.
+    try_decor(&mut objects, "lamp", door_x - 4, 3);
+    try_decor(&mut objects, "lamp", door_x + 4, 3);
+    try_decor(&mut objects, "plant", door_x - 2, 3);
+    try_decor(&mut objects, "plant", door_x + 2, 3);
+
+    // Library wall fillers between the folder shelves.
+    for x in [12, 14, 20, 22] {
+        try_decor(&mut objects, "shelf_decor", x, 1);
     }
-    for y in [2, REGION_HEIGHT - 4] {
-        for x in 5..REGION_WIDTH - 5 {
-            candidates.push((x, y));
+
+    // Bedroom nook (bottom left): bed, wardrobe, lamp.
+    try_decor(&mut objects, "bed", 3, h - 6);
+    try_decor(&mut objects, "wardrobe", 6, h - 8);
+    try_decor(&mut objects, "lamp", 2, h - 5);
+
+    // Living corner (bottom right): shelves, plants, stool.
+    try_decor(&mut objects, "shelf_decor", w - 3, h - 4);
+    try_decor(&mut objects, "shelf_decor", w - 5, h - 4);
+    try_decor(&mut objects, "plant", w - 3, h - 6);
+    try_decor(&mut objects, "stool", w - 6, h - 6);
+
+    // Theme accents for variety.
+    match plan.theme {
+        "garden" => {
+            try_decor(&mut objects, "plant", 12, h - 4);
+            try_decor(&mut objects, "plant", 14, h - 6);
+            try_decor(&mut objects, "plant", 20, h - 4);
         }
+        "archive" => {
+            try_decor(&mut objects, "shelf_decor", 11, h - 4);
+            try_decor(&mut objects, "shelf_decor", 13, h - 4);
+        }
+        "laboratory" => {
+            try_decor(&mut objects, "counter", 12, h - 5);
+            try_decor(&mut objects, "counter", 21, h - 5);
+        }
+        _ => {}
     }
-    let mut placed_furniture = 0usize;
-    for (x, y) in candidates {
-        if placed_furniture >= themed_furniture.len() {
-            break;
-        }
-        if !in_bounds(x, y, REGION_WIDTH, REGION_HEIGHT)
-            || occupied.contains(&(x, y))
-            || (x == door_x || (x - door_x).abs() <= 1 && (y - REGION_HEIGHT).abs() <= 3)
-        {
-            continue;
-        }
-        if (x - portal_pos.0).abs() <= 1 && (y - portal_pos.1).abs() <= 1 {
-            continue;
-        }
-        let t = tiles[idx(x, y, REGION_WIDTH)];
-        if matches!(
-            t,
-            TILE_WALL | TILE_WALL_WINDOW | TILE_DOORWAY | TILE_CARPET | TILE_VOID
-        ) {
-            continue;
-        }
-        let (kind, name, subtitle) = themed_furniture[placed_furniture];
-        occupied.insert((x, y));
-        objects.push(ObjectSpec {
-            linked_entry_id: None,
-            target_region_id: None,
-            object_type: kind,
-            name: name.to_string(),
-            position_x: x,
-            position_y: y,
-            interaction_type: "inspect",
-            subtitle: Some(subtitle.to_string()),
-            variant: Some(plan.theme.to_string()),
-        });
-        placed_furniture += 1;
-    }
+
+    // Wall-mounted paintings on the back wall.
+    place(&mut objects, decor("painting", 10, 0));
+    place(&mut objects, decor("painting", w - 11, 0));
 
     (tiles, objects)
 }

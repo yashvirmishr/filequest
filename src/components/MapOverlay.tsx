@@ -20,6 +20,16 @@ const TILE_COLORS = [
   "#e08a3c", // 10 doorway
   "#c65b6e", // 11 carpet
   "#1b1420", // 12 void
+  "#6b9e5e", // 13 grass_tufts
+  "#6b9e5e", // 14 grass_pebbles
+  "#d9b982", // 15 path_alt2
+  "#c4a882", // 16 checker_floor
+  "#8a6248", // 17 plank_floor_dark
+  "#ac3e3e", // 18 rug_red
+  "#2e7a74", // 19 rug_teal
+  "#4a3a52", // 20 wall_art
+  "#e4ce a2".replace(" ", ""), // 21 rug_cream
+  "#c48a5a", // 22 plank_floor_alt
 ];
 
 const OBJECT_COLORS: Record<string, string> = {
@@ -30,6 +40,17 @@ const OBJECT_COLORS: Record<string, string> = {
   book: "#f4e4c1",
   noticeboard: "#c65b6e",
   computer: "#7fb3d1",
+  knowledge_display: "#ffe066",
+  table: "#b87a4c",
+  chair: "#b87a4c",
+  plant: "#6b9e5e",
+  lamp: "#f7b765",
+  bed: "#ac3e3e",
+  counter: "#8a8092",
+  wardrobe: "#8a6248",
+  painting: "#7fb3d1",
+  shelf_decor: "#8fbf6a",
+  stool: "#b87a4c",
 };
 
 export function MapOverlay({

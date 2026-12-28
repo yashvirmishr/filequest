@@ -308,6 +308,96 @@ function makeCarpetTile() {
   return c.png;
 }
 
+/* --- v0.5 interior kit tiles (cozy furniture palette) ------------------ */
+function makeCheckerTile() {
+  // Warm kitchen checker (cream and muted terracotta).
+  const c = new Cv(16, 16);
+  const a = [236, 214, 176];
+  const b = [196, 148, 108];
+  const aLit = [250, 236, 206];
+  const bDark = [166, 118, 86];
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      const hi = (Math.floor(x / 8) + Math.floor(y / 8)) % 2 === 0;
+      c.set(x, y, hi ? a : b);
+      if (hi && (x % 8 === 0 || y % 8 === 0)) c.set(x, y, aLit);
+      if (!hi && (x % 8 === 0 || y % 8 === 0)) c.set(x, y, bDark);
+    }
+  }
+  // soft grout grid lines
+  c.hline(0, 15, 7, [170, 134, 104]);
+  c.vline(7, 0, 15, [170, 134, 104]);
+  c.hline(0, 15, 15, [150, 112, 86]);
+  c.vline(15, 0, 15, [150, 112, 86]);
+  return c.png;
+}
+
+function makeDarkPlankFloor() {
+  const c = new Cv(16, 16);
+  const base = [142, 96, 68];
+  const light = [170, 118, 82];
+  const dark = [104, 68, 52];
+  const deep = [78, 50, 44];
+  c.rect(0, 0, 16, 16, base);
+  for (const y of [0, 4, 8, 12]) {
+    c.hline(0, 15, y + 3, dark);
+    c.hline(0, 15, y, light);
+    const jx = (y / 4) % 2 === 0 ? 6 : 12;
+    for (let yy = y; yy < y + 4; yy++) c.set(jx, yy, dark);
+    c.set(jx, y, base);
+    c.set(jx === 6 ? 3 : 9, y + 1, deep);
+  }
+  c.set(9, 2, dark); c.set(2, 7, light); c.set(11, 11, dark); c.set(4, 14, light);
+  return c.png;
+}
+
+function makeRugTile(base, dark, deep, gold, motifKind = 0) {
+  const c = new Cv(16, 16);
+  c.rect(0, 0, 16, 16, base);
+  for (let y = 0; y < 16; y++) {
+    for (let x = 0; x < 16; x++) {
+      if ((x + y) % 4 === 0) c.set(x, y, dark);
+    }
+  }
+  if (motifKind === 0) {
+    // border band + diamond
+    for (let i = 0; i < 16; i++) {
+      c.set(i, 0, deep); c.set(i, 15, deep); c.set(0, i, deep); c.set(15, i, deep);
+      c.set(i, 2, gold); c.set(i, 13, gold); c.set(2, i, gold); c.set(13, i, gold);
+    }
+    const motif = [[7, 5], [8, 5], [6, 6], [9, 6], [5, 7], [10, 7], [5, 8], [10, 8], [6, 9], [9, 9], [7, 10], [8, 10]];
+    for (const [x, y] of motif) c.set(x, y, gold);
+    c.set(7, 7, base); c.set(8, 7, base); c.set(7, 8, base); c.set(8, 8, base);
+  } else {
+    // woven stripes with gold dots
+    c.hline(0, 15, 1, gold);
+    c.hline(0, 15, 14, gold);
+    c.hline(0, 15, 5, deep);
+    c.hline(0, 15, 10, deep);
+    for (const [x, y] of [[3, 3], [12, 3], [3, 12], [12, 12], [7, 7], [8, 8]]) c.set(x, y, gold);
+    for (const [x, y] of [[7, 8], [8, 7]]) c.set(x, y, deep);
+  }
+  return c.png;
+}
+
+function makeWallArtTile(tt) {
+  const c = new Cv(16, 16);
+  copyTile(tt, 72, TT_COLS, 0, c, 0, 0);
+  // framed landscape painting
+  c.frame(2, 3, 12, 10, P.ink);
+  c.frame(3, 4, 10, 8, P.gold);
+  c.frame(4, 5, 8, 6, P.woodDark);
+  // sky + hills + sun
+  c.rect(5, 6, 6, 4, [122, 170, 196]);
+  c.set(9, 6, P.gold); c.set(9, 7, P.amberLit);
+  c.hline(5, 10, 9, [96, 142, 92]);
+  c.set(6, 8, [96, 142, 92]); c.set(7, 8, [96, 142, 92]); c.set(8, 8, [112, 156, 100]);
+  c.hline(5, 10, 10, [78, 114, 76]);
+  // tiny nail
+  c.set(7, 2, P.gold); c.set(8, 2, P.gold);
+  return c.png;
+}
+
 function makeVoidTile() {
   const c = new Cv(16, 16);
   c.rect(0, 0, 16, 16, P.void);
@@ -379,7 +469,7 @@ function makeDoorTile(tt) {
 
 function buildTerrain() {
   const tt = SRC.tinyTown;
-  const sheet = new Cv(16 * 16, 16);
+  const sheet = new Cv(23 * 16, 16);
   const place = (idx, png) => sheet.blitRaw(png, 0, 0, 16, 16, idx * 16, 0);
 
   // 0 grass — tiny-town frame 0
@@ -453,7 +543,36 @@ function buildTerrain() {
   // 15 path variant 3 (composed)
   place(15, makePathTile(2));
 
+  // --- v0.5 interior kit tiles ---
+  // 16 kitchen checker, 17 dark plank, 18 red rug, 19 teal rug,
+  // 20 wall art, 21 cream rug, 22 plank variant
+  place(16, makeCheckerTile());
+  place(17, makeDarkPlankFloor());
+  place(18, makeRugTile([172, 62, 62], [130, 44, 50], [94, 34, 44], [236, 184, 92], 0));
+  place(19, makeRugTile([46, 122, 116], [32, 92, 92], [24, 66, 78], [212, 226, 198], 1));
+  place(20, makeWallArtTile(tt));
+  place(21, makeRugTile([228, 206, 162], [196, 168, 128], [152, 124, 96], [176, 112, 68], 1));
+  place(22, makePlankFloorAlt());
+
   return sheet.png;
+}
+
+function makePlankFloorAlt() {
+  // Lighter plank variant with a subtle offset row so floors do not tile flat.
+  const c = new Cv(16, 16);
+  const base = [196, 138, 90];
+  const light = [224, 172, 116];
+  const dark = [148, 96, 64];
+  c.rect(0, 0, 16, 16, base);
+  for (const y of [0, 4, 8, 12]) {
+    c.hline(0, 15, y + 3, dark);
+    c.hline(0, 15, y, light);
+    const jx = (y / 4) % 2 === 0 ? 10 : 4;
+    for (let yy = y; yy < y + 4; yy++) c.set(jx, yy, dark);
+    c.set(jx, y, base);
+  }
+  c.set(6, 1, dark); c.set(13, 6, light); c.set(2, 10, dark); c.set(9, 14, light);
+  return c.png;
 }
 
 function buildWaterSheet() {
@@ -1707,7 +1826,7 @@ function buildObjects() {
   const tt = SRC.tinyTown;
   const td = SRC.tinyDungeon;
   const rpg = SRC.rpg;
-  const sheet = new Cv(18 * 16, 16);
+  const sheet = new Cv(28 * 16, 16);
   const place = (idx, png) => sheet.blitRaw(png, 0, 0, 16, 16, idx * 16, 0);
   const fromTile = (src, tileIdx, cols, margin = 0) => {
     const c = new Cv(16, 16);
@@ -1750,8 +1869,209 @@ function buildObjects() {
   place(16, objShrine());
   // 17 cabinet_virtual — composed bookshelf with magical teal glow
   place(17, objVirtualCabinet());
+  // --- v0.5 cozy interior furniture kit ---
+  place(18, objTable());
+  place(19, objChair());
+  place(20, objPlant());
+  place(21, objLamp());
+  place(22, objBed());
+  place(23, objCounter());
+  place(24, objWardrobe());
+  place(25, objPainting());
+  place(26, objShelfDecor());
+  place(27, objStool());
 
   return sheet.png;
+}
+
+/* --- v0.5 cozy interior furniture kit (16x16 composed sprites) -------- */
+function objTable() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  // tabletop with cloth runner
+  c.rect(1, 5, 14, 6, O);
+  c.hline(2, 13, 5, P.woodLit);
+  c.hline(2, 13, 6, P.wood);
+  c.hline(2, 13, 7, P.woodDark);
+  c.rect(5, 5, 6, 3, [236, 214, 176]);
+  c.hline(5, 10, 6, [214, 186, 146]);
+  // bowl of fruit + mug
+  c.set(6, 4, O); c.set(7, 4, P.rust); c.set(8, 4, O); c.set(7, 3, P.leafLit);
+  c.rect(10, 3, 3, 2, O); c.set(11, 3, P.parchLit); c.set(12, 4, P.parchLit);
+  // legs
+  c.rect(2, 11, 2, 5, O); c.vline(2, 11, 15, P.woodDark);
+  c.rect(12, 11, 2, 5, O); c.vline(13, 11, 15, P.woodDark);
+  c.set(2, 15, [0, 0, 0], 0); c.set(13, 15, [0, 0, 0], 0);
+  return c.png;
+}
+
+function objChair() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  // backrest
+  c.rect(4, 3, 8, 7, O);
+  c.rect(5, 4, 6, 5, P.wood);
+  c.hline(5, 10, 4, P.woodLit);
+  c.vline(6, 5, 8, P.woodDark); c.vline(9, 5, 8, P.woodDark);
+  // seat
+  c.rect(3, 9, 10, 3, O);
+  c.hline(4, 11, 9, P.woodLit);
+  c.hline(4, 11, 10, [172, 62, 62]);
+  c.hline(4, 11, 11, P.woodDark);
+  // legs
+  c.vline(4, 12, 15, P.woodDark); c.vline(11, 12, 15, P.woodDark);
+  return c.png;
+}
+
+function objPlant() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  // pot
+  c.rect(5, 11, 6, 5, O);
+  c.hline(6, 9, 11, P.rustLit);
+  c.hline(6, 9, 12, P.rust);
+  c.hline(6, 9, 13, P.rustDark);
+  c.set(7, 14, P.rustDark); c.set(8, 14, P.rustDark);
+  // leaves
+  const leaves = [[7, 2], [8, 2], [6, 3], [9, 3], [5, 4], [10, 4], [6, 5], [9, 5], [4, 6], [11, 6], [7, 6], [8, 6], [5, 7], [10, 7], [6, 8], [9, 8], [7, 9], [8, 9], [7, 10], [8, 10], [3, 5], [12, 5]];
+  for (const [x, y] of leaves) c.set(x, y, P.leaf);
+  for (const [x, y] of [[7, 2], [6, 3], [8, 4], [5, 4], [9, 5], [7, 6], [6, 7], [8, 8], [4, 6], [10, 6]]) c.set(x, y, P.leafLit);
+  for (const [x, y] of [[8, 3], [10, 5], [9, 7], [10, 8], [7, 9], [3, 6], [12, 6], [6, 9]]) c.set(x, y, P.leafDark);
+  return c.png;
+}
+
+function objLamp() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  // stand
+  c.rect(7, 8, 2, 7, O);
+  c.vline(7, 8, 14, P.gold);
+  c.vline(8, 8, 14, P.amberDark);
+  // base
+  c.rect(5, 14, 6, 2, O);
+  c.hline(6, 9, 14, P.amberDark);
+  // shade
+  c.rect(4, 2, 8, 6, O);
+  c.rect(5, 3, 6, 4, P.amberLit);
+  c.hline(5, 10, 3, P.parchLit);
+  c.hline(5, 10, 6, P.amber);
+  c.set(7, 4, P.parchLit); c.set(8, 4, P.parchLit);
+  // glow pixels
+  c.set(3, 4, P.amber); c.set(12, 4, P.amber);
+  return c.png;
+}
+
+function objBed() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  // headboard
+  c.rect(2, 2, 12, 3, O);
+  c.hline(3, 12, 2, P.woodLit);
+  c.hline(3, 12, 3, P.wood);
+  // mattress
+  c.rect(2, 5, 12, 9, O);
+  c.rect(3, 6, 10, 7, P.parchLit);
+  // pillow
+  c.rect(4, 6, 8, 3, [255, 250, 236]);
+  c.hline(4, 11, 8, P.parchShade);
+  // blanket (rust) with fold
+  c.rect(3, 9, 10, 4, [172, 62, 62]);
+  c.hline(3, 12, 9, [214, 108, 92]);
+  c.hline(3, 12, 12, [130, 44, 50]);
+  c.set(7, 10, [236, 184, 92]); c.set(8, 10, [236, 184, 92]);
+  // footboard + legs
+  c.hline(2, 13, 14, O);
+  c.vline(2, 14, 15, P.woodDark); c.vline(13, 14, 15, P.woodDark);
+  return c.png;
+}
+
+function objCounter() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  // stone/wood counter top
+  c.rect(0, 5, 16, 4, O);
+  c.hline(1, 14, 5, P.stoneLit);
+  c.hline(1, 14, 6, P.stone);
+  c.hline(1, 14, 7, P.woodDark);
+  // cabinet doors
+  c.rect(1, 9, 14, 7, O);
+  c.rect(2, 10, 5, 5, P.wood);
+  c.rect(9, 10, 5, 5, P.wood);
+  c.vline(2, 10, 14, P.woodLit); c.vline(9, 10, 14, P.woodLit);
+  c.set(6, 12, P.gold); c.set(9, 12, P.gold);
+  c.hline(2, 6, 14, P.woodDark); c.hline(9, 13, 14, P.woodDark);
+  // pot + steam on top
+  c.rect(5, 2, 5, 3, O);
+  c.hline(6, 8, 2, P.stoneLit); c.hline(6, 8, 3, P.stoneDark);
+  c.set(9, 2, O); c.set(7, 1, P.smoke); c.set(8, 0, P.smoke);
+  return c.png;
+}
+
+function objWardrobe() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  c.rect(3, 0, 10, 15, O);
+  c.rect(4, 1, 8, 13, P.wood);
+  c.vline(4, 1, 13, P.woodLit);
+  c.vline(11, 1, 13, P.woodDark);
+  // double doors
+  c.vline(7, 3, 12, P.ink); c.vline(8, 3, 12, P.ink);
+  c.rect(4, 1, 8, 2, P.woodDark);
+  c.hline(5, 10, 3, P.woodLit);
+  // knobs + shelf items peeking above
+  c.set(6, 7, P.gold); c.set(9, 7, P.gold);
+  c.rect(5, 1, 3, 2, [172, 62, 62]); c.rect(9, 1, 2, 2, [46, 122, 116]);
+  // feet
+  c.set(3, 15, O); c.set(12, 15, O);
+  return c.png;
+}
+
+function objPainting() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  c.rect(2, 2, 12, 11, O);
+  c.frame(3, 3, 10, 9, P.gold);
+  c.rect(4, 4, 8, 7, [122, 170, 196]);
+  c.hline(4, 11, 8, [96, 142, 92]);
+  c.hline(4, 11, 9, [78, 114, 76]);
+  c.set(9, 5, P.gold); c.set(10, 5, P.amberLit);
+  c.set(5, 6, P.parchLit); c.set(6, 5, P.parchLit);
+  c.set(7, 10, [172, 62, 62]); c.set(8, 10, [236, 214, 176]);
+  return c.png;
+}
+
+function objShelfDecor() {
+  // Decorative filled bookshelf (no gameplay link).
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  c.rect(2, 0, 12, 16, O);
+  c.rect(3, 1, 10, 14, P.woodDark);
+  for (const sy of [4, 8, 12]) {
+    c.hline(3, 12, sy, P.woodLit);
+    c.hline(3, 12, sy + 1, P.ink);
+  }
+  const spines = [P.rust, P.amber, P.moss, P.water, P.gold, [140, 90, 60], P.rustLit, P.mossLit, P.amberLit, P.waterLit];
+  let i = 0;
+  for (const rowY of [1, 5, 9, 13]) {
+    for (let x = 4; x <= 11; x++) {
+      if ((i % 4) === 3) { c.set(x, rowY, P.woodDark); c.set(x, rowY + 1, P.woodDark); c.set(x, rowY + 2, P.woodDark); }
+      else { c.set(x, rowY, spines[i % spines.length]); c.set(x, rowY + 1, spines[(i + 3) % spines.length]); c.set(x, rowY + 2, P.ink); }
+      i++;
+    }
+  }
+  return c.png;
+}
+
+function objStool() {
+  const c = new Cv(16, 16);
+  const O = P.ink;
+  c.rect(4, 7, 8, 3, O);
+  c.hline(5, 10, 7, P.woodLit);
+  c.hline(5, 10, 8, P.wood);
+  c.hline(5, 10, 9, P.woodDark);
+  c.vline(5, 10, 15, P.woodDark); c.vline(10, 10, 15, P.woodDark);
+  c.hline(5, 10, 12, P.woodDark);
+  return c.png;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1763,12 +2083,12 @@ function buildManifest() {
       id: 'terrain',
       file: 'assets/tiles/terrain.png',
       category: 'tiles',
-      width: 256,
+      width: 368,
       height: 16,
       frameWidth: 16,
       frameHeight: 16,
-      frames: 16,
-      frameNames: ['grass', 'grass_alt', 'path', 'path_alt', 'water', 'sand', 'plank_floor', 'stone_floor', 'wall', 'wall_window', 'doorway', 'carpet', 'void', 'grass_tufts', 'grass_pebbles', 'path_alt2'],
+      frames: 23,
+      frameNames: ['grass', 'grass_alt', 'path', 'path_alt', 'water', 'sand', 'plank_floor', 'stone_floor', 'wall', 'wall_window', 'doorway', 'carpet', 'void', 'grass_tufts', 'grass_pebbles', 'path_alt2', 'checker_floor', 'plank_floor_dark', 'rug_red', 'rug_teal', 'wall_art', 'rug_cream', 'plank_floor_alt'],
       collision: { shape: 'none', width: 0, height: 0, offsetX: 0, offsetY: 0 },
       source: 'Kenney CC0 tiny-town tilemap_packed.png frames 0,2,40,48,72; Kenney CC0 micro-roguelike tilemap_colored reference frames 30,31 (water palette reference); frames 2,3,15 (path variants), 4 (water), 6 (plank floor), 9 (window wall), 10 (doorway), 11 (carpet), 12 (void), 13 (grass tufts), 14 (grass pebbles) composed by tools/process_assets.mjs from tiny-town palette',
       licence: 'CC0-1.0',
@@ -1820,13 +2140,13 @@ function buildManifest() {
       id: 'objects',
       file: 'assets/sprites/objects.png',
       category: 'object',
-      width: 288,
+      width: 448,
       height: 16,
       frameWidth: 16,
       frameHeight: 16,
-      frames: 18,
+      frames: 28,
       collision: { shape: 'box', width: 12, height: 10, offsetX: 2, offsetY: 5 },
-      frameNames: ['building', 'cabinet', 'book', 'noticeboard', 'computer', 'portal', 'tree', 'bush', 'rock', 'lantern', 'fountain', 'sign', 'flower', 'bench', 'npc_archivist', 'study_desk', 'shrine', 'cabinet_virtual'],
+      frameNames: ['building', 'cabinet', 'book', 'noticeboard', 'computer', 'portal', 'tree', 'bush', 'rock', 'lantern', 'fountain', 'sign', 'flower', 'bench', 'npc_archivist', 'study_desk', 'shrine', 'cabinet_virtual', 'table', 'chair', 'plant', 'lamp', 'bed', 'counter', 'wardrobe', 'painting', 'shelf_decor', 'stool'],
       source: 'Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 71 (noticeboard), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); Kenney CC0 roguelike-rpg-pack roguelikeSheet_transparent.png frames 750 (rock), 543 (flower), 82 (bench); frames 0,2,5,9,10,14,15,16,17 composed by tools/process_assets.mjs',
       licence: 'CC0-1.0',
     },
@@ -2045,11 +2365,11 @@ the final asset sheets under \`public/assets/\` using nearest-neighbour pixel op
 
 | Output | Composition |
 |---|---|
-| \`public/assets/tiles/terrain.png\` | 16 frames: grass/sand/stone/wood walls from Kenney Tiny Town frames 0, 2, 40, 48, 72; path variants, water, plank floor, window wall, doorway, carpet, void, grass tufts and grass pebbles composed in the FileQuest palette (water palette informed by Micro Roguelike frames 30–31). Frames 13–15 add grass tufts, grass pebbles and a third path variant. |
+| \`public/assets/tiles/terrain.png\` | 23 frames: grass/sand/stone/wood walls from Kenney Tiny Town frames 0, 2, 40, 48, 72; path variants, water, plank floor, window wall, doorway, carpet, void, grass tufts and grass pebbles composed in the FileQuest palette (water palette informed by Micro Roguelike frames 30–31). Frames 13–15 add grass tufts, grass pebbles and a third path variant. |
 | \`public/assets/sprites/water.png\` | 4-frame 16×16 animated water shimmer composed programmatically in the same palette as terrain frame 4 (5 fps in \`manifest.json\`). |
 | \`public/assets/sprites/player.png\` | Original pixel adventurer composed programmatically; 4 directions (right derived by horizontal flip of left) × 4 walk frames (idle, step-left, idle, step-right). Walk frames now use a 1px arm swing, 2px leg stride and 1px body bob. |
 | \`public/assets/sprites/buildings.png\` | Six original 48×48 building sprites (observatory, laboratory, archive, district, garden, village) composed programmatically in the warm FileQuest palette, inspired by Tiny Town's building tiles. |
-| \`public/assets/sprites/objects.png\` | 18 frames: tree, bush, noticeboard and sign from Tiny Town frames 4, 5, 71, 83; cabinet and computer terminal from Tiny Dungeon frames 75, 65; rock, flower and bench from the Kenney Roguelike/RPG Pack sheet frames 750, 543, 82; frames 0, 2, 5, 9, 10 composed programmatically, plus v0.2 additions 14 npc_archivist (robed Archivist holding a book), 15 study_desk, 16 shrine (amber altar) and 17 cabinet_virtual (teal-glow AI collection shelf) composed programmatically. |
+| \`public/assets/sprites/objects.png\` | 28 frames: tree, bush, noticeboard and sign from Tiny Town frames 4, 5, 71, 83; cabinet and computer terminal from Tiny Dungeon frames 75, 65; rock, flower and bench from the Kenney Roguelike/RPG Pack sheet frames 750, 543, 82; frames 0, 2, 5, 9, 10 composed programmatically, plus v0.2 additions 14 npc_archivist (robed Archivist holding a book), 15 study_desk, 16 shrine (amber altar) and 17 cabinet_virtual (teal-glow AI collection shelf) composed programmatically. |
 | \`src-tauri/icons/*\` | Original FileQuest compass + "F" emblem drawn at 32×32 and upscaled nearest-neighbour to 128/256/512; \`icon.ico\` embeds the 256×256 PNG. |
 
 ## Licence
@@ -2066,11 +2386,11 @@ state. You can view the upstream packs at https://kenney.nl/assets.
 /* ------------------------------------------------------------------ */
 function verify() {
   const checks = [
-    { file: 'public/assets/tiles/terrain.png', w: 256, h: 16, fw: 16, fh: 16, frames: 16 },
+    { file: 'public/assets/tiles/terrain.png', w: 368, h: 16, fw: 16, fh: 16, frames: 23 },
     { file: 'public/assets/sprites/water.png', w: 64, h: 16, fw: 16, fh: 16, frames: 4 },
     { file: 'public/assets/sprites/player.png', w: 64, h: 96, fw: 16, fh: 24, frames: 16 },
     { file: 'public/assets/sprites/buildings.png', w: 288, h: 48, fw: 48, fh: 48, frames: 6 },
-    { file: 'public/assets/sprites/objects.png', w: 288, h: 16, fw: 16, fh: 16, frames: 18 },
+    { file: 'public/assets/sprites/objects.png', w: 448, h: 16, fw: 16, fh: 16, frames: 28 },
     { file: 'src-tauri/icons/32x32.png', w: 32, h: 32, fw: 32, fh: 32, frames: 1 },
     { file: 'src-tauri/icons/128x128.png', w: 128, h: 128, fw: 128, fh: 128, frames: 1 },
     { file: 'src-tauri/icons/icon.png', w: 512, h: 512, fw: 512, fh: 512, frames: 1 },

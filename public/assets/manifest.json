@@ -3,11 +3,11 @@
     "id": "terrain",
     "file": "assets/tiles/terrain.png",
     "category": "tiles",
-    "width": 256,
+    "width": 368,
     "height": 16,
     "frameWidth": 16,
     "frameHeight": 16,
-    "frames": 16,
+    "frames": 23,
     "frameNames": [
       "grass",
       "grass_alt",
@@ -24,7 +24,14 @@
       "void",
       "grass_tufts",
       "grass_pebbles",
-      "path_alt2"
+      "path_alt2",
+      "checker_floor",
+      "plank_floor_dark",
+      "rug_red",
+      "rug_teal",
+      "wall_art",
+      "rug_cream",
+      "plank_floor_alt"
     ],
     "collision": {
       "shape": "none",
@@ -133,11 +140,11 @@
     "id": "objects",
     "file": "assets/sprites/objects.png",
     "category": "object",
-    "width": 288,
+    "width": 448,
     "height": 16,
     "frameWidth": 16,
     "frameHeight": 16,
-    "frames": 18,
+    "frames": 28,
     "collision": {
       "shape": "box",
       "width": 12,
@@ -163,7 +170,17 @@
       "npc_archivist",
       "study_desk",
       "shrine",
-      "cabinet_virtual"
+      "cabinet_virtual",
+      "table",
+      "chair",
+      "plant",
+      "lamp",
+      "bed",
+      "counter",
+      "wardrobe",
+      "painting",
+      "shelf_decor",
+      "stool"
     ],
     "source": "Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 71 (noticeboard), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); Kenney CC0 roguelike-rpg-pack roguelikeSheet_transparent.png frames 750 (rock), 543 (flower), 82 (bench); frames 0,2,5,9,10,14,15,16,17 composed by tools/process_assets.mjs",
     "licence": "CC0-1.0"

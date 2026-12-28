@@ -25,9 +25,11 @@ import type {
   FileQuestApiV2,
   FsEntry,
   InteractionType,
+  KnowledgeDisplay,
   KnowledgeJournal,
   KnowledgeKind,
   KnowledgePiece,
+  KnowledgeSlot,
   MarkFileFoundResult,
   ObjectType,
   PlayerState,
@@ -519,8 +521,8 @@ function collectDescendants(folderId: number): FsEntry[] {
 
 const OVER_W = 40;
 const OVER_H = 28;
-const REGION_W = 28;
-const REGION_H = 20;
+const REGION_W = 34;
+const REGION_H = 24;
 
 interface ThemeResult {
   theme: string;
@@ -834,17 +836,18 @@ function buildRegionDetail(folder: FsEntry, region: WorldRegion): RegionDetail {
     }
   }
   // doorway at bottom-centre
-  tiles[(height - 1) * width + 13] = 10;
-  tiles[(height - 1) * width + 14] = 10;
+  const entryDoorX = Math.floor(width / 2);
+  tiles[(height - 1) * width + entryDoorX] = 10;
   // carpet strip leading from the doorway
-  for (let y = 15; y <= 18; y++) {
-    tiles[y * width + 13] = 11;
-    tiles[y * width + 14] = 11;
+  for (let y = height - 5; y <= height - 2; y++) {
+    for (let x = entryDoorX - 1; x <= entryDoorX + 1; x++) {
+      tiles[y * width + x] = 11;
+    }
   }
 
   const objects: WorldObject[] = [];
   objects.push(
-    makeObject(region.id, "portal", "Waystone", 13, 17, "enter_overworld", {
+    makeObject(region.id, "portal", "Waystone", Math.floor(width / 2), height - 2, "enter_overworld", {
       subtitle: "Return to the campus",
       variant: region.theme,
     }),
@@ -888,6 +891,35 @@ function buildRegionDetail(folder: FsEntry, region: WorldRegion): RegionDetail {
       }),
     );
   }
+
+  // Topic display in the main hall (mirrors the backend's knowledge_display).
+  const spineX = Math.floor(width / 2);
+  const occupiedSpots = new Set(objects.map((o) => `${o.positionX},${o.positionY}`));
+  const displaySpots: Array<[number, number]> = [
+    [spineX, 3],
+    [spineX, 2],
+    [spineX - 2, 3],
+    [spineX + 2, 3],
+    [spineX - 4, 3],
+    [spineX + 4, 3],
+    [spineX, 4],
+  ];
+  const displaySpot =
+    displaySpots.find(([x, y]) => !occupiedSpots.has(`${x},${y}`)) ?? [spineX, 3];
+  objects.push(
+    makeObject(
+      region.id,
+      "knowledge_display",
+      "Topic Display",
+      displaySpot[0],
+      displaySpot[1],
+      "open_journal",
+      {
+        subtitle: "See the topics you have found",
+        variant: region.theme,
+      },
+    ),
+  );
 
   const map = makeMap(
     region.id,
@@ -1202,6 +1234,68 @@ function buildMockJournal(): KnowledgeJournal {
     topics: groups.map((g) => ({ title: g.title, total: g.total, found: g.found, pieces: g.pieces })),
     totalFound: rows.length,
   };
+}
+
+/** Topic slots for one building's in-world display (mirrors `get_knowledge_display`). */
+function buildMockKnowledgeDisplay(regionId: number): KnowledgeDisplay {
+  if (world && regionId === world.state.overworld.region.id) {
+    return { regionId, regionName: world.state.overworld.region.name, slots: [] };
+  }
+  const region = world?.state.regions.find((r) => r.id === regionId);
+  if (!region) throw new Error("That building is not part of the world yet.");
+  const folderId = region.sourceEntryId;
+  if (folderId == null) {
+    return { regionId: region.id, regionName: region.name, slots: [] };
+  }
+  const buildingFiles = collectDescendants(folderId).filter((e) => e.entryType === "file");
+  const buildingIds = new Set(buildingFiles.map((f) => f.id));
+  const journal = buildMockJournal();
+  const countsForLabel = (label: string): [number, number] => {
+    const direct = journal.topics.find((t) => t.title.toLowerCase() === label.toLowerCase());
+    if (direct) return [direct.found, direct.total];
+    const coll = virtualCollections.find((c) => labelMatchesCollection(label, c.title));
+    if (coll) {
+      const topic = journal.topics.find((t) => t.title.toLowerCase() === coll.title.toLowerCase());
+      if (topic) return [topic.found, topic.total];
+    }
+    return [0, 0];
+  };
+
+  const slots: KnowledgeSlot[] = [];
+  const seen = new Set<string>();
+  for (const coll of virtualCollections) {
+    const inBuilding = coll.entryIds.filter((id) => buildingIds.has(id)).length;
+    if (inBuilding === 0) continue;
+    const key = coll.title.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const [found, total] = countsForLabel(coll.title);
+    slots.push({
+      title: coll.title,
+      found,
+      total: Math.max(total, inBuilding, found),
+      lit: found > 0,
+    });
+  }
+
+  if (slots.length === 0) {
+    const subjects = new Map<string, { title: string; count: number }>();
+    for (const file of buildingFiles) {
+      const subject = (insights.get(file.id)?.subject ?? mockSubjectFor(file)).trim();
+      if (!subject) continue;
+      const key = subject.toLowerCase();
+      const entry = subjects.get(key) ?? { title: subject, count: 0 };
+      entry.count += 1;
+      subjects.set(key, entry);
+    }
+    for (const { title, count } of subjects.values()) {
+      const [found, total] = countsForLabel(title);
+      slots.push({ title, found, total: Math.max(total, count, found), lit: found > 0 });
+    }
+  }
+
+  slots.sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()));
+  return { regionId: region.id, regionName: region.name, slots };
 }
 
 export const mockApi: FileQuestApi & FileQuestApiV2 = {
@@ -1858,6 +1952,10 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
 
   async get_topic_progress(): Promise<TopicProgress[]> {
     return buildMockJournal().topics.map((t) => ({ title: t.title, total: t.total, found: t.found }));
+  },
+
+  async get_knowledge_display(regionId: number): Promise<KnowledgeDisplay> {
+    return buildMockKnowledgeDisplay(regionId);
   },
 };
 

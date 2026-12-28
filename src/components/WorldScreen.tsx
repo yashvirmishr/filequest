@@ -38,7 +38,11 @@ type Overlay =
   | { kind: "file"; entryId: number }
   | { kind: "folder"; parentId: number | null; folderName: string }
   | { kind: "noticeboard" }
-  | { kind: "journal" }
+  | {
+      kind: "journal";
+      /** Set when opened from a building's topic display: show that building's topics. */
+      focus?: { regionId: number; regionName: string; titles: string[] } | null;
+    }
   | null;
 
 const LEGEND: Array<{ key: string; label: string }> = [
@@ -113,19 +117,6 @@ export function WorldScreen({
     refreshStudy();
   }, [refreshStudy]);
 
-  const refreshKnowledge = useCallback(() => {
-    api
-      .get_knowledge_journal()
-      .then((journal) => setFoundCount(journal.totalFound))
-      .catch(() => {
-        // The journal is optional; a failure just hides the counter.
-      });
-  }, []);
-
-  useEffect(() => {
-    refreshKnowledge();
-  }, [refreshKnowledge]);
-
   const overlayRef = useRef<Overlay>(null);
   const detailRef = useRef<RegionDetail>(detail);
   const zoneRef = useRef<ZoneRef>(zone);
@@ -142,6 +133,67 @@ export function WorldScreen({
     detailRef.current = detail;
     zoneRef.current = zone;
   }, [detail, zone]);
+
+  /** Push the current building's topic display into the Phaser scene. */
+  const loadKnowledgeDisplay = useCallback(() => {
+    const region = detailRef.current.region;
+    if (region.isOverworld) {
+      controllerRef.current?.setKnowledgeDisplay(null);
+      return;
+    }
+    api
+      .get_knowledge_display(region.id)
+      .then((display) => {
+        if (detailRef.current.region.id !== region.id) return;
+        controllerRef.current?.setKnowledgeDisplay(display);
+      })
+      .catch(() => {
+        if (detailRef.current.region.id === region.id) {
+          controllerRef.current?.setKnowledgeDisplay(null);
+        }
+      });
+  }, []);
+
+  useEffect(() => {
+    loadKnowledgeDisplay();
+  }, [detail.region, loadKnowledgeDisplay]);
+
+  const refreshKnowledge = useCallback(() => {
+    api
+      .get_knowledge_journal()
+      .then((journal) => {
+        setFoundCount(journal.totalFound);
+        // A new piece can light up a slot on the current building's display.
+        loadKnowledgeDisplay();
+      })
+      .catch(() => {
+        // The journal is optional; a failure just hides the counter.
+      });
+  }, [loadKnowledgeDisplay]);
+
+  useEffect(() => {
+    refreshKnowledge();
+  }, [refreshKnowledge]);
+
+  /** Open the Knowledge Journal at one building's topics (from its display). */
+  const openJournalForBuilding = useCallback((regionId: number) => {
+    api
+      .get_knowledge_display(regionId)
+      .then((display) => {
+        if (detailRef.current.region.id === regionId) {
+          controllerRef.current?.setKnowledgeDisplay(display);
+        }
+        setOverlay({
+          kind: "journal",
+          focus: {
+            regionId,
+            regionName: display.regionName,
+            titles: display.slots.map((slot) => slot.title),
+          },
+        });
+      })
+      .catch(() => setOverlay({ kind: "journal", focus: null }));
+  }, []);
 
   const closeOverlay = useCallback(() => {
     setOverlay(null);
@@ -390,7 +442,7 @@ export function WorldScreen({
             setOverlay({ kind: "study_desk" });
             break;
           case "open_journal":
-            setOverlay({ kind: "journal" });
+            openJournalForBuilding(obj.regionId);
             break;
           case "inspect":
             notify("info", flavourForObject(obj));
@@ -703,7 +755,7 @@ export function WorldScreen({
           <button
             type="button"
             className="px-btn px-btn-sm px-btn-primary"
-            onClick={() => setOverlay({ kind: "journal" })}
+            onClick={() => openJournalForBuilding(activeObject.regionId)}
           >
             Open journal
           </button>
@@ -1077,6 +1129,7 @@ export function WorldScreen({
         <ModalShell label="Knowledge Journal" onBackdrop={closeOverlay} onEscape={closeOverlay}>
           <KnowledgeJournalPanel
             rootName={world.rootName}
+            focus={overlay.focus ?? null}
             onClose={closeOverlay}
             onViewEntry={viewEntry}
           />

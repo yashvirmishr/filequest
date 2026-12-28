@@ -23,7 +23,7 @@ import {
   type GameEvent,
   type ZoneRef,
 } from "../../contracts/game";
-import type { RegionDetail, WorldObject } from "../../contracts/types";
+import type { KnowledgeDisplay, RegionDetail, WorldObject } from "../../contracts/types";
 import type { GameBridge } from "../createGame";
 import {
   INTERACT_RANGE_TILES,
@@ -129,6 +129,10 @@ export class WorldScene extends Phaser.Scene {
   private buildingLabels: Phaser.GameObjects.Text[] = [];
   // Warm drifting motes over the overworld (fireflies at dusk).
   private motes: Phaser.GameObjects.Rectangle[] = [];
+
+  // In-world topic display (§2.6): slot board on the building's knowledge_display.
+  private knowledgeDisplay: KnowledgeDisplay | null = null;
+  private knowledgeBoard: Phaser.GameObjects.Container | null = null;
 
   constructor() {
     super("World");
@@ -396,6 +400,14 @@ export class WorldScene extends Phaser.Scene {
     }
   }
 
+  /** Topic slots shown on the current building's knowledge_display (null clears it). */
+  setKnowledgeDisplay(display: KnowledgeDisplay | null): void {
+    this.knowledgeDisplay = display;
+    if (this.detail && this.player && this.sys.settings.active) {
+      this.renderKnowledgeDisplay(this.detail);
+    }
+  }
+
   // ---------------------------------------------------------------------------
   // Map construction
   // ---------------------------------------------------------------------------
@@ -468,6 +480,7 @@ export class WorldScene extends Phaser.Scene {
     this.clearMap();
     this.buildTilemap(detail);
     this.buildObjects(detail);
+    this.renderKnowledgeDisplay(detail);
     this.spawnMotes(detail);
 
     const mapW = detail.map.width * TILE_SIZE;
@@ -538,6 +551,10 @@ export class WorldScene extends Phaser.Scene {
       label.destroy();
     }
     this.buildingLabels = [];
+    if (this.knowledgeBoard) {
+      this.knowledgeBoard.destroy(true);
+      this.knowledgeBoard = null;
+    }
     for (const mote of this.motes) {
       mote.destroy();
     }
@@ -723,6 +740,133 @@ export class WorldScene extends Phaser.Scene {
         this.addSolid(solids, tile);
       }
     }
+  }
+
+  /**
+   * Draw the topic board that hangs above the building's knowledge_display
+   * object. Filled slots show the topic name on a warm lit tile; empty slots
+   * stay a dim frame. Lit topics come first so found pieces stay visible past
+   * the six-slot cap.
+   */
+  private renderKnowledgeDisplay(detail: RegionDetail): void {
+    if (this.knowledgeBoard) {
+      this.knowledgeBoard.destroy(true);
+      this.knowledgeBoard = null;
+    }
+    const display = this.knowledgeDisplay;
+    if (!display || display.regionId !== detail.region.id) return;
+    const obj = detail.objects.find((o) => o.objectType === "knowledge_display");
+    if (!obj) return;
+
+    const slots = display.slots;
+    const litCount = slots.filter((s) => s.lit).length;
+    const W = 216;
+    const PAD = 4;
+    const HEADER_H = 10;
+    const GAP = 2;
+    const COLS = 3;
+    const ROWS = 2;
+    const MAX_SLOTS = COLS * ROWS;
+    const slotW = Math.floor((W - PAD * 2 - GAP * (COLS - 1)) / COLS);
+    const slotH = 13;
+    const H = PAD + HEADER_H + ROWS * slotH + (ROWS - 1) * GAP + PAD;
+    const mapW = detail.map.width * TILE_SIZE;
+    const centerX = (obj.positionX + 0.5) * TILE_SIZE;
+    const left = Math.max(2, Math.min(centerX - W / 2, mapW - W - 2));
+    const top = Math.max(2, obj.positionY * TILE_SIZE - H + 10);
+    const board = this.add.container(left, top).setDepth(999_500);
+    this.knowledgeBoard = board;
+
+    const textRes = Math.max(2, Math.ceil((window.devicePixelRatio || 1) * CAMERA_ZOOM));
+    const addRect = (
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      fill: number,
+      alpha: number,
+      stroke?: number,
+    ): void => {
+      const rect = this.add.rectangle(x, y, w, h, fill, alpha).setOrigin(0, 0);
+      if (stroke !== undefined) rect.setStrokeStyle(1, stroke);
+      board.add(rect);
+    };
+    const addText = (
+      x: number,
+      y: number,
+      value: string,
+      size: number,
+      color: string,
+      originX = 0,
+    ): Phaser.GameObjects.Text => {
+      const text = this.add
+        .text(x, y, value, {
+          fontFamily: "VT323, monospace",
+          fontSize: `${size}px`,
+          color,
+        })
+        .setOrigin(originX, 0)
+        .setResolution(textRes);
+      board.add(text);
+      return text;
+    };
+
+    // Board frame: dark board with an amber pixel border.
+    addRect(0, 0, W, H, 0x241a26, 0.97);
+    addRect(0, 0, W, 2, 0xe08a3c, 1);
+    addRect(0, H - 2, W, 2, 0xe08a3c, 1);
+    addRect(0, 0, 2, H, 0xe08a3c, 1);
+    addRect(W - 2, 0, 2, H, 0xe08a3c, 1);
+
+    // Header.
+    addText(PAD + 2, PAD - 1, "TOPIC DISPLAY", 7, "#f4e4c1");
+    addText(W - PAD - 1, PAD - 1, `${litCount}/${slots.length} lit`, 7, "#ffe066", 1);
+
+    if (slots.length === 0) {
+      addText(W / 2, PAD + HEADER_H + 9, "No topics in this building yet", 7, "#9a879c", 0.5);
+      return;
+    }
+
+    const ordered = [...slots.filter((s) => s.lit), ...slots.filter((s) => !s.lit)];
+    const overflow = Math.max(0, ordered.length - MAX_SLOTS);
+    const shown = overflow > 0 ? ordered.slice(0, MAX_SLOTS - 1) : ordered;
+    const gridTop = PAD + HEADER_H;
+
+    shown.forEach((slot, index) => {
+      const col = index % COLS;
+      const row = Math.floor(index / COLS);
+      const sx = PAD + col * (slotW + GAP);
+      const sy = gridTop + row * (slotH + GAP);
+      if (slot.lit) {
+        addRect(sx, sy, slotW, slotH, 0xffd873, 1, 0xfff3c4);
+        addRect(sx, sy, slotW, 2, 0xfff8dd, 1);
+        const label = addText(sx + 4, sy + 2, "", 7, "#2b1d2a");
+        label.setText(this.fitBoardText(label, slot.title, slotW - 8));
+      } else {
+        addRect(sx, sy, slotW, slotH, 0x1b1420, 0.9, 0x5a4a60);
+      }
+    });
+
+    if (overflow > 0) {
+      const index = MAX_SLOTS - 1;
+      const col = index % COLS;
+      const row = Math.floor(index / COLS);
+      const sx = PAD + col * (slotW + GAP);
+      const sy = gridTop + row * (slotH + GAP);
+      addRect(sx, sy, slotW, slotH, 0x1b1420, 0.9, 0x5a4a60);
+      addText(sx + 4, sy + 2, `+${overflow + 1} more`, 7, "#9a879c");
+    }
+  }
+
+  /** Shorten a topic name until it fits in a board slot. */
+  private fitBoardText(text: Phaser.GameObjects.Text, value: string, maxWidth: number): string {
+    if (text.setText(value).width <= maxWidth) return value;
+    let cut = value;
+    while (cut.length > 1) {
+      cut = cut.slice(0, -1);
+      if (text.setText(`${cut}…`).width <= maxWidth) return `${cut}…`;
+    }
+    return "…";
   }
 
   private addSolid(group: Phaser.Physics.Arcade.StaticGroup, tile: TilePoint): void {
@@ -972,6 +1116,8 @@ export class WorldScene extends Phaser.Scene {
     let bestScore = Number.POSITIVE_INFINITY;
 
     for (const obj of this.detail.objects) {
+      // Purely decorative furniture never grabs the interaction prompt.
+      if ((obj.interactionType as string) === "decor") continue;
       const interactTile = getInteractionTile(obj);
       const dx = interactTile.x - playerTile.x;
       const dy = interactTile.y - playerTile.y;

@@ -90,7 +90,19 @@ export type ObjectType =
   | "npc"
   | "study_desk"
   | "shrine"
-  | "cabinet_virtual";
+  | "cabinet_virtual"
+  | "knowledge_display"
+  // v0.5.0 cozy interior furniture kit (decor, non-interactive)
+  | "table"
+  | "chair"
+  | "plant"
+  | "lamp"
+  | "bed"
+  | "counter"
+  | "wardrobe"
+  | "painting"
+  | "shelf_decor"
+  | "stool";
 
 export type InteractionType =
   | "enter_region"
@@ -102,7 +114,9 @@ export type InteractionType =
   | "open_assistant"
   | "open_collection"
   | "open_study_desk"
-  | "inspect";
+  | "open_journal"
+  | "inspect"
+  | "decor";
 
 export interface WorldObject {
   id: number;
@@ -403,6 +417,22 @@ export interface MarkFileFoundResult {
   topicTotal: number;
 }
 
+/** One topic slot on a building's in-world knowledge display (§2.6). */
+export interface KnowledgeSlot {
+  title: string;
+  found: number;
+  total: number;
+  /** True when at least one piece for this topic is found. */
+  lit: boolean;
+}
+
+/** Topic slots shown on the knowledge_display object of one building. */
+export interface KnowledgeDisplay {
+  regionId: number;
+  regionName: string;
+  slots: KnowledgeSlot[];
+}
+
 /** Additive v0.2.0 commands. All existing FileQuestApi methods stay unchanged. */
 export interface FileQuestApiV2 {
   /** Incremental rescan of the current root (add/change/remove detection). */
@@ -443,6 +473,8 @@ export interface FileQuestApiV2 {
   mark_file_found(entryId: number): Promise<MarkFileFoundResult>;
   get_knowledge_journal(): Promise<KnowledgeJournal>;
   get_topic_progress(): Promise<TopicProgress[]>;
+  /** Topic slots for one building's in-world knowledge display. */
+  get_knowledge_display(regionId: number): Promise<KnowledgeDisplay>;
 }
 
 export type ScreenId =
