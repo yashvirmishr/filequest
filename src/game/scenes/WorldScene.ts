@@ -128,6 +128,8 @@ export class WorldScene extends Phaser.Scene {
   // Animated water overlay + building name labels.
   private waterSprites: Phaser.GameObjects.Sprite[] = [];
   private buildingLabels: Phaser.GameObjects.Text[] = [];
+  // Warm drifting motes over the overworld (fireflies at dusk).
+  private motes: Phaser.GameObjects.Rectangle[] = [];
 
   constructor() {
     super("World");
@@ -467,6 +469,7 @@ export class WorldScene extends Phaser.Scene {
     this.clearMap();
     this.buildTilemap(detail);
     this.buildObjects(detail);
+    this.spawnMotes(detail);
 
     const mapW = detail.map.width * TILE_SIZE;
     const mapH = detail.map.height * TILE_SIZE;
@@ -536,6 +539,10 @@ export class WorldScene extends Phaser.Scene {
       label.destroy();
     }
     this.buildingLabels = [];
+    for (const mote of this.motes) {
+      mote.destroy();
+    }
+    this.motes = [];
     this.cancelClickMove();
     if (this.solids) {
       this.solids.clear(true, true);
@@ -552,6 +559,33 @@ export class WorldScene extends Phaser.Scene {
     this.ambientOverlay = this.add
       .rectangle(mapW / 2, mapH / 2, mapW, mapH, rgb.color, 0.06)
       .setDepth(1000);
+  }
+
+  /** Warm motes drifting over the overworld. Purely cosmetic; interiors stay calm. */
+  private spawnMotes(detail: RegionDetail): void {
+    if (!detail.region.isOverworld) return;
+    const mapW = detail.map.width * TILE_SIZE;
+    const mapH = detail.map.height * TILE_SIZE;
+    if (mapW <= 32 || mapH <= 32) return;
+    for (let i = 0; i < 18; i++) {
+      const x = 16 + Math.random() * (mapW - 32);
+      const y = 16 + Math.random() * (mapH - 32);
+      const mote = this.add.rectangle(x, y, 2, 2, 0xffe066, 0.25).setDepth(980);
+      this.motes.push(mote);
+      this.ambientTweens.push(
+        this.tweens.add({
+          targets: mote,
+          x: x + Phaser.Math.Between(-16, 16),
+          y: y - Phaser.Math.Between(8, 22),
+          alpha: { from: 0.12, to: 0.7 },
+          duration: Phaser.Math.Between(2200, 4200),
+          delay: Phaser.Math.Between(0, 2000),
+          yoyo: true,
+          repeat: -1,
+          ease: "Sine.easeInOut",
+        }),
+      );
+    }
   }
 
   private buildTilemap(detail: RegionDetail): void {
@@ -666,6 +700,18 @@ export class WorldScene extends Phaser.Scene {
               targets: sprite,
               alpha: 0.75,
               duration: 900,
+              yoyo: true,
+              repeat: -1,
+              ease: "Sine.easeInOut",
+            }),
+          );
+        } else if (obj.objectType === "lantern") {
+          // Gentle lamp flicker.
+          this.ambientTweens.push(
+            this.tweens.add({
+              targets: sprite,
+              alpha: 0.82,
+              duration: 320 + Math.floor(Math.random() * 260),
               yoyo: true,
               repeat: -1,
               ease: "Sine.easeInOut",

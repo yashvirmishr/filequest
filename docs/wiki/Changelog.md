@@ -2,7 +2,22 @@
 
 Notable changes by version. The full history is in the repository commit log.
 
-## v0.2.x — current (in development)
+## v0.3.0 — in development (study workflow + world polish)
+
+**Study list (new)**
+- Add any file from its preview to the study list: *To study → Studying → Done* with a short note.
+- Stored in SQLite (migration v4, `study_items`), cascades when a file leaves the index.
+- Commands: `list_study_items`, `set_study_item`, `remove_study_item`.
+
+**Study Desk**
+- Shows the study list with Start / Done / Reopen, topic chips and recent documents.
+- HUD chip **Study list: N to go** opens the desk from anywhere.
+
+**World polish**
+- Region title card on zone changes.
+- Lantern flicker and drifting warm motes over the overworld.
+
+## v0.2.x — released in the feature batch
 
 **Safety & reliability**
 - OCR for scanned image-only PDFs via Tesseract (`FILEQUEST_TESSERACT` or PATH); clean "OCR unavailable" notice when missing.

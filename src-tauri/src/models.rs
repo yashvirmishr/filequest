@@ -379,3 +379,16 @@ pub struct AssistantReply {
     /// "ai" when a provider produced the answer, "offline" for the deterministic fallback.
     pub mode: String,
 }
+
+/// One file on the personal study list (todo / doing / done + optional note).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StudyItem {
+    pub entry_id: i64,
+    pub entry: FsEntry,
+    /// "todo" | "doing" | "done"
+    pub status: String,
+    pub note: String,
+    pub created_at: i64,
+    pub updated_at: i64,
+}

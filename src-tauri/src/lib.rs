@@ -176,6 +176,9 @@ pub fn run() {
             commands::get_embedding_status,
             commands::start_embedding_index,
             commands::cancel_embedding_index,
+            commands::list_study_items,
+            commands::set_study_item,
+            commands::remove_study_item,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileQuest");

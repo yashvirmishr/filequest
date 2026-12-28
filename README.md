@@ -17,6 +17,7 @@ Version: **0.2.0** · Stack: Tauri 2 · Rust · React 19 · TypeScript · Vite 7
 - Themed regions: each interior has its own floor pattern, rug shape and wall furniture (star lanterns and meteorites in observatories, herb planters in laboratories, reading lamps in archives, flower beds in gardens).
 - Interact with doors, shelves, books, noticeboard, search terminal, and the Archivist NPC (`WASD`/arrows, `E`, `TAB`, `M`, `ESC`). Click or tap the ground to walk there; click a building to walk to it and enter.
 - Highlight-in-world: search results can jump you to the right region and pulse the matching object.
+- Zone title card announces each region as you enter; lanterns flicker and warm motes drift over the campus.
 - Player region/position persists between sessions. The map upgrade is automatic: a world built by an older layout is rebuilt once while keeping your discovered regions and position.
 
 ### Intelligence (works offline by default)
@@ -29,6 +30,10 @@ Version: **0.2.0** · Stack: Tauri 2 · Rust · React 19 · TypeScript · Vite 7
 - **Archivist NPC** (multi-turn, persisted conversation): answers questions grounded in retrieved excerpts with validated, clickable source citations; follow-up questions keep context. Without an AI provider it answers offline with a deterministic library search (`Library (offline)` badge).
 - **Study Desk** (one per region + overworld): a focused revision workspace with topic chips from your collections, recent documents and quick actions.
 - **AI provider layer**: `none` (default) · `local` (Ollama / LM Studio OpenAI-compatible endpoint) · `openai-compatible` (any compatible endpoint) · `google` (Google Gemini via Google AI Studio API key) — keys stored in the Windows Credential Manager, never in SQLite or the frontend).
+
+### Study workflow
+- **Study list**: add any file from its preview (**Add to study list**) and track it as *To study → Studying → Done* with a short note. It lives in SQLite, survives restarts, and clears itself when a file disappears in a sync.
+- **Study Desk**: the world's desk (or the HUD chip **Study list: N to go**) shows your study list with one-click *Start / Done / Reopen*, plus topic chips and recent documents.
 
 ### File management
 - Welcome → select folder → live scan → world generation flow.

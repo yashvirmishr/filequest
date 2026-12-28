@@ -6,7 +6,7 @@ FileQuest turns a local school directory into a cozy top-down pixel-art RPG you 
 
 | | |
 |---|---|
-| Version | **0.2.0** |
+| Version | **0.3.0 (in development)** |
 | Stack | Tauri 2 · Rust · React 19 · TypeScript · Vite 7 · Phaser 3.90 · Tailwind CSS 4 · SQLite (rusqlite) |
 | Platform | Windows (desktop app) |
 | Repository | [yashvirmishr/filequest](https://github.com/yashvirmishr/filequest) |
@@ -21,6 +21,7 @@ FileQuest turns a local school directory into a cozy top-down pixel-art RPG you 
 | [World Generation](World-Generation) | How folders become regions and how the map is built |
 | [Search & AI](Search-and-AI) | Full-text and hybrid search, the Archivist, providers, privacy |
 | [File Management](File-Management) | Browsing, previews, incremental rescan, safety guarantees |
+| [Study Workflow](Study-Workflow) | Study list, notes, the Study Desk |
 | [Development](Development) | Tests, CI, asset pipeline, project layout |
 | [Changelog](Changelog) | What changed in each version |
 
@@ -31,6 +32,7 @@ FileQuest turns a local school directory into a cozy top-down pixel-art RPG you 
 - 16×16 tile grid, 4-direction player animation, collision, camera follow, fade transitions, click-to-walk and click-a-building-to-enter.
 - Terrain: grass/path variants, two ponds, forest edge, animated water, flowers, lamps, signposts. Every interior has its own floor pattern, rug and themed wall furniture.
 - Player position, discovered regions and favourites persist between sessions.
+- Region title card on arrival, flickering lanterns and warm drifting motes.
 
 ### Intelligence (works offline by default)
 - **Content indexing** for txt, md, code, csv, json, html, docx and PDFs — scanned PDFs are OCR'd when Tesseract is installed.
@@ -39,6 +41,10 @@ FileQuest turns a local school directory into a cozy top-down pixel-art RPG you 
 - **Archivist NPC**: a multi-turn, grounded assistant with validated, clickable source citations and an offline fallback.
 - **Study Desk**: a focused revision workspace with topic chips, recent documents and quick actions.
 - **AI providers** (optional): `none` · `local` (Ollama / LM Studio) · `openai-compatible` · `google` (Gemini). API keys live in the Windows Credential Manager.
+
+### Study workflow
+- **Study list** per file: To study → Studying → Done, with a short note, saved in SQLite.
+- **Study Desk** in every region and the overworld shows the study list, topic chips and recent documents; the HUD chip **Study list: N to go** opens it anywhere.
 
 ### File management & safety
 - Conventional browser (sort, filter, breadcrumbs, copy path), previews, recents and favourites.

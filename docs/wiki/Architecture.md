@@ -78,6 +78,10 @@ Migrations are applied idempotently using `PRAGMA user_version`.
 - `document_embeddings` — chunk vectors
 - `assistant_messages` — persisted Archivist conversation
 
+**v4 — study workflow**
+
+- `study_items` — one row per file on the study list (`entry_id` PK, `status` todo/doing/done, `note`, timestamps; cascades with `filesystem_entries`)
+
 ## IPC commands
 
 All commands live in `commands.rs`, are registered in `lib.rs`, and return `Result<T, String>` with human-readable errors. Rust args are `snake_case`, JS passes `camelCase`.
@@ -89,6 +93,10 @@ All commands live in `commands.rs`, are registered in `lib.rs`, and return `Resu
 **v0.2 — search, AI, rescan**
 
 `rescan_directory`, `get_file_preview`, `search_content`, `start_content_index`, `cancel_content_index`, `get_content_status`, `get_ai_status`, `set_ai_config`, `test_ai_connection`, `delete_ai_data`, `get_document_insight`, `summarize_file`, `get_related_files`, `semantic_search`, `get_virtual_collections`, `ask_assistant`, `get_player_state`, `save_player_state`, `ask_assistant_turn`, `get_assistant_history`, `clear_assistant_history`, `find_duplicates`, `get_embedding_status`, `start_embedding_index`, `cancel_embedding_index`
+
+**v0.3 — study list**
+
+`list_study_items`, `set_study_item`, `remove_study_item`
 
 ## Security model
 

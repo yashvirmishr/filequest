@@ -714,3 +714,51 @@ fn theme_detection_and_kind_classification() {
     assert_eq!(classify_kind("file", Some("xyz")), "other");
 }
 
+
+#[test]
+fn study_list_roundtrip_validation_and_clear() {
+    let fixture = make_fixture();
+    let db_dir = TempDir::new("db_study");
+    let db = Db::open(db_dir.path().join("study.db")).unwrap();
+    run_scan(&db, fixture.path());
+
+    let essay = db.search("essay", 10).unwrap().into_iter().next().unwrap();
+    let folder = db.search("Math", 10).unwrap().into_iter().find(|e| e.entry_type == "folder").unwrap();
+
+    // Add a file to the study list with a note.
+    let item = filequest_lib::db::set_study_item_db(&db, essay.id, "todo", Some("revise chapter 2"))
+        .expect("add study item");
+    assert_eq!(item.entry_id, essay.id);
+    assert_eq!(item.status, "todo");
+    assert_eq!(item.note, "revise chapter 2");
+    assert_eq!(item.entry.name, "essay.txt");
+
+    // Changing status without a note keeps the existing note.
+    let item = filequest_lib::db::set_study_item_db(&db, essay.id, "doing", None).unwrap();
+    assert_eq!(item.status, "doing");
+    assert_eq!(item.note, "revise chapter 2");
+
+    // A new note replaces it.
+    let item = filequest_lib::db::set_study_item_db(&db, essay.id, "done", Some("finished")).unwrap();
+    assert_eq!(item.status, "done");
+    assert_eq!(item.note, "finished");
+
+    // Invalid status, folders and missing ids are rejected with readable errors.
+    assert!(filequest_lib::db::set_study_item_db(&db, essay.id, "later", None).is_err());
+    assert!(filequest_lib::db::set_study_item_db(&db, folder.id, "todo", None).is_err());
+    assert!(filequest_lib::db::set_study_item_db(&db, 999_999, "todo", None).is_err());
+
+    // The list returns the item joined with its entry.
+    let list = filequest_lib::db::list_study_items_db(&db).unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].entry_id, essay.id);
+    assert_eq!(list[0].status, "done");
+
+    // Removing works, and clearing the index also clears the study list.
+    filequest_lib::db::remove_study_item_db(&db, essay.id).unwrap();
+    assert!(filequest_lib::db::list_study_items_db(&db).unwrap().is_empty());
+
+    filequest_lib::db::set_study_item_db(&db, essay.id, "todo", None).unwrap();
+    db.clear_all().unwrap();
+    assert!(filequest_lib::db::list_study_items_db(&db).unwrap().is_empty());
+}

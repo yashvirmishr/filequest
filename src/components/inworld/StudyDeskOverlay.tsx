@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { FsEntry, VirtualCollection } from "../../contracts/types";
+import type { FsEntry, StudyItem, StudyStatus, VirtualCollection } from "../../contracts/types";
 import { api } from "../../lib/api";
 import { errorMessage, formatBytes, formatDate } from "../../lib/format";
 import { loadRecents } from "../../lib/storage";
@@ -17,13 +17,60 @@ export function StudyDeskOverlay({
   onPreviewEntry,
   onOpenSearch,
   onOpenAssistant,
+  onStudyChanged,
 }: {
   onClose: () => void;
   onOpenCollection: (collectionId: number) => void;
   onPreviewEntry: (entryId: number) => void;
   onOpenSearch: () => void;
   onOpenAssistant: () => void;
+  /** Called after the study list changes so the world HUD can refresh its count. */
+  onStudyChanged?: () => void;
 }) {
+  const [items, setItems] = useState<StudyItem[]>([]);
+  const [itemsLoading, setItemsLoading] = useState(true);
+  const [itemsError, setItemsError] = useState<string | null>(null);
+  const [itemsAttempt, setItemsAttempt] = useState(0);
+  const [busyEntryId, setBusyEntryId] = useState<number | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setItemsLoading(true);
+    setItemsError(null);
+    api
+      .list_study_items()
+      .then((list) => {
+        if (alive) setItems(list);
+      })
+      .catch((err) => {
+        if (alive) setItemsError(errorMessage(err));
+      })
+      .finally(() => {
+        if (alive) setItemsLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [itemsAttempt]);
+
+  const nextStatusFor = (status: StudyStatus): StudyStatus =>
+    status === "todo" ? "doing" : status === "doing" ? "done" : "todo";
+
+  const advanceItem = async (item: StudyItem): Promise<void> => {
+    setBusyEntryId(item.entryId);
+    try {
+      await api.set_study_item(item.entryId, nextStatusFor(item.status), null);
+      setItemsAttempt((n) => n + 1);
+      onStudyChanged?.();
+    } catch (err) {
+      setItemsError(errorMessage(err));
+    } finally {
+      setBusyEntryId(null);
+    }
+  };
+
+  const openCount = items.filter((i) => i.status !== "done").length;
+  const doneCount = items.filter((i) => i.status === "done").length;
   const [collections, setCollections] = useState<VirtualCollection[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -72,6 +119,72 @@ export function StudyDeskOverlay({
       }
     >
       <div className="space-y-5">
+        <section aria-labelledby="study-list-heading">
+          <div className="mb-2 flex items-baseline justify-between gap-2">
+            <h3
+              id="study-list-heading"
+              className="font-pixel text-[10px] uppercase leading-relaxed text-ink"
+            >
+              Study list
+            </h3>
+            <span className="text-[17px] text-ink/65">
+              {openCount} to go · {doneCount} done
+            </span>
+          </div>
+
+          {itemsLoading && <LoadingRow label="Opening your study list..." />}
+
+          {!itemsLoading && itemsError && (
+            <ErrorBanner message={itemsError} onRetry={() => setItemsAttempt((n) => n + 1)} />
+          )}
+
+          {!itemsLoading && !itemsError && items.length === 0 && (
+            <div className="pixel-inset p-4 text-[19px] leading-tight text-ink/75">
+              Your study list is empty. Open any book or preview a file and choose
+              <span className="font-semibold"> Add to study list</span> to queue it here.
+            </div>
+          )}
+
+          {!itemsLoading && !itemsError && items.length > 0 && (
+            <div className="pixel-scroll max-h-[30vh] space-y-1.5 overflow-y-auto pr-1">
+              {items.map((item) => (
+                <div
+                  key={item.entryId}
+                  className="flex items-center gap-2 border-[3px] border-transparent bg-ink/[0.04] px-2.5 py-2"
+                >
+                  <button
+                    type="button"
+                    className="min-w-0 flex-1 text-left hover:text-ink focus-visible:outline-none"
+                    aria-label={`Preview ${item.entry.name}`}
+                    onClick={() => onPreviewEntry(item.entryId)}
+                  >
+                    <span className="block truncate font-pixel text-[10px] leading-relaxed text-ink">
+                      {item.entry.name}
+                    </span>
+                    <span className="block truncate text-[18px] leading-tight text-ink/75">
+                      {item.entry.relativePath || item.entry.name}
+                      {item.note ? ` · ${item.note}` : ""}
+                    </span>
+                  </button>
+                  <span
+                    className="shrink-0 border-2 border-ink/40 px-1.5 py-0.5 font-pixel text-[8px] uppercase text-ink/80"
+                  >
+                    {item.status === "todo" ? "To study" : item.status === "doing" ? "Studying" : "Done"}
+                  </span>
+                  <button
+                    type="button"
+                    className="px-btn px-btn-xs shrink-0"
+                    disabled={busyEntryId === item.entryId}
+                    onClick={() => void advanceItem(item)}
+                  >
+                    {item.status === "todo" ? "Start" : item.status === "doing" ? "Done" : "Reopen"}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
         <section aria-labelledby="study-revise-heading">
           <div className="mb-2 flex items-baseline justify-between gap-2">
             <h3

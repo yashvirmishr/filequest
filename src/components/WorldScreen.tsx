@@ -78,6 +78,41 @@ export function WorldScreen({
   const [favourites, setFavourites] = useState<FsEntry[]>(() => loadFavourites());
   const [collections, setCollections] = useState<VirtualCollection[]>([]);
   const [travelling, setTravelling] = useState(false);
+  const [studyOpen, setStudyOpen] = useState(0);
+  const [titleCard, setTitleCard] = useState<{
+    id: number;
+    name: string;
+    hue: number;
+    overworld: boolean;
+  } | null>(null);
+  const lastTitleRegion = useRef<number>(detail.region.id);
+
+  // Show a short title card whenever the player arrives somewhere new.
+  useEffect(() => {
+    if (detail.region.id === lastTitleRegion.current) return;
+    lastTitleRegion.current = detail.region.id;
+    setTitleCard({
+      id: detail.region.id,
+      name: detail.region.name,
+      hue: detail.region.accentHue,
+      overworld: detail.region.isOverworld,
+    });
+    const timer = window.setTimeout(() => setTitleCard(null), 2000);
+    return () => window.clearTimeout(timer);
+  }, [detail.region]);
+
+  const refreshStudy = useCallback(() => {
+    api
+      .list_study_items()
+      .then((items) => setStudyOpen(items.filter((item) => item.status !== "done").length))
+      .catch(() => {
+        // The study list is optional; a failure just hides the counter.
+      });
+  }, []);
+
+  useEffect(() => {
+    refreshStudy();
+  }, [refreshStudy]);
 
   const overlayRef = useRef<Overlay>(null);
   const detailRef = useRef<RegionDetail>(detail);
@@ -672,6 +707,26 @@ export function WorldScreen({
         />
       </div>
 
+      {/* Region title card on zone changes */}
+      {titleCard && (
+        <div
+          key={titleCard.id}
+          className="region-title-card pointer-events-none absolute inset-x-0 top-[26%] z-30 flex justify-center"
+        >
+          <div
+            className="pixel-frame px-6 py-3 text-center"
+            style={{ borderColor: `hsl(${titleCard.hue} 45% 40%)` }}
+          >
+            <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/60">
+              {titleCard.overworld ? "Back on campus" : "Now entering"}
+            </div>
+            <div className="mt-1.5 font-pixel text-[14px] uppercase leading-relaxed text-ink">
+              {titleCard.name}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top-left HUD: zone, theme, objective */}
       <div className="pointer-events-none absolute left-3 top-3 z-10 flex max-w-[min(460px,calc(100vw-320px))] flex-col gap-2">
         <div className="hud-chip pointer-events-auto px-3 py-2.5">
@@ -683,6 +738,15 @@ export function WorldScreen({
           </div>
           <div className="mt-1.5 text-[19px] leading-tight text-parchment/80">{objective}</div>
         </div>
+        <button
+          type="button"
+          className="hud-chip pointer-events-auto w-fit px-2.5 py-1.5 text-left font-pixel text-[8px] uppercase leading-relaxed text-parchment/85 hover:text-parchment"
+          title="Open the Study Desk and your study list"
+          onClick={() => setOverlay({ kind: "study_desk" })}
+        >
+          Study list: <span className="text-amber">{studyOpen}</span>
+          {studyOpen > 0 ? " to go" : " all clear"}
+        </button>
         {travelling && (
           <div className="hud-chip blink-slow w-fit px-2.5 py-1 font-pixel text-[8px] uppercase text-amber">
             Travelling...
@@ -838,6 +902,7 @@ export function WorldScreen({
             onOpened={pushRecent}
             isFavourite={favourites.some((f) => f.id === searchChildFile.entryId)}
             onToggleFavourite={toggleFavourite}
+            onStudyChanged={refreshStudy}
             onOpenEntry={(entryId) =>
               setOverlay({ kind: "search", child: { kind: "file", entryId } })
             }
@@ -886,6 +951,7 @@ export function WorldScreen({
             onOpened={pushRecent}
             isFavourite={favourites.some((f) => f.id === overlay.entryId)}
             onToggleFavourite={toggleFavourite}
+            onStudyChanged={refreshStudy}
             onOpenEntry={(entryId) => setOverlay({ kind: "file", entryId })}
             onBrowseFolder={(entry) =>
               setOverlay({ kind: "folder", parentId: entry.id, folderName: entry.name })
@@ -995,6 +1061,7 @@ export function WorldScreen({
             onPreviewEntry={(entryId) => setOverlay({ kind: "file", entryId })}
             onOpenSearch={() => setOverlay({ kind: "search", child: null })}
             onOpenAssistant={() => setOverlay({ kind: "assistant" })}
+            onStudyChanged={refreshStudy}
           />
         </ModalShell>
       )}

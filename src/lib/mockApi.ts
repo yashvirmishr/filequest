@@ -33,6 +33,8 @@ import type {
   ScanState,
   ScanStatus,
   ScanSummary,
+  StudyItem,
+  StudyStatus,
   VirtualCollection,
   WorldMapData,
   WorldObject,
@@ -83,6 +85,19 @@ interface MockWorld {
 
 let world: MockWorld | null = null;
 let lastRoot: string | null = null;
+
+/** In-memory mirror of the `study_items` table (browser preview only). */
+const studyItems = new Map<
+  number,
+  { status: StudyStatus; note: string; createdAt: number; updatedAt: number }
+>();
+
+function studyItemFor(entryId: number): StudyItem {
+  const entry = entryById.get(entryId);
+  const row = studyItems.get(entryId);
+  if (!entry || !row) throw new Error("The selected file was not found in the index.");
+  return { entryId, entry, status: row.status, note: row.note, createdAt: row.createdAt, updatedAt: row.updatedAt };
+}
 
 let scanStatus: ScanStatus = {
   state: "idle",
@@ -1174,6 +1189,7 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
     entries = [];
     entryById = new Map();
     childrenByParent = new Map();
+    studyItems.clear();
     world = null;
     lastRoot = null;
     insights.clear();
@@ -1618,6 +1634,46 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
       ...state,
       discoveredRegionIds: [...state.discoveredRegionIds],
     };
+  },
+
+  // --- v0.3.0 study list (mock) ---
+  async list_study_items(): Promise<StudyItem[]> {
+    const order: Record<StudyStatus, number> = { doing: 0, todo: 1, done: 2 };
+    return [...studyItems.keys()]
+      .filter((id) => entryById.has(id))
+      .map((id) => studyItemFor(id))
+      .sort(
+        (a, b) =>
+          order[a.status] - order[b.status] ||
+          b.updatedAt - a.updatedAt ||
+          a.entry.name.localeCompare(b.entry.name),
+      );
+  },
+
+  async set_study_item(
+    entryId: number,
+    status: StudyStatus,
+    note?: string | null,
+  ): Promise<StudyItem> {
+    if (!(status in { todo: 1, doing: 1, done: 1 })) {
+      throw new Error("Study status must be one of: todo, doing, done.");
+    }
+    const entry = entryById.get(entryId);
+    if (!entry) throw new Error("The selected file was not found in the index.");
+    if (entry.entryType !== "file") throw new Error("Only files can be added to the study list.");
+    const prev = studyItems.get(entryId);
+    const now = Date.now();
+    studyItems.set(entryId, {
+      status,
+      note: note ?? prev?.note ?? "",
+      createdAt: prev?.createdAt ?? now,
+      updatedAt: now,
+    });
+    return studyItemFor(entryId);
+  },
+
+  async remove_study_item(entryId: number): Promise<void> {
+    studyItems.delete(entryId);
   },
 };
 

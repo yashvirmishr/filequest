@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
-use crate::models::{FsEntry, WorldMapData, WorldObject, WorldRegion};
+use crate::models::{FsEntry, StudyItem, WorldMapData, WorldObject, WorldRegion};
 
 const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS filesystem_entries (
@@ -473,6 +473,18 @@ CREATE TABLE IF NOT EXISTS assistant_messages (
 CREATE INDEX IF NOT EXISTS idx_assistant_messages_conv ON assistant_messages(conversation, id);
 "#;
 
+/// v0.3.0 study workflow: a per-file study list (todo / doing / done + a note).
+const SCHEMA_V4: &str = r#"
+CREATE TABLE IF NOT EXISTS study_items (
+    entry_id INTEGER PRIMARY KEY REFERENCES filesystem_entries(id) ON DELETE CASCADE,
+    status TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo', 'doing', 'done')),
+    note TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_study_items_status ON study_items(status);
+"#;
+
 /// Public wrapper so background jobs can migrate a connection they opened themselves.
 pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
     migrate(conn)
@@ -500,6 +512,12 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         conn.pragma_update(None, "user_version", 3)
             .map_err(|e| format!("Could not record schema version: {}", e))?;
     }
+    if version < 4 {
+        conn.execute_batch(SCHEMA_V4)
+            .map_err(|e| format!("Could not create v4 schema: {}", e))?;
+        conn.pragma_update(None, "user_version", 4)
+            .map_err(|e| format!("Could not record schema version: {}", e))?;
+    }
     Ok(())
 }
 
@@ -523,7 +541,8 @@ pub fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {
 /// Delete all indexed rows using an existing connection/transaction.
 pub fn clear_all_conn(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
-        "DELETE FROM world_objects;
+        "DELETE FROM study_items;
+         DELETE FROM world_objects;
          DELETE FROM world_maps;
          DELETE FROM world_regions;
          DELETE FROM document_classifications;
@@ -1087,6 +1106,105 @@ pub fn save_player_state_db(
     let discovered = serde_json::to_string(&player.discovered_region_ids)
         .map_err(|e| format!("Could not serialize discovered regions: {}", e))?;
     db.set_state("discovered_regions", &discovered)?;
+    Ok(())
+}
+
+/// Study list rows joined with their filesystem entry, ordered so active work
+/// (doing, then todo) is on top and completed items sink to the bottom.
+const STUDY_ITEM_SELECT: &str = "SELECT e.id, e.parent_id, e.name, e.relative_path, e.absolute_path,
+        e.extension, e.entry_type, e.file_size, e.modified_at,
+        s.status, s.note, s.created_at, s.updated_at
+   FROM study_items s
+   JOIN filesystem_entries e ON e.id = s.entry_id";
+
+fn map_study_item(row: &Row<'_>) -> rusqlite::Result<StudyItem> {
+    let entry = FsEntry {
+        id: row.get(0)?,
+        parent_id: row.get(1)?,
+        name: row.get(2)?,
+        relative_path: row.get(3)?,
+        absolute_path: row.get(4)?,
+        extension: row.get(5)?,
+        entry_type: row.get(6)?,
+        file_size: row.get(7)?,
+        modified_at: row.get(8)?,
+    };
+    Ok(StudyItem {
+        entry_id: entry.id,
+        entry,
+        status: row.get(9)?,
+        note: row.get(10)?,
+        created_at: row.get(11)?,
+        updated_at: row.get(12)?,
+    })
+}
+
+pub fn list_study_items_db(db: &Db) -> Result<Vec<StudyItem>, String> {
+    let conn = db.lock()?;
+    let sql = format!(
+        "{} ORDER BY CASE s.status WHEN 'doing' THEN 0 WHEN 'todo' THEN 1 ELSE 2 END,
+                s.updated_at DESC, e.name COLLATE NOCASE ASC",
+        STUDY_ITEM_SELECT
+    );
+    let mut stmt = conn
+        .prepare(&sql)
+        .map_err(|e| format!("Could not prepare study list lookup: {}", e))?;
+    let rows = stmt
+        .query_map([], map_study_item)
+        .map_err(|e| format!("Could not read the study list: {}", e))?;
+    let mut items = Vec::new();
+    for row in rows {
+        items.push(row.map_err(|e| format!("Could not read a study item: {}", e))?);
+    }
+    Ok(items)
+}
+
+/// Add or update a study item. `note` of `None` keeps the existing note.
+/// Returns the stored item joined with its entry.
+pub fn set_study_item_db(
+    db: &Db,
+    entry_id: i64,
+    status: &str,
+    note: Option<&str>,
+) -> Result<StudyItem, String> {
+    let status = status.trim().to_lowercase();
+    if !matches!(status.as_str(), "todo" | "doing" | "done") {
+        return Err("Study status must be one of: todo, doing, done.".to_string());
+    }
+    let conn = db.lock()?;
+    let entry_type: Option<String> = conn
+        .query_row(
+            "SELECT entry_type FROM filesystem_entries WHERE id = ?1",
+            params![entry_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| format!("Could not look up the entry: {}", e))?;
+    match entry_type.as_deref() {
+        None => return Err("The selected file was not found in the index.".to_string()),
+        Some("file") => {}
+        Some(_) => return Err("Only files can be added to the study list.".to_string()),
+    }
+    let now = unix_ms();
+    conn.execute(
+        "INSERT INTO study_items (entry_id, status, note, created_at, updated_at)
+         VALUES (?1, ?2, COALESCE(?3, ''), ?4, ?4)
+         ON CONFLICT(entry_id) DO UPDATE SET
+            status = excluded.status,
+            note = COALESCE(?3, study_items.note),
+            updated_at = excluded.updated_at",
+        params![entry_id, status, note, now],
+    )
+    .map_err(|e| format!("Could not save the study item: {}", e))?;
+    let sql = format!("{} WHERE s.entry_id = ?1", STUDY_ITEM_SELECT);
+    conn.query_row(&sql, params![entry_id], map_study_item)
+        .map_err(|e| format!("Could not read back the study item: {}", e))
+}
+
+pub fn remove_study_item_db(db: &Db, entry_id: i64) -> Result<(), String> {
+    let conn = db.lock()?;
+    conn.execute("DELETE FROM study_items WHERE entry_id = ?1", params![entry_id])
+        .map_err(|e| format!("Could not remove the study item: {}", e))?;
     Ok(())
 }
 

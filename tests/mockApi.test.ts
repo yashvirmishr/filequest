@@ -161,3 +161,45 @@ describe("search and file actions", () => {
     await expect(mockApi.get_region(999_999)).rejects.toThrow();
   });
 });
+
+describe("study list", () => {
+  it("adds, updates, orders and removes study items", async () => {
+    await mockApi.clear_index();
+    await mockApi.scan_directory(ROOT);
+    const files = await mockApi.get_directory_tree(null);
+    expect(files.length).toBeGreaterThan(0);
+
+    // Find a real file entry through the mock search.
+    const hits = await mockApi.search_files("syllabus", 5);
+    const target =
+      (hits.find((e) => e.entryType === "file") ?? allEntries.find((e) => e.entryType === "file"))!;
+    const other = allEntries.find((e) => e.entryType === "file" && e.id !== target.id)!;
+
+    expect(await mockApi.list_study_items()).toEqual([]);
+
+    const added = await mockApi.set_study_item(target.id, "todo");
+    expect(added.entryId).toBe(target.id);
+    expect(added.status).toBe("todo");
+    expect(added.note).toBe("");
+
+    const noted = await mockApi.set_study_item(target.id, "doing", "revise chapter 2");
+    expect(noted.status).toBe("doing");
+    expect(noted.note).toBe("revise chapter 2");
+
+    // Status change without a note keeps the existing note.
+    const kept = await mockApi.set_study_item(target.id, "done", null);
+    expect(kept.status).toBe("done");
+    expect(kept.note).toBe("revise chapter 2");
+
+    await mockApi.set_study_item(other.id, "todo");
+    const list = await mockApi.list_study_items();
+    expect(list).toHaveLength(2);
+    expect(list[0].entryId).toBe(other.id); // todo sorts before done
+    expect(list[1].entryId).toBe(target.id);
+
+    await mockApi.remove_study_item(target.id);
+    expect((await mockApi.list_study_items()).map((i) => i.entryId)).toEqual([other.id]);
+
+    await expect(mockApi.set_study_item(999_999, "todo")).rejects.toThrow();
+  });
+});

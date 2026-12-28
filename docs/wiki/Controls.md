@@ -11,6 +11,7 @@
 | `Tab` | Open the search palette (Names / Contents / AI) |
 | `M` | Toggle the campus map |
 | `Esc` | Close the current panel, or open the pause menu |
+| Click the **Study list** HUD chip | Open the Study Desk (study list, topics, recents) |
 
 The highlight and `[E]` prompt over an object appear automatically when you stand within reach.
 

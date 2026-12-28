@@ -18,7 +18,7 @@ use crate::db::Db;
 use crate::models::{
     AiConfig, AiStatus, AssistantAnswer, AssistantMessage, AssistantReply, ContentHit,
     ContentStatus, DocumentInsight, DuplicateGroup, EmbeddingStatus, FileMetadata, FilePreview, FsEntry,
-    PlayerState, RegionDetail, RelatedFile, ScanStatus, ScanSummary, VirtualCollection,
+    PlayerState, RegionDetail, RelatedFile, ScanStatus, ScanSummary, StudyItem, VirtualCollection,
     WorldState,
 };
 use crate::scanner;
@@ -643,4 +643,26 @@ pub fn start_embedding_index(state: State<'_, AppState>) -> Result<(), String> {
 pub fn cancel_embedding_index(state: State<'_, AppState>) -> Result<(), String> {
     state.embedding_cancel.store(true, Ordering::SeqCst);
     Ok(())
+}
+
+// --- v0.3.0 study list (work done on real files) ---
+
+#[tauri::command]
+pub fn list_study_items(state: State<'_, AppState>) -> Result<Vec<StudyItem>, String> {
+    crate::db::list_study_items_db(&state.db)
+}
+
+#[tauri::command]
+pub fn set_study_item(
+    state: State<'_, AppState>,
+    entry_id: i64,
+    status: String,
+    note: Option<String>,
+) -> Result<StudyItem, String> {
+    crate::db::set_study_item_db(&state.db, entry_id, &status, note.as_deref())
+}
+
+#[tauri::command]
+pub fn remove_study_item(state: State<'_, AppState>, entry_id: i64) -> Result<(), String> {
+    crate::db::remove_study_item_db(&state.db, entry_id)
 }

@@ -21,6 +21,8 @@ import type {
   RelatedFile,
   ScanStatus,
   ScanSummary,
+  StudyItem,
+  StudyStatus,
   VirtualCollection,
   WorldState,
 } from "../contracts/types";
@@ -194,6 +196,20 @@ const tauriApi: FileQuestApiFull = {
 
   cancel_embedding_index(): Promise<void> {
     return invoke<void>("cancel_embedding_index");
+  },
+
+  // --- v0.3.0 study list ---
+
+  list_study_items(): Promise<StudyItem[]> {
+    return invoke<StudyItem[]>("list_study_items");
+  },
+
+  set_study_item(entryId: number, status: StudyStatus, note?: string | null): Promise<StudyItem> {
+    return invoke<StudyItem>("set_study_item", { entryId, status, note: note ?? null });
+  },
+
+  remove_study_item(entryId: number): Promise<void> {
+    return invoke<void>("remove_study_item", { entryId });
   },
 };
 

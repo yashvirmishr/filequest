@@ -21,13 +21,13 @@ docs/                   ARCHITECTURE.md, blueprints/reports, wiki source pages
 
 ```bash
 npm run build:vite        # typecheck + production web build
-npm test                  # Vitest (5 suites, 76 tests)
+npm test                  # Vitest (5 suites, 77 tests)
 npm run test:rust         # cargo test in src-tauri
 npm run tauri dev         # run the desktop app
 npm run tauri build       # MSI + NSIS installers
 ```
 
-Rust tests live in `src-tauri/tests/` (`backend_tests.rs`, `v2_tests.rs`) plus module unit tests. They cover scanning a temp fixture directory, DB round-trips, world determinism, path-traversal rejection, search escaping, incremental rescan, extraction/chunking, duplicates, FTS and the AI noop flow. Fixtures create their own temp dirs and never touch user data.
+Rust tests live in `src-tauri/tests/` (`backend_tests.rs`, `v2_tests.rs`) plus module unit tests. They cover scanning a temp fixture directory, DB round-trips, world determinism, path-traversal rejection, search escaping, incremental rescan, extraction/chunking, duplicates, FTS, the AI noop flow and the study list. Fixtures create their own temp dirs and never touch user data.
 
 ## CI (`.github/workflows/ci.yml`)
 

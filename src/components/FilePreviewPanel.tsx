@@ -1,5 +1,13 @@
 import { useEffect, useState, type ReactNode } from "react";
-import type { DocumentInsight, FileMetadata, FilePreview, FsEntry, RelatedFile } from "../contracts/types";
+import type {
+  DocumentInsight,
+  FileMetadata,
+  FilePreview,
+  FsEntry,
+  RelatedFile,
+  StudyItem,
+  StudyStatus,
+} from "../contracts/types";
 import { api } from "../lib/api";
 import {
   displayExtension,
@@ -25,6 +33,7 @@ export function FilePreviewPanel({
   isFavourite = false,
   onToggleFavourite,
   onOpenEntry,
+  onStudyChanged,
 }: {
   entryId: number;
   onClose: () => void;
@@ -34,6 +43,8 @@ export function FilePreviewPanel({
   isFavourite?: boolean;
   onToggleFavourite?: (entry: FsEntry) => void;
   onOpenEntry?: (entryId: number) => void;
+  /** Called after the study list entry for this file changes. */
+  onStudyChanged?: () => void;
 }) {
   const [activeId, setActiveId] = useState(entryId);
   const [localFav, setLocalFav] = useState(false);
@@ -55,10 +66,84 @@ export function FilePreviewPanel({
   const [aiEnabled, setAiEnabled] = useState(false);
   const [summarising, setSummarising] = useState(false);
 
+  // --- Study list state (per file: todo / doing / done + note) ---
+  const [study, setStudy] = useState<StudyItem | null>(null);
+  const [studyNote, setStudyNote] = useState("");
+  const [studyBusy, setStudyBusy] = useState(false);
+
   useEffect(() => {
     setActiveId(entryId);
     setLocalFav(false);
   }, [entryId]);
+
+  // Load the study-list state for the current file.
+  useEffect(() => {
+    let alive = true;
+    setStudy(null);
+    setStudyNote("");
+    api
+      .list_study_items()
+      .then((items) => {
+        if (!alive) return;
+        const mine = items.find((i) => i.entryId === activeId) ?? null;
+        setStudy(mine);
+        setStudyNote(mine?.note ?? "");
+      })
+      .catch(() => {
+        if (alive) setStudy(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [activeId, attempt]);
+
+  const applyStudy = (item: StudyItem | null): void => {
+    setStudy(item);
+    setStudyNote(item?.note ?? "");
+    onStudyChanged?.();
+  };
+
+  const handleStudyStatus = async (status: StudyStatus): Promise<void> => {
+    setStudyBusy(true);
+    try {
+      const draft = studyNote.trim();
+      // Send the note only when it differs, so an untouched note is never clobbered.
+      const item = await api.set_study_item(activeId, status, draft !== (study?.note ?? "") ? draft : null);
+      applyStudy(item);
+      const label = status === "doing" ? "studying" : status;
+      notify("info", `${item.entry.name} is now ${label} on your study list.`);
+    } catch (err) {
+      notify("error", errorMessage(err));
+    } finally {
+      setStudyBusy(false);
+    }
+  };
+
+  const handleStudyRemove = async (): Promise<void> => {
+    setStudyBusy(true);
+    try {
+      await api.remove_study_item(activeId);
+      applyStudy(null);
+      notify("info", "Removed from your study list.");
+    } catch (err) {
+      notify("error", errorMessage(err));
+    } finally {
+      setStudyBusy(false);
+    }
+  };
+
+  const handleStudyNoteBlur = async (): Promise<void> => {
+    if (!study) return;
+    const draft = studyNote.trim();
+    if (draft === study.note) return;
+    try {
+      const item = await api.set_study_item(activeId, study.status, draft);
+      setStudy(item);
+      onStudyChanged?.();
+    } catch (err) {
+      notify("error", errorMessage(err));
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -359,6 +444,76 @@ export function FilePreviewPanel({
               </button>
             )}
           </div>
+
+          {!isFolder && (
+            <div className="border-t-[3px] border-ink/30 pt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-pixel text-[9px] uppercase text-ink">Study list</div>
+                {study && (
+                  <span className="font-pixel text-[8px] uppercase text-ink/65">
+                    {study.status === "doing"
+                      ? "Studying"
+                      : study.status === "todo"
+                        ? "To study"
+                        : "Done"}
+                  </span>
+                )}
+              </div>
+
+              {!study ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    className="px-btn px-btn-sm px-btn-primary"
+                    onClick={() => void handleStudyStatus("todo")}
+                    disabled={studyBusy}
+                  >
+                    Add to study list
+                  </button>
+                  <span className="text-[18px] leading-tight text-ink/70">
+                    Queue this file to revise later — it shows on your Study Desk.
+                  </span>
+                </div>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  <div className="flex flex-wrap gap-2">
+                    {(["todo", "doing", "done"] as StudyStatus[]).map((status) => (
+                      <button
+                        key={status}
+                        type="button"
+                        aria-pressed={study.status === status}
+                        className={`px-btn px-btn-xs ${study.status === status ? "px-btn-primary" : ""}`}
+                        onClick={() => void handleStudyStatus(status)}
+                        disabled={studyBusy}
+                      >
+                        {status === "todo" ? "To study" : status === "doing" ? "Studying" : "Done"}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      className="px-btn px-btn-xs"
+                      onClick={() => void handleStudyRemove()}
+                      disabled={studyBusy}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  <label className="block">
+                    <span className="font-pixel text-[8px] uppercase text-ink/65">Note</span>
+                    <textarea
+                      value={studyNote}
+                      onChange={(e) => setStudyNote(e.target.value)}
+                      onBlur={() => void handleStudyNoteBlur()}
+                      rows={2}
+                      maxLength={500}
+                      placeholder="What do you need from this file?"
+                      className="pixel-input mt-1 resize-y"
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )}
 
           {!isFolder && (
             <div className="border-t-[3px] border-ink/30 pt-3">

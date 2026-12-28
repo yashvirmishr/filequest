@@ -344,6 +344,19 @@ export interface EmbeddingStatus {
   message: string | null;
 }
 
+/** Study list status for one file (v0.3.0 work workflow). */
+export type StudyStatus = "todo" | "doing" | "done";
+
+/** One file on the personal study list, joined with its indexed entry. */
+export interface StudyItem {
+  entryId: number;
+  entry: FsEntry;
+  status: StudyStatus;
+  note: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /** Additive v0.2.0 commands. All existing FileQuestApi methods stay unchanged. */
 export interface FileQuestApiV2 {
   /** Incremental rescan of the current root (add/change/remove detection). */
@@ -374,6 +387,11 @@ export interface FileQuestApiV2 {
   get_embedding_status(): Promise<EmbeddingStatus>;
   start_embedding_index(): Promise<void>;
   cancel_embedding_index(): Promise<void>;
+  /* v0.3.0 study list */
+  list_study_items(): Promise<StudyItem[]>;
+  /** Add a file to the study list or update its status/note (note omitted = keep existing). */
+  set_study_item(entryId: number, status: StudyStatus, note?: string | null): Promise<StudyItem>;
+  remove_study_item(entryId: number): Promise<void>;
 }
 
 export type ScreenId =
