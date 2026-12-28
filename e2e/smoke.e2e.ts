@@ -24,9 +24,12 @@ test("smoke: scan, browse a large folder, study, quiz, and check daily goals", a
   await expect(enterButton).toBeVisible({ timeout: 20_000 });
   await enterButton.click();
 
-  // 2. World HUD is ready and the mock folder has loaded.
+  // 2. World HUD is ready: one Menu button, everything else lives inside it.
+  const menuButton = page.getByRole("button", { name: /^Menu/ });
+  await expect(menuButton).toBeVisible();
+  await menuButton.click();
   await expect(page.getByRole("button", { name: "Files", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Study list: 0\s+all clear/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Noticeboard/ })).toBeVisible();
 
   // 3. Virtualized large folder: only the visible window is rendered.
   await page.getByRole("button", { name: "Files", exact: true }).click();
@@ -75,12 +78,13 @@ test("smoke: scan, browse a large folder, study, quiz, and check daily goals", a
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog", { name: "Search the archive" })).toBeHidden();
 
-  // 5. Daily goals updated from previews (3 files) and searches.
-  await expect(page.getByRole("button", { name: /Study list: 2\s+to go/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Daily goals: 2\/3/ })).toBeVisible();
+  // 5. Daily goals updated from previews (3 files) and searches: open the menu to check.
+  await menuButton.click();
+  await expect(page.getByRole("button", { name: /Study desk · 2 to go/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Noticeboard · 2\/3 goals/ })).toBeVisible();
 
   // 6. Study Desk: flashcards and quiz.
-  await page.getByRole("button", { name: /Study list: 2\s+to go/ }).click();
+  await page.getByRole("button", { name: /Study desk · 2 to go/ }).click();
   const studyDialog = page.getByRole("dialog", { name: "Study desk" });
   await expect(studyDialog).toBeVisible();
 
@@ -113,8 +117,8 @@ test("smoke: scan, browse a large folder, study, quiz, and check daily goals", a
   await expect(studyDialog).toBeHidden();
 
   // 8. Noticeboard shows today's goals and their progress.
-  await expect(page.getByRole("button", { name: /Daily goals: 2\/3/ })).toBeVisible();
-  await page.getByRole("button", { name: /Daily goals: 2\/3/ }).click();
+  await menuButton.click();
+  await page.getByRole("button", { name: /Noticeboard · 2\/3 goals/ }).click();
   const board = page.getByRole("dialog", { name: "Campus noticeboard" });
   await expect(board).toBeVisible();
   await expect(board.getByRole("heading", { name: "Daily goals" })).toBeVisible();
