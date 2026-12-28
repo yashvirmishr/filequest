@@ -3,6 +3,7 @@ import type { ScreenId, WorldState } from "./contracts/types";
 import { GeneratingScreen } from "./components/GeneratingScreen";
 import { ScanningScreen } from "./components/ScanningScreen";
 import { SelectScreen } from "./components/SelectScreen";
+import { SetupScreen } from "./components/SetupScreen";
 import { Sparkles } from "./components/Sparkles";
 import { PixelBook } from "./components/PixelArt";
 import { Toasts, type Notify, type ToastItem } from "./components/Toasts";
@@ -252,8 +253,26 @@ export default function App() {
           onCreate={() => {
             setSelectError(null);
             setScanError(null);
-            setScreen("select");
+            setScreen("setup");
           }}
+        />
+      )}
+
+      {screen === "setup" && (
+        <SetupScreen
+          chosenPath={chosenPath}
+          lastRoot={lastRoot}
+          picking={picking}
+          error={selectError}
+          onChoose={() => void chooseFolder()}
+          onUseLastRoot={() => {
+            if (lastRoot) setChosenPath(lastRoot);
+          }}
+          onScan={() => {
+            if (chosenPath) void startScan(chosenPath);
+          }}
+          onBack={() => setScreen("welcome")}
+          notify={notify}
         />
       )}
 

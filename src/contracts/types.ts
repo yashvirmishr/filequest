@@ -479,6 +479,7 @@ export interface FileQuestApiV2 {
 
 export type ScreenId =
   | "welcome"
+  | "setup"
   | "select"
   | "scanning"
   | "generating"

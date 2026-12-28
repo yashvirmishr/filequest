@@ -17,6 +17,7 @@ import { MapOverlay } from "./MapOverlay";
 import { NoticeboardPanel } from "./NoticeboardPanel";
 import { ModalShell } from "./PanelFrame";
 import { PauseMenu } from "./PauseMenu";
+import { ArchivistTutorial, tutorialSeen } from "./ArchivistTutorial";
 import { QuestMasterDialogue } from "./QuestMasterDialogue";
 import { SearchPalette } from "./SearchPalette";
 import { ThemeBadge } from "./ThemeBadge";
@@ -74,6 +75,7 @@ export function WorldScreen({
   const [studyOpen, setStudyOpen] = useState(0);
   const [foundCount, setFoundCount] = useState(0);
   const { quests, completed: questsDone } = useDailyQuests();
+  const [tutorialOpen, setTutorialOpen] = useState(() => !tutorialSeen());
   const [titleCard, setTitleCard] = useState<{
     id: number;
     name: string;
@@ -1086,6 +1088,7 @@ export function WorldScreen({
             onOpenJournal={() => setOverlay({ kind: "journal" })}
             onOpenStudyDesk={() => setOverlay({ kind: "study_desk" })}
             onOpenNoticeboard={() => setOverlay({ kind: "noticeboard" })}
+            onReplayTutorial={() => setTutorialOpen(true)}
             studyOpen={studyOpen}
             journalFound={foundCount}
             questsDone={questsDone}
@@ -1094,6 +1097,8 @@ export function WorldScreen({
           />
         </ModalShell>
       )}
+
+      {tutorialOpen && <ArchivistTutorial onFinish={() => setTutorialOpen(false)} />}
 
       {overlay?.kind === "questmaster" && (
         <QuestMasterDialogue

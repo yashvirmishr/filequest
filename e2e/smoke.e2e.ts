@@ -15,14 +15,23 @@ test("smoke: scan, browse a large folder, study, quiz, and check daily goals", a
   // 1. Welcome -> choose folder -> scan -> enter world.
   await expect(page.getByRole("button", { name: "Create Your World" })).toBeVisible();
   await page.getByRole("button", { name: "Create Your World" }).click();
-  await expect(page.getByText("Pick a folder to chart")).toBeVisible();
+  // Setup wizard: Gather tools -> AI setup -> Build your village.
+  await expect(page.getByText("Gather your tools")).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Set up the Archivist's mind")).toBeVisible();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await expect(page.getByText("Build your village")).toBeVisible();
   await page.getByRole("button", { name: "Choose your school folder" }).click();
   await expect(page.getByText("C:/School")).toBeVisible();
-  await page.getByRole("button", { name: "Scan this folder" }).click();
+  await page.getByRole("button", { name: "Build the village" }).click();
 
   const enterButton = page.getByRole("button", { name: "Enter the world" });
   await expect(enterButton).toBeVisible({ timeout: 20_000 });
   await enterButton.click();
+
+  // First run: Archivist tutorial appears and can be dismissed.
+  await expect(page.getByRole("dialog", { name: "Archivist tutorial" })).toBeVisible();
+  await page.getByRole("button", { name: "Skip" }).click();
 
   // 2. World HUD is ready: one Menu button, everything else lives inside it.
   const menuButton = page.getByRole("button", { name: /^Menu/ });
