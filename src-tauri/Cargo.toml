@@ -1,6 +1,6 @@
 [package]
 name = "filequest"
-version = "0.2.0"
+version = "0.5.0-dev"
 description = "FileQuest - turn your folders into a world to explore"
 authors = ["FileQuest Team"]
 edition = "2021"

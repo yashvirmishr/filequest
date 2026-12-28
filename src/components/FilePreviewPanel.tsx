@@ -1,14 +1,16 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type {
   DocumentInsight,
   FileMetadata,
   FilePreview,
   FsEntry,
+  KnowledgePiece,
   RelatedFile,
   StudyItem,
   StudyStatus,
 } from "../contracts/types";
 import { api } from "../lib/api";
+import { recordQuestEvent } from "../lib/quests";
 import {
   displayExtension,
   errorMessage,
@@ -34,6 +36,7 @@ export function FilePreviewPanel({
   onToggleFavourite,
   onOpenEntry,
   onStudyChanged,
+  onKnowledgeFound,
 }: {
   entryId: number;
   onClose: () => void;
@@ -45,6 +48,8 @@ export function FilePreviewPanel({
   onOpenEntry?: (entryId: number) => void;
   /** Called after the study list entry for this file changes. */
   onStudyChanged?: () => void;
+  /** Called when opening the note gave a new knowledge piece. */
+  onKnowledgeFound?: () => void;
 }) {
   const [activeId, setActiveId] = useState(entryId);
   const [localFav, setLocalFav] = useState(false);
@@ -71,6 +76,13 @@ export function FilePreviewPanel({
   const [studyNote, setStudyNote] = useState("");
   const [studyBusy, setStudyBusy] = useState(false);
 
+  // --- Knowledge piece found by opening this note (v0.4.0) ---
+  const [knowledge, setKnowledge] = useState<KnowledgePiece | null>(null);
+  const onKnowledgeFoundRef = useRef(onKnowledgeFound);
+  useEffect(() => {
+    onKnowledgeFoundRef.current = onKnowledgeFound;
+  }, [onKnowledgeFound]);
+
   useEffect(() => {
     setActiveId(entryId);
     setLocalFav(false);
@@ -81,6 +93,7 @@ export function FilePreviewPanel({
     let alive = true;
     setStudy(null);
     setStudyNote("");
+    setKnowledge(null);
     api
       .list_study_items()
       .then((items) => {
@@ -110,6 +123,9 @@ export function FilePreviewPanel({
       // Send the note only when it differs, so an untouched note is never clobbered.
       const item = await api.set_study_item(activeId, status, draft !== (study?.note ?? "") ? draft : null);
       applyStudy(item);
+      if (status === "done") {
+        recordQuestEvent({ type: "study_done", entryId: activeId });
+      }
       const label = status === "doing" ? "studying" : status;
       notify("info", `${item.entry.name} is now ${label} on your study list.`);
     } catch (err) {
@@ -173,7 +189,25 @@ export function FilePreviewPanel({
     api
       .get_file_preview(activeId)
       .then((p) => {
-        if (alive) setPreview(p);
+        if (!alive) return;
+        setPreview(p);
+        if (p.kind !== "error") {
+          recordQuestEvent({ type: "review_file", entryId: activeId });
+          // Opening a note gives one knowledge piece the first time only.
+          void api
+            .mark_file_found(activeId)
+            .then((result) => {
+              if (!alive) return;
+              setKnowledge(result.piece);
+              if (result.isNew) {
+                notify("success", `Knowledge found: ${result.piece.text}`);
+                onKnowledgeFoundRef.current?.();
+              }
+            })
+            .catch(() => {
+              /* the knowledge loop is optional; the preview still works */
+            });
+        }
       })
       .catch((err) => {
         if (alive) {
@@ -361,6 +395,17 @@ export function FilePreviewPanel({
                 Preview
               </div>
               <PreviewBody preview={preview} loading={previewLoading} />
+            </div>
+          )}
+
+          {!isFolder && knowledge && (
+            <div className="border-[3px] border-moss bg-moss/10 px-3 py-2">
+              <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/75">
+                Knowledge piece · {knowledge.topic}
+              </div>
+              <div className="mt-1 break-words text-[21px] leading-tight text-ink">
+                {knowledge.text}
+              </div>
             </div>
           )}
 

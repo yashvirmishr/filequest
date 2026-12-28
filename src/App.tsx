@@ -18,8 +18,6 @@ export default function App() {
 
   const [world, setWorld] = useState<WorldState | null>(null);
   const [persistedWorld, setPersistedWorld] = useState<WorldState | null>(null);
-  const [worldRev, setWorldRev] = useState(0);
-  const [resumeRegionId, setResumeRegionId] = useState<number | null>(null);
   const [lastRoot, setLastRoot] = useState<string | null>(null);
 
   const [chosenPath, setChosenPath] = useState<string | null>(null);
@@ -32,8 +30,6 @@ export default function App() {
   const scanRunRef = useRef(0);
   const autoSyncRef = useRef(false);
   const lastAutoSyncRef = useRef(0);
-  const currentRegionRef = useRef<number | null>(null);
-  const panelOpenRef = useRef(false);
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -118,8 +114,6 @@ export default function App() {
           notify("error", msg);
           return;
         }
-        // A new folder starts fresh: do not resume a region from the old world.
-        setResumeRegionId(null);
         setWorld(ws);
         setPersistedWorld(ws);
         setLastRoot(path);
@@ -153,20 +147,9 @@ export default function App() {
     if (ws) {
       setWorld(ws);
       setPersistedWorld(ws);
-      setWorldRev((v) => v + 1);
     }
     return summary;
   }, []);
-
-  // World screen tells us where the player is and if a panel is open, so a
-  // rebuild can return to the same region and never interrupts a panel.
-  const handleSessionChange = useCallback(
-    (session: { regionId: number; panelOpen: boolean }) => {
-      currentRegionRef.current = session.regionId;
-      panelOpenRef.current = session.panelOpen;
-    },
-    [],
-  );
 
   const clearIndex = useCallback(async () => {
     const previousRoot = lastRoot ?? chosenPath ?? null;
@@ -178,7 +161,6 @@ export default function App() {
       throw err;
     }
     const retainedRoot = (await api.get_last_root().catch(() => null)) ?? previousRoot;
-    setResumeRegionId(null);
     setWorld(null);
     setPersistedWorld(null);
     // Keep the last folder around so "Change folder" lands on Select prefilled.
@@ -191,15 +173,13 @@ export default function App() {
   }, [chosenPath, lastRoot, notify]);
 
   // Automatic change detection: quietly rescan when the window is focused again
-  // (or every two minutes) and refresh the world only when files changed.
+  // (or every two minutes) and refresh the world in place only when files changed.
   useEffect(() => {
     if (screen !== "world" || !world) return;
     const MIN_INTERVAL_MS = 30_000;
 
     const runAutoSync = async () => {
       if (autoSyncRef.current || document.visibilityState === "hidden") return;
-      // Do not rebuild the world under an open panel or sub-panel.
-      if (panelOpenRef.current) return;
       const now = Date.now();
       if (now - lastAutoSyncRef.current < MIN_INTERVAL_MS) return;
       lastAutoSyncRef.current = now;
@@ -211,11 +191,9 @@ export default function App() {
         if (changed === 0) return;
         const ws = await api.get_world_state();
         if (!ws) return;
-        // Remember the region before the rebuild so the player stays there.
-        setResumeRegionId(currentRegionRef.current);
+        // WorldScreen refreshes its current map in place; the player stays put.
         setWorld(ws);
         setPersistedWorld(ws);
-        setWorldRev((v) => v + 1);
         notify(
           "info",
           `Synced changes: ${summary.added ?? 0} added, ${summary.updated ?? 0} changed, ${summary.removed ?? 0} removed.`,
@@ -314,13 +292,11 @@ export default function App() {
 
       {screen === "world" && world && (
         <WorldScreen
-          key={`${world.rootPath}:${world.seed}:${worldRev}`}
+          key={`${world.rootPath}:${world.seed}`}
           world={world}
           onClearIndex={clearIndex}
           onRescan={rescanWorld}
           notify={notify}
-          initialRegionId={resumeRegionId}
-          onSessionChange={handleSessionChange}
         />
       )}
 

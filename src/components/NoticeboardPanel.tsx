@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { DuplicateGroup, FsEntry, VirtualCollection, WorldState } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage, formatDate } from "../lib/format";
+import { useDailyQuests } from "../lib/useDailyQuests";
 import { EntryKindBadge } from "./KindBadge";
 import { PanelFrame } from "./PanelFrame";
 import { type Notify } from "./Toasts";
@@ -75,6 +76,7 @@ export function NoticeboardPanel({
   const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
   const [duplicatesLoading, setDuplicatesLoading] = useState(true);
   const [duplicatesError, setDuplicatesError] = useState<string | null>(null);
+  const { quests, completed } = useDailyQuests();
 
   useEffect(() => {
     let alive = true;
@@ -137,6 +139,47 @@ export function NoticeboardPanel({
             pinned here are the files sitting at the top of your folder. Step into a
             building to explore its region, or use the terminal to search everything.
           </p>
+        </div>
+
+        <div>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <span className="kind-badge" style={{ background: "#c65b6e", color: "#f4e4c1" }}>
+              GOAL
+            </span>
+            <h3 className="font-pixel text-[10px] uppercase text-ink">Daily goals</h3>
+            <span className="ml-auto text-[17px] text-ink/65">
+              {completed} of {quests.length} done today · resets each morning
+            </span>
+          </div>
+          <div className="space-y-1.5">
+            {quests.map((quest) => (
+              <div
+                key={quest.id}
+                className="flex items-center gap-2.5 border-[3px] border-transparent bg-ink/[0.04] px-2.5 py-2"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`shrink-0 font-pixel text-[10px] ${
+                    quest.done ? "text-moss" : "text-ink/45"
+                  }`}
+                >
+                  {quest.done ? "✓" : "○"}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-pixel text-[10px] leading-relaxed text-ink">
+                    {quest.title}
+                  </div>
+                  <div className="truncate text-[18px] leading-tight text-ink/75">
+                    {quest.description}
+                  </div>
+                </div>
+                <span className="shrink-0 font-pixel text-[8px] uppercase text-ink/75">
+                  {quest.progress}/{quest.target}
+                  {quest.done ? " · Done" : ""}
+                </span>
+              </div>
+            ))}
+          </div>
         </div>
 
         {favourites.length > 0 && (

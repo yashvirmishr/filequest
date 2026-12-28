@@ -18,11 +18,14 @@ export function VirtualCollectionPanel({
   onClose,
   notify,
   onOpened,
+  onKnowledgeFound,
 }: {
   collectionId?: number | null;
   onClose: () => void;
   notify: Notify;
   onOpened?: (entry: FsEntry) => void;
+  /** Called when opening a preview gave a new knowledge piece. */
+  onKnowledgeFound?: () => void;
 }) {
   const [collections, setCollections] = useState<VirtualCollection[]>([]);
   const [entries, setEntries] = useState<FsEntry[]>([]);
@@ -183,6 +186,7 @@ export function VirtualCollectionPanel({
             onClose={() => setSelected(null)}
             notify={notify}
             onOpened={onOpened}
+            onKnowledgeFound={onKnowledgeFound}
           />
         </ModalShell>
       )}

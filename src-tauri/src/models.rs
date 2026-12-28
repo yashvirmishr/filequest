@@ -392,3 +392,78 @@ pub struct StudyItem {
     pub created_at: i64,
     pub updated_at: i64,
 }
+
+/* ------------------------------------------------------------------ */
+/* v0.4.0 knowledge loop: one found piece per opened note              */
+/* ------------------------------------------------------------------ */
+
+/// One knowledge piece a student found by opening a note.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgePiece {
+    pub entry_id: i64,
+    pub entry: FsEntry,
+    pub topic: String,
+    pub text: String,
+    /// "key_point" | "topic" | "subject" | "opened"
+    pub kind: String,
+    pub found_at: i64,
+}
+
+/// One topic section in the Knowledge Journal.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalTopic {
+    pub title: String,
+    pub total: u32,
+    pub found: u32,
+    pub pieces: Vec<KnowledgePiece>,
+}
+
+/// Everything the student has found, grouped by topic.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeJournal {
+    pub topics: Vec<JournalTopic>,
+    pub total_found: u32,
+}
+
+/// Found / total counts for one topic (used by future topic displays).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TopicProgress {
+    pub title: String,
+    pub total: u32,
+    pub found: u32,
+}
+
+/// Reply from `mark_file_found`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MarkFileFoundResult {
+    pub is_new: bool,
+    pub piece: KnowledgePiece,
+    pub topic: String,
+    pub topic_found: u32,
+    pub topic_total: u32,
+}
+
+/// One topic slot on a building's in-world knowledge display.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeSlot {
+    pub title: String,
+    pub found: u32,
+    pub total: u32,
+    /// True when at least one piece for this topic is found.
+    pub lit: bool,
+}
+
+/// Topic slots shown on the knowledge_display object of one building.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct KnowledgeDisplay {
+    pub region_id: i64,
+    pub region_name: String,
+    pub slots: Vec<KnowledgeSlot>,
+}

@@ -173,11 +173,8 @@ impl Db {
             // perfectly healthy index.
             Err(e) if path.exists() && is_corruption_error(&e) => {
                 let stamp = unix_ms();
-                let corrupt = PathBuf::from(format!(
-                    "{}.corrupt-{}",
-                    path.to_string_lossy(),
-                    stamp
-                ));
+                let corrupt =
+                    PathBuf::from(format!("{}.corrupt-{}", path.to_string_lossy(), stamp));
                 let _ = fs::rename(&path, &corrupt);
                 let _ = fs::remove_file(format!("{}-wal", path.to_string_lossy()));
                 let _ = fs::remove_file(format!("{}-shm", path.to_string_lossy()));
@@ -485,6 +482,18 @@ CREATE TABLE IF NOT EXISTS study_items (
 CREATE INDEX IF NOT EXISTS idx_study_items_status ON study_items(status);
 "#;
 
+/// v0.4.0 knowledge loop: one found knowledge piece per opened note.
+const SCHEMA_V5: &str = r#"
+CREATE TABLE IF NOT EXISTS knowledge_pieces (
+    entry_id INTEGER PRIMARY KEY REFERENCES filesystem_entries(id) ON DELETE CASCADE,
+    topic TEXT NOT NULL,
+    text TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    found_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_knowledge_pieces_topic ON knowledge_pieces(topic);
+"#;
+
 /// Public wrapper so background jobs can migrate a connection they opened themselves.
 pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
     migrate(conn)
@@ -518,6 +527,12 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         conn.pragma_update(None, "user_version", 4)
             .map_err(|e| format!("Could not record schema version: {}", e))?;
     }
+    if version < 5 {
+        conn.execute_batch(SCHEMA_V5)
+            .map_err(|e| format!("Could not create v5 schema: {}", e))?;
+        conn.pragma_update(None, "user_version", 5)
+            .map_err(|e| format!("Could not record schema version: {}", e))?;
+    }
     Ok(())
 }
 
@@ -542,6 +557,7 @@ pub fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {
 pub fn clear_all_conn(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "DELETE FROM study_items;
+         DELETE FROM knowledge_pieces;
          DELETE FROM world_objects;
          DELETE FROM world_maps;
          DELETE FROM world_regions;
@@ -593,7 +609,15 @@ pub fn update_entry_conn(
          SET name = ?2, absolute_path = ?3, extension = ?4, file_size = ?5,
              modified_at = ?6, last_scanned_at = ?7
          WHERE id = ?1",
-        params![id, name, absolute_path, extension, file_size, modified_at, last_scanned_at],
+        params![
+            id,
+            name,
+            absolute_path,
+            extension,
+            file_size,
+            modified_at,
+            last_scanned_at
+        ],
     )
     .map_err(|e| format!("Could not update entry: {}", e))?;
     Ok(())
@@ -1084,16 +1108,10 @@ pub fn get_player_state_db(db: &Db) -> Result<crate::models::PlayerState, String
 }
 
 /// Persist the player state into app_state.
-pub fn save_player_state_db(
-    db: &Db,
-    player: &crate::models::PlayerState,
-) -> Result<(), String> {
+pub fn save_player_state_db(db: &Db, player: &crate::models::PlayerState) -> Result<(), String> {
     db.set_state(
         "player_region",
-        &player
-            .region_id
-            .map(|v| v.to_string())
-            .unwrap_or_default(),
+        &player.region_id.map(|v| v.to_string()).unwrap_or_default(),
     )?;
     db.set_state(
         "player_x",
@@ -1111,7 +1129,8 @@ pub fn save_player_state_db(
 
 /// Study list rows joined with their filesystem entry, ordered so active work
 /// (doing, then todo) is on top and completed items sink to the bottom.
-const STUDY_ITEM_SELECT: &str = "SELECT e.id, e.parent_id, e.name, e.relative_path, e.absolute_path,
+const STUDY_ITEM_SELECT: &str =
+    "SELECT e.id, e.parent_id, e.name, e.relative_path, e.absolute_path,
         e.extension, e.entry_type, e.file_size, e.modified_at,
         s.status, s.note, s.created_at, s.updated_at
    FROM study_items s
@@ -1203,8 +1222,11 @@ pub fn set_study_item_db(
 
 pub fn remove_study_item_db(db: &Db, entry_id: i64) -> Result<(), String> {
     let conn = db.lock()?;
-    conn.execute("DELETE FROM study_items WHERE entry_id = ?1", params![entry_id])
-        .map_err(|e| format!("Could not remove the study item: {}", e))?;
+    conn.execute(
+        "DELETE FROM study_items WHERE entry_id = ?1",
+        params![entry_id],
+    )
+    .map_err(|e| format!("Could not remove the study item: {}", e))?;
     Ok(())
 }
 

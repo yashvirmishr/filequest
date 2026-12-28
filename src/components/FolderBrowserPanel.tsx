@@ -13,6 +13,9 @@ import { FilePreviewPanel } from "./FilePreviewPanel";
 import { EntryKindBadge } from "./KindBadge";
 import { ModalShell, PanelFrame } from "./PanelFrame";
 import { ErrorBanner, LoadingRow, type Notify } from "./Toasts";
+import { VirtualList } from "./VirtualList";
+
+const ROW_HEIGHT = 68;
 
 interface Crumb {
   id: number | null;
@@ -37,6 +40,7 @@ export function FolderBrowserPanel({
   recents = [],
   favourites = [],
   onToggleFavourite,
+  onKnowledgeFound,
 }: {
   rootName: string;
   startFolderId: number | null;
@@ -47,6 +51,8 @@ export function FolderBrowserPanel({
   recents?: FsEntry[];
   favourites?: FsEntry[];
   onToggleFavourite?: (entry: FsEntry) => void;
+  /** Called when opening a preview gave a new knowledge piece. */
+  onKnowledgeFound?: () => void;
 }) {
   const [trail, setTrail] = useState<Crumb[]>(() => {
     const crumbs: Crumb[] = [{ id: null, name: rootName }];
@@ -315,42 +321,49 @@ export function FolderBrowserPanel({
           )}
 
           {!loading && !error && visibleEntries.length > 0 && (
-            <div className="pixel-scroll max-h-[44vh] space-y-1.5 overflow-y-auto pr-1">
-              {visibleEntries.map((entry) => {
+            <VirtualList
+              ariaLabel="Folder contents"
+              className="max-h-[44vh]"
+              items={visibleEntries}
+              rowHeight={ROW_HEIGHT}
+              resetKey={`${current.id}:${kindFilter}:${sortBy}:${sortAsc}`}
+              getKey={(entry) => entry.id}
+              renderItem={(entry) => {
                 const isFolder = entry.entryType === "folder";
                 return (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    className={`flex w-full cursor-pointer items-center gap-2.5 border-[3px] px-2.5 py-2 text-left ${
-                      selected?.id === entry.id
-                        ? "border-ink bg-amber/35"
-                        : "border-transparent bg-ink/[0.04] hover:border-ink/25 hover:bg-amber/15"
-                    }`}
-                    onClick={() => {
-                      if (isFolder) enterFolder(entry);
-                      else setSelected(entry);
-                    }}
-                  >
-                    <EntryKindBadge entry={entry} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-pixel text-[10px] leading-relaxed text-ink">
-                        {entry.name}
+                  <div className="h-full pb-1.5">
+                    <button
+                      type="button"
+                      className={`flex h-full w-full cursor-pointer items-center gap-2.5 overflow-hidden border-[3px] px-2.5 py-2 text-left ${
+                        selected?.id === entry.id
+                          ? "border-ink bg-amber/35"
+                          : "border-transparent bg-ink/[0.04] hover:border-ink/25 hover:bg-amber/15"
+                      }`}
+                      onClick={() => {
+                        if (isFolder) enterFolder(entry);
+                        else setSelected(entry);
+                      }}
+                    >
+                      <EntryKindBadge entry={entry} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-pixel text-[10px] leading-relaxed text-ink">
+                          {entry.name}
+                        </span>
+                        <span className="block truncate text-[18px] leading-tight text-ink/75">
+                          {isFolder ? "Folder" : formatBytes(entry.fileSize)}
+                          {!isFolder && entry.modifiedAt != null
+                            ? ` · ${formatDate(entry.modifiedAt)}`
+                            : ""}
+                        </span>
                       </span>
-                      <span className="block truncate text-[18px] leading-tight text-ink/75">
-                        {isFolder ? "Folder" : formatBytes(entry.fileSize)}
-                        {!isFolder && entry.modifiedAt != null
-                          ? ` · ${formatDate(entry.modifiedAt)}`
-                          : ""}
+                      <span className="shrink-0 font-pixel text-[8px] uppercase text-ink/75">
+                        {isFolder ? "Enter →" : "Preview"}
                       </span>
-                    </span>
-                    <span className="shrink-0 font-pixel text-[8px] uppercase text-ink/75">
-                      {isFolder ? "Enter →" : "Preview"}
-                    </span>
-                  </button>
+                    </button>
+                  </div>
                 );
-              })}
-            </div>
+              }}
+            />
           )}
         </div>
       </PanelFrame>
@@ -369,6 +382,7 @@ export function FolderBrowserPanel({
             onOpened={onOpened}
             isFavourite={favourites.some((f) => f.id === selected.id)}
             onToggleFavourite={onToggleFavourite}
+            onKnowledgeFound={onKnowledgeFound}
           />
         </ModalShell>
       )}

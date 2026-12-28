@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use filequest_lib::commands::{is_path_inside_root, classify_kind};
+use filequest_lib::commands::{classify_kind, is_path_inside_root};
 use filequest_lib::db::Db;
 use filequest_lib::models::{ScanState, ScanStatus};
 use filequest_lib::scanner;
@@ -75,7 +75,10 @@ fn scanner_indexes_fixture_tree() {
     let db = Db::open(db_dir.path().join("scan.db")).unwrap();
 
     let outcome = run_scan(&db, fixture.path());
-    assert_eq!(outcome.summary.root_name, fixture.path().file_name().unwrap().to_string_lossy());
+    assert_eq!(
+        outcome.summary.root_name,
+        fixture.path().file_name().unwrap().to_string_lossy()
+    );
     // 4 folders (root, Math, Math/IA, Science) and 5 files.
     assert_eq!(outcome.summary.folders, 4);
     assert_eq!(outcome.summary.files, 5);
@@ -108,14 +111,13 @@ fn scanner_indexes_fixture_tree() {
 
     // Recursive file listing under Math capped correctly.
     let math_files = db.get_files_under(math.id, 500).unwrap();
-    let rels: Vec<&str> = math_files.iter().map(|f| f.relative_path.as_str()).collect();
+    let rels: Vec<&str> = math_files
+        .iter()
+        .map(|f| f.relative_path.as_str())
+        .collect();
     assert_eq!(
         rels,
-        vec![
-            "Math/calculus.pdf",
-            "Math/IA/essay.txt",
-            "Math/IA/notes.md"
-        ]
+        vec!["Math/calculus.pdf", "Math/IA/essay.txt", "Math/IA/notes.md"]
     );
 
     // Empty query returns nothing; non-empty finds files/folders.
@@ -129,7 +131,10 @@ fn db_round_trip() {
     let db_dir = TempDir::new("db_roundtrip");
     let db = Db::open(db_dir.path().join("nested").join("round.db")).unwrap();
     db.set_state("root_path", "/tmp/School").unwrap();
-    assert_eq!(db.get_state("root_path").unwrap().as_deref(), Some("/tmp/School"));
+    assert_eq!(
+        db.get_state("root_path").unwrap().as_deref(),
+        Some("/tmp/School")
+    );
 
     let fixture = make_fixture();
     let outcome = run_scan(&db, fixture.path());
@@ -195,8 +200,8 @@ fn worldgen_is_deterministic_and_links_real_entries() {
         let outcome = run_scan(&db, fixture.path());
         let root_path = outcome.summary.root_path.clone();
         let root_name = outcome.summary.root_name.clone();
-        let regions = world::generate_world(&db, &root_path, &root_name, outcome.root_entry_id)
-            .unwrap();
+        let regions =
+            world::generate_world(&db, &root_path, &root_name, outcome.root_entry_id).unwrap();
         assert_eq!(regions, 2); // Math and Science
         let state = world::load_world_state(&db).unwrap().unwrap();
         (db, state, db_dir)
@@ -207,7 +212,10 @@ fn worldgen_is_deterministic_and_links_real_entries() {
 
     // Same root path -> identical tiles, object coordinates and seeds.
     assert_eq!(state_a.seed, state_b.seed);
-    assert_eq!(state_a.overworld.map.tile_data, state_b.overworld.map.tile_data);
+    assert_eq!(
+        state_a.overworld.map.tile_data,
+        state_b.overworld.map.tile_data
+    );
     assert_eq!(state_a.overworld.map.width, 40);
     assert_eq!(state_a.overworld.map.height, 28);
     let coords = |state: &filequest_lib::models::WorldState| -> Vec<(String, i32, i32)> {
@@ -246,7 +254,11 @@ fn worldgen_is_deterministic_and_links_real_entries() {
     // Overworld fixtures exist.
     for kind in ["noticeboard", "computer", "fountain", "sign"] {
         assert!(
-            state_a.overworld.objects.iter().any(|o| o.object_type == kind),
+            state_a
+                .overworld
+                .objects
+                .iter()
+                .any(|o| o.object_type == kind),
             "missing overworld object: {}",
             kind
         );
@@ -293,7 +305,11 @@ fn worldgen_is_deterministic_and_links_real_entries() {
             // Books sit on walkable tiles.
             let tile = detail.map.tile_data
                 [(book.position_y * detail.map.width + book.position_x) as usize];
-            assert!(tile != 4 && tile != 8 && tile != 9 && tile != 12, "book on blocked tile {}", tile);
+            assert!(
+                tile != 4 && tile != 8 && tile != 9 && tile != 12,
+                "book on blocked tile {}",
+                tile
+            );
         }
         // Interior determinism.
         let other_region = state_b
@@ -382,7 +398,13 @@ fn rescan_same_db_is_deterministic() {
             let coords: Vec<(String, i32, i32)> = detail
                 .objects
                 .iter()
-                .map(|o| (format!("{:?}:{}", o.object_type, o.name), o.position_x, o.position_y))
+                .map(|o| {
+                    (
+                        format!("{:?}:{}", o.object_type, o.name),
+                        o.position_x,
+                        o.position_y,
+                    )
+                })
                 .collect();
             regions.push((region.name.clone(), detail.map.tile_data, coords));
         }
@@ -391,7 +413,13 @@ fn rescan_same_db_is_deterministic() {
             .overworld
             .objects
             .iter()
-            .map(|o| (format!("{:?}:{}", o.object_type, o.name), o.position_x, o.position_y))
+            .map(|o| {
+                (
+                    format!("{:?}:{}", o.object_type, o.name),
+                    o.position_x,
+                    o.position_y,
+                )
+            })
             .collect();
         (state.overworld.map.tile_data.clone(), ow_coords, regions)
     };
@@ -550,8 +578,252 @@ fn incremental_rescan_picks_up_added_changed_and_removed() {
     let third = scanner::perform_incremental_scan(&db, &status, &cancel).unwrap();
     assert_eq!((third.added, third.updated, third.removed), (0, 0, 0));
     assert_eq!(third.regions, 2);
-    assert_eq!(db.search("calculus", 10).unwrap().remove(0).id, calc_stable.id);
-    assert_eq!(world::load_world_state(&db).unwrap().unwrap().root_entry_id, state_before.root_entry_id);
+    assert_eq!(
+        db.search("calculus", 10).unwrap().remove(0).id,
+        calc_stable.id
+    );
+    assert_eq!(
+        world::load_world_state(&db).unwrap().unwrap().root_entry_id,
+        state_before.root_entry_id
+    );
+}
+
+#[test]
+fn layout_upgrade_keeps_region_ids_and_saved_player_region() {
+    // A dominant top-level folder with several subject folders becomes one
+    // region per subject in the current layout. Older worlds used the
+    // top-level folders themselves, so the one-time upgrade must move the old
+    // region ids onto the new regions instead of dropping them.
+    let root = TempDir::new("upgrade_fixture");
+    let p = root.path();
+    for subject in ["Math", "Physics", "Chemistry"] {
+        fs::create_dir_all(p.join("Textbooks").join(subject)).unwrap();
+        for i in 0..3 {
+            fs::write(
+                p.join("Textbooks")
+                    .join(subject)
+                    .join(format!("note_{}.txt", i)),
+                format!("{} notes {}", subject, i),
+            )
+            .unwrap();
+        }
+    }
+    fs::create_dir_all(p.join("Notes")).unwrap();
+    fs::write(p.join("Notes").join("readme.md"), "general notes").unwrap();
+
+    let db_dir = TempDir::new("db_upgrade");
+    let db = Db::open(db_dir.path().join("upgrade.db")).unwrap();
+    let status = Arc::new(Mutex::new(ScanStatus::default()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let root_str = p.to_string_lossy().to_string();
+    scanner::perform_scan(&db, &root_str, &status, &cancel).unwrap();
+
+    let modern = world::load_world_state(&db).unwrap().unwrap();
+    assert_eq!(modern.regions.len(), 3, "subject regions");
+    let textbooks = db
+        .search("Textbooks", 10)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.entry_type == "folder")
+        .unwrap();
+    let notes = db
+        .search("Notes", 10)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.entry_type == "folder")
+        .unwrap();
+
+    // Rewrite the world to look like it was built by the old layout: one
+    // region per top-level folder, with older ids.
+    db.with_connection_mut(|conn| {
+        conn.execute_batch(
+            "DELETE FROM world_objects; DELETE FROM world_maps; DELETE FROM world_regions;",
+        )
+        .map_err(|e| e.to_string())?;
+        let overworld_id = filequest_lib::db::insert_region_with_id_conn(
+            conn,
+            900,
+            "Root Campus",
+            None,
+            "overworld",
+            "desc",
+            true,
+            0,
+        )?;
+        filequest_lib::db::insert_map_conn(conn, overworld_id, 40, 28, &vec![0u8; 40 * 28], 1)?;
+        for (id, name, entry_id, theme) in [
+            (901, "Textbooks Archive", textbooks.id, "archive"),
+            (902, "Notes Garden", notes.id, "garden"),
+        ] {
+            filequest_lib::db::insert_region_with_id_conn(
+                conn,
+                id,
+                name,
+                Some(entry_id),
+                theme,
+                "desc",
+                false,
+                0,
+            )?;
+            filequest_lib::db::insert_map_conn(conn, id, 28, 20, &vec![0u8; 28 * 20], 1)?;
+        }
+        filequest_lib::db::set_state_conn(conn, "world_layout_version", "1")?;
+        Ok(())
+    })
+    .unwrap();
+    let saved = filequest_lib::models::PlayerState {
+        region_id: Some(901),
+        tile_x: Some(5),
+        tile_y: Some(6),
+        discovered_region_ids: vec![900, 901, 902],
+    };
+    filequest_lib::db::save_player_state_db(&db, &saved).unwrap();
+
+    // Loading the world runs the one-time layout upgrade.
+    let upgraded = world::load_world_state(&db).unwrap().unwrap();
+    assert_eq!(
+        db.get_state("world_layout_version").unwrap().as_deref(),
+        Some("3")
+    );
+    assert_eq!(upgraded.overworld.region.id, 900, "overworld id kept");
+    assert_eq!(upgraded.regions.len(), 3, "subject regions after upgrade");
+    assert!(upgraded
+        .regions
+        .iter()
+        .all(|r| r.name != "Textbooks Archive"));
+    let ids: std::collections::HashSet<i64> = upgraded.regions.iter().map(|r| r.id).collect();
+    assert!(ids.contains(&901), "old Textbooks id kept: {:?}", ids);
+    assert!(ids.contains(&902), "old Notes id kept: {:?}", ids);
+    let player = filequest_lib::db::get_player_state_db(&db).unwrap();
+    assert_eq!(player.region_id, Some(901), "saved region kept");
+    assert!(ids.contains(&901));
+    assert!(player
+        .discovered_region_ids
+        .iter()
+        .all(|id| *id == 900 || ids.contains(id)));
+
+    // Running the upgrade again keeps the same region ids and saved region.
+    db.set_state("world_layout_version", "1").unwrap();
+    let again = world::load_world_state(&db).unwrap().unwrap();
+    let again_ids: std::collections::HashSet<i64> = again.regions.iter().map(|r| r.id).collect();
+    assert_eq!(ids, again_ids);
+    assert_eq!(
+        filequest_lib::db::get_player_state_db(&db)
+            .unwrap()
+            .region_id,
+        Some(901)
+    );
+}
+
+#[test]
+fn incremental_cleanup_drops_noise_entries_and_keeps_player_state() {
+    // The boot cleanup (one-time removal of old noise entries) must run as an
+    // incremental refresh: entry ids, region ids and the saved player region
+    // stay intact while the noise rows are removed.
+    let root = TempDir::new("cleanup_fixture");
+    let p = root.path();
+    fs::create_dir_all(p.join("Notes").join("node_modules").join("pkg")).unwrap();
+    fs::write(p.join("Notes").join("a.md"), "real note").unwrap();
+    fs::write(
+        p.join("Notes")
+            .join("node_modules")
+            .join("pkg")
+            .join("index.js"),
+        "noise",
+    )
+    .unwrap();
+
+    let db_dir = TempDir::new("db_cleanup");
+    let db = Db::open(db_dir.path().join("cleanup.db")).unwrap();
+    let root_str = p.to_string_lossy().to_string();
+    let root_name = scanner::root_display_name(p);
+
+    // Simulate an index built before noise folders were skipped: the noise
+    // entries still exist in filesystem_entries.
+    let root_entry_id = db
+        .with_connection_mut(|conn| {
+            let now = filequest_lib::db::unix_ms();
+            let insert = |conn: &rusqlite::Connection,
+                          parent: Option<i64>,
+                          name: &str,
+                          rel: &str,
+                          kind: &str|
+             -> Result<i64, String> {
+                conn.execute(
+                    "INSERT INTO filesystem_entries
+                        (parent_id, name, relative_path, absolute_path, extension, entry_type,
+                         file_size, modified_at, last_scanned_at)
+                     VALUES (?1, ?2, ?3, ?4, NULL, ?5, NULL, NULL, ?6)",
+                    rusqlite::params![parent, name, rel, p.join(rel).to_string_lossy(), kind, now],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(conn.last_insert_rowid())
+            };
+            let root_id = insert(conn, None, &root_name, "", "folder")?;
+            let notes_id = insert(conn, Some(root_id), "Notes", "Notes", "folder")?;
+            insert(conn, Some(notes_id), "a.md", "Notes/a.md", "file")?;
+            let nm_id = insert(
+                conn,
+                Some(notes_id),
+                "node_modules",
+                "Notes/node_modules",
+                "folder",
+            )?;
+            let pkg_id = insert(conn, Some(nm_id), "pkg", "Notes/node_modules/pkg", "folder")?;
+            insert(
+                conn,
+                Some(pkg_id),
+                "index.js",
+                "Notes/node_modules/pkg/index.js",
+                "file",
+            )?;
+            filequest_lib::db::set_state_conn(conn, "root_path", &root_str)?;
+            filequest_lib::db::set_state_conn(conn, "root_entry_id", &root_id.to_string())?;
+            Ok(root_id)
+        })
+        .unwrap();
+
+    world::generate_world(&db, &root_str, &root_name, root_entry_id).unwrap();
+    let before = world::load_world_state(&db).unwrap().unwrap();
+    let notes_before = before
+        .regions
+        .iter()
+        .find(|r| r.name.starts_with("Notes"))
+        .cloned()
+        .expect("Notes region");
+    let saved = filequest_lib::models::PlayerState {
+        region_id: Some(notes_before.id),
+        tile_x: Some(4),
+        tile_y: Some(5),
+        discovered_region_ids: vec![before.overworld.region.id, notes_before.id],
+    };
+    filequest_lib::db::save_player_state_db(&db, &saved).unwrap();
+    let note_entry = db.search("a.md", 10).unwrap().remove(0);
+
+    let status = Arc::new(Mutex::new(ScanStatus::default()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let summary = scanner::perform_incremental_scan(&db, &status, &cancel).unwrap();
+    assert_eq!(
+        summary.removed, 3,
+        "noise folder, its subfolder and the file are removed"
+    );
+    assert!(db.search("node_modules", 10).unwrap().is_empty());
+    assert!(db.search("index.js", 10).unwrap().is_empty());
+    assert_eq!(
+        db.search("a.md", 10).unwrap().remove(0).id,
+        note_entry.id,
+        "real entry id kept"
+    );
+
+    let after = world::load_world_state(&db).unwrap().unwrap();
+    assert_eq!(after.overworld.region.id, before.overworld.region.id);
+    let notes_after = after
+        .regions
+        .iter()
+        .find(|r| r.id == notes_before.id)
+        .expect("region id preserved");
+    assert!(notes_after.name.starts_with("Notes"));
+    assert_eq!(filequest_lib::db::get_player_state_db(&db).unwrap(), saved);
 }
 
 #[test]
@@ -585,7 +857,10 @@ fn cancelled_or_invalid_scan_preserves_previous_index() {
     assert_eq!(status.lock().unwrap().state, ScanState::Cancelled);
     let after = world::load_world_state(&db).unwrap().unwrap();
     assert_eq!(before.root_entry_id, after.root_entry_id);
-    assert_eq!(before.overworld.map.tile_data, after.overworld.map.tile_data);
+    assert_eq!(
+        before.overworld.map.tile_data,
+        after.overworld.map.tile_data
+    );
     assert_eq!(db.search("essay", 10).unwrap().len(), 1);
 
     // Invalid root (relative path): error status, old index still intact.
@@ -598,13 +873,8 @@ fn cancelled_or_invalid_scan_preserves_previous_index() {
 
     // Non-directory root also errors and keeps the index.
     let file_root = fixture.path().join("root_readme.md");
-    let err = scanner::perform_scan(
-        &db,
-        &file_root.to_string_lossy(),
-        &status,
-        &cancel,
-    )
-    .unwrap_err();
+    let err =
+        scanner::perform_scan(&db, &file_root.to_string_lossy(), &status, &cancel).unwrap_err();
     assert!(err.contains("not a directory"));
     assert_eq!(status.lock().unwrap().state, ScanState::Error);
     assert_eq!(db.search("essay", 10).unwrap().len(), 1);
@@ -631,7 +901,11 @@ fn malformed_map_json_returns_error() {
     })
     .unwrap();
     let err = db.get_map(map_id).unwrap_err();
-    assert!(err.to_lowercase().contains("corrupt"), "unexpected error: {}", err);
+    assert!(
+        err.to_lowercase().contains("corrupt"),
+        "unexpected error: {}",
+        err
+    );
     assert_eq!(status.lock().unwrap().state, ScanState::Done);
 }
 
@@ -686,11 +960,18 @@ fn path_containment_rejects_outside_paths() {
     assert!(!is_path_inside_root(fixture.path(), outside_dir.path()));
 
     // Traversal attempt with ".." still resolves outside the root.
-    let traversal = fixture.path().join("..").join(outside_dir.path().file_name().unwrap()).join("secret.txt");
+    let traversal = fixture
+        .path()
+        .join("..")
+        .join(outside_dir.path().file_name().unwrap())
+        .join("secret.txt");
     assert!(!is_path_inside_root(fixture.path(), &traversal));
 
     // Non-existent candidate is rejected.
-    assert!(!is_path_inside_root(fixture.path(), &fixture.path().join("nope.txt")));
+    assert!(!is_path_inside_root(
+        fixture.path(),
+        &fixture.path().join("nope.txt")
+    ));
 }
 
 #[test]
@@ -714,7 +995,6 @@ fn theme_detection_and_kind_classification() {
     assert_eq!(classify_kind("file", Some("xyz")), "other");
 }
 
-
 #[test]
 fn study_list_roundtrip_validation_and_clear() {
     let fixture = make_fixture();
@@ -723,11 +1003,17 @@ fn study_list_roundtrip_validation_and_clear() {
     run_scan(&db, fixture.path());
 
     let essay = db.search("essay", 10).unwrap().into_iter().next().unwrap();
-    let folder = db.search("Math", 10).unwrap().into_iter().find(|e| e.entry_type == "folder").unwrap();
+    let folder = db
+        .search("Math", 10)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.entry_type == "folder")
+        .unwrap();
 
     // Add a file to the study list with a note.
-    let item = filequest_lib::db::set_study_item_db(&db, essay.id, "todo", Some("revise chapter 2"))
-        .expect("add study item");
+    let item =
+        filequest_lib::db::set_study_item_db(&db, essay.id, "todo", Some("revise chapter 2"))
+            .expect("add study item");
     assert_eq!(item.entry_id, essay.id);
     assert_eq!(item.status, "todo");
     assert_eq!(item.note, "revise chapter 2");
@@ -739,7 +1025,8 @@ fn study_list_roundtrip_validation_and_clear() {
     assert_eq!(item.note, "revise chapter 2");
 
     // A new note replaces it.
-    let item = filequest_lib::db::set_study_item_db(&db, essay.id, "done", Some("finished")).unwrap();
+    let item =
+        filequest_lib::db::set_study_item_db(&db, essay.id, "done", Some("finished")).unwrap();
     assert_eq!(item.status, "done");
     assert_eq!(item.note, "finished");
 
@@ -756,9 +1043,13 @@ fn study_list_roundtrip_validation_and_clear() {
 
     // Removing works, and clearing the index also clears the study list.
     filequest_lib::db::remove_study_item_db(&db, essay.id).unwrap();
-    assert!(filequest_lib::db::list_study_items_db(&db).unwrap().is_empty());
+    assert!(filequest_lib::db::list_study_items_db(&db)
+        .unwrap()
+        .is_empty());
 
     filequest_lib::db::set_study_item_db(&db, essay.id, "todo", None).unwrap();
     db.clear_all().unwrap();
-    assert!(filequest_lib::db::list_study_items_db(&db).unwrap().is_empty());
+    assert!(filequest_lib::db::list_study_items_db(&db)
+        .unwrap()
+        .is_empty());
 }

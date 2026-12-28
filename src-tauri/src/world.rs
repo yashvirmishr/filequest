@@ -10,9 +10,7 @@ use std::path::PathBuf;
 
 use rusqlite::{Connection, OptionalExtension};
 
-use crate::db::{
-    self, Db,
-};
+use crate::db::{self, Db};
 use crate::models::{FsEntry, RegionDetail, WorldObject, WorldRegion, WorldState};
 
 // ------------------------------------------------------------------ tile ids
@@ -47,7 +45,7 @@ pub const MAX_BOOK_SUBFOLDERS: usize = 3;
 
 /// Bump when the generated map layout should replace worlds built by older
 /// versions (existing region ids and player state stay valid).
-const WORLD_LAYOUT_VERSION: &str = "2";
+const WORLD_LAYOUT_VERSION: &str = "3";
 
 // Plaza bounds (inclusive).
 const PLAZA_MIN_X: i32 = 15;
@@ -234,10 +232,7 @@ fn should_use_child_regions(
 }
 
 fn extension_group_count(counts: &HashMap<String, usize>, extensions: &[&str]) -> usize {
-    extensions
-        .iter()
-        .filter_map(|ext| counts.get(*ext))
-        .sum()
+    extensions.iter().filter_map(|ext| counts.get(*ext)).sum()
 }
 
 fn accent_hue(name: &str) -> i64 {
@@ -307,6 +302,24 @@ fn in_bounds(x: i32, y: i32, w: i32, h: i32) -> bool {
     x >= 0 && y >= 0 && x < w && y < h
 }
 
+fn is_grass(t: u8) -> bool {
+    matches!(
+        t,
+        TILE_GRASS | TILE_GRASS_ALT | TILE_GRASS_TUFTS | TILE_GRASS_PEBBLES
+    )
+}
+
+/// Path tile with occasional variants so roads do not look flat.
+fn path_tile(rng: &mut Rng) -> u8 {
+    if rng.chance(10) {
+        TILE_PATH_ALT2
+    } else if rng.chance(14) {
+        TILE_PATH_ALT
+    } else {
+        TILE_PATH
+    }
+}
+
 // ------------------------------------------------------------------ overworld
 
 fn generate_overworld(
@@ -361,35 +374,30 @@ fn generate_overworld(
     }
 
     // 3. Paths: L-shaped roads from every building entrance to the plaza centre.
-    let building_regions: Vec<&RegionPlan> = regions.iter().take(MAX_BUILDINGS).collect();
+    let building_count = regions.len().min(MAX_BUILDINGS);
     let center = PLAZA_CENTER;
-    for (i, region) in building_regions.iter().enumerate() {
+    for i in 0..building_count {
         let (bx, by) = BUILDING_SLOTS[i];
-        let _ = region;
         // Vertical segment from the entrance to the plaza row.
-        let (y0, y1) = if by < center.1 { (by, center.1) } else { (center.1, by) };
+        let (y0, y1) = if by < center.1 {
+            (by, center.1)
+        } else {
+            (center.1, by)
+        };
         for y in y0..=y1 {
             if in_bounds(bx, y, w, h) && y >= 2 && y < h - 2 {
-                tiles[idx(bx, y, w)] = if rng.chance(10) {
-                    TILE_PATH_ALT2
-                } else if rng.chance(14) {
-                    TILE_PATH_ALT
-                } else {
-                    TILE_PATH
-                };
+                tiles[idx(bx, y, w)] = path_tile(&mut rng);
             }
         }
         // Horizontal segment along the plaza row to the centre.
-        let (x0, x1) = if bx < center.0 { (bx, center.0) } else { (center.0, bx) };
+        let (x0, x1) = if bx < center.0 {
+            (bx, center.0)
+        } else {
+            (center.0, bx)
+        };
         for x in x0..=x1 {
             if in_bounds(x, center.1, w, h) && x >= 2 && x < w - 2 {
-                tiles[idx(x, center.1, w)] = if rng.chance(10) {
-                    TILE_PATH_ALT2
-                } else if rng.chance(14) {
-                    TILE_PATH_ALT
-                } else {
-                    TILE_PATH
-                };
+                tiles[idx(x, center.1, w)] = path_tile(&mut rng);
             }
         }
     }
@@ -398,7 +406,11 @@ fn generate_overworld(
     for y in PLAZA_MIN_Y..=PLAZA_MAX_Y {
         for x in PLAZA_MIN_X..=PLAZA_MAX_X {
             if in_bounds(x, y, w, h) {
-                tiles[idx(x, y, w)] = if (x + y) % 2 == 0 { TILE_PATH } else { TILE_PATH_ALT };
+                tiles[idx(x, y, w)] = if (x + y) % 2 == 0 {
+                    TILE_PATH
+                } else {
+                    TILE_PATH_ALT
+                };
             }
         }
     }
@@ -407,7 +419,7 @@ fn generate_overworld(
     tiles[idx(PLAYER_SPAWN.0, PLAYER_SPAWN.1, w)] = TILE_PATH;
 
     // 5. Building entrances must be path tiles.
-    for i in 0..building_regions.len() {
+    for i in 0..building_count {
         let (bx, by) = BUILDING_SLOTS[i];
         if in_bounds(bx, by, w, h) {
             tiles[idx(bx, by, w)] = TILE_PATH;
@@ -416,7 +428,7 @@ fn generate_overworld(
 
     // Occupancy set to keep decorations off roads, plaza, pond and buildings.
     let mut occupied: HashSet<(i32, i32)> = HashSet::new();
-    for (x, y) in &BUILDING_SLOTS[..building_regions.len()] {
+    for (x, y) in &BUILDING_SLOTS[..building_count] {
         for dx in -1..=1 {
             for dy in -2..=0 {
                 occupied.insert((x + dx, y + dy));
@@ -425,8 +437,7 @@ fn generate_overworld(
     }
     for y in 0..h {
         for x in 0..w {
-            let t = tiles[idx(x, y, w)];
-            if !matches!(t, TILE_GRASS | TILE_GRASS_ALT | TILE_GRASS_TUFTS | TILE_GRASS_PEBBLES) {
+            if !is_grass(tiles[idx(x, y, w)]) {
                 occupied.insert((x, y));
             }
         }
@@ -436,7 +447,7 @@ fn generate_overworld(
     let mut objects: Vec<ObjectSpec> = Vec::new();
 
     // Buildings.
-    for (i, region) in building_regions.iter().enumerate() {
+    for (i, region) in regions.iter().take(building_count).enumerate() {
         let (bx, by) = BUILDING_SLOTS[i];
         objects.push(ObjectSpec {
             linked_entry_id: Some(region.entry.id),
@@ -525,22 +536,19 @@ fn generate_overworld(
         });
     }
 
-    let is_free_grass = |tiles: &[u8], occupied: &HashSet<(i32, i32)>, x: i32, y: i32| -> bool {
+    let is_free_grass = |occupied: &HashSet<(i32, i32)>, x: i32, y: i32| -> bool {
         if !in_bounds(x, y, w, h) || occupied.contains(&(x, y)) {
             return false;
         }
-        let t = tiles[idx(x, y, w)];
-        matches!(t, TILE_GRASS | TILE_GRASS_ALT | TILE_GRASS_TUFTS | TILE_GRASS_PEBBLES)
-            && x >= 3 && y >= 3 && x <= w - 4 && y <= h - 4
+        is_grass(tiles[idx(x, y, w)]) && x >= 3 && y >= 3 && x <= w - 4 && y <= h - 4
     };
 
     // Lush forest edge just inside the water border (non-blocking bushes and
     // trees placed only where the border rows are not on a road).
-    let mut edge_trees = 0usize;
     for y in 2..=(h - 3) {
         for x in 2..=(w - 3) {
             let on_edge = x == 2 || x == w - 3 || y == 2 || y == h - 3;
-            if !on_edge || !is_free_grass(&tiles, &occupied, x, y) {
+            if !on_edge || !is_free_grass(&occupied, x, y) {
                 continue;
             }
             if rng.chance(22) {
@@ -561,15 +569,13 @@ fn generate_overworld(
                     subtitle: Some("Part of the campus green.".to_string()),
                     variant: None,
                 });
-                edge_trees += 1;
             }
         }
     }
-    let _ = edge_trees;
 
     // District dressing around each building: a themed garden cluster and a
     // readable signpost with the region name + description.
-    for (i, region) in building_regions.iter().enumerate() {
+    for (i, region) in regions.iter().take(building_count).enumerate() {
         let (bx, by) = BUILDING_SLOTS[i];
         let themed: [(&str, &str); 2] = match region.theme {
             "garden" => [("flower", "Garden Flower"), ("bush", "Flowering Shrub")],
@@ -579,13 +585,18 @@ fn generate_overworld(
             "district" => [("flower", "Window Box"), ("lantern", "Street Lantern")],
             _ => [("bush", "Porch Shrub"), ("flower", "Cottage Flower")],
         };
-        let offsets = [(bx - 2, by - 1), (bx + 2, by - 1), (bx - 2, by - 2), (bx + 2, by - 2)];
+        let offsets = [
+            (bx - 2, by - 1),
+            (bx + 2, by - 1),
+            (bx - 2, by - 2),
+            (bx + 2, by - 2),
+        ];
         let mut placed_theme = 0usize;
         for (ox, oy) in offsets {
             if placed_theme >= themed.len() {
                 break;
             }
-            if !is_free_grass(&tiles, &occupied, ox, oy) {
+            if !is_free_grass(&occupied, ox, oy) {
                 continue;
             }
             let (kind, name) = themed[placed_theme];
@@ -603,8 +614,13 @@ fn generate_overworld(
             });
             placed_theme += 1;
         }
-        for (sx, sy) in [(bx + 2, by), (bx - 2, by), (bx + 2, by - 1), (bx - 2, by - 1)] {
-            if !is_free_grass(&tiles, &occupied, sx, sy) {
+        for (sx, sy) in [
+            (bx + 2, by),
+            (bx - 2, by),
+            (bx + 2, by - 1),
+            (bx - 2, by - 1),
+        ] {
+            if !is_free_grass(&occupied, sx, sy) {
                 continue;
             }
             occupied.insert((sx, sy));
@@ -640,7 +656,7 @@ fn generate_overworld(
         attempts += 1;
         let x = rng.range(3, w - 4);
         let y = rng.range(3, h - 4);
-        if !is_free_grass(&tiles, &occupied, x, y) {
+        if !is_free_grass(&occupied, x, y) {
             continue;
         }
         // Pick a kind with the RNG so clusters vary between scans/roots.
@@ -676,7 +692,11 @@ fn generate_interior_tiles(theme: &str, seed: u64) -> Vec<u8> {
     let w = REGION_WIDTH;
     let h = REGION_HEIGHT;
     let floor = interior_floor(theme);
-    let alt = if floor == TILE_STONE { TILE_PLANK } else { TILE_STONE };
+    let alt = if floor == TILE_STONE {
+        TILE_PLANK
+    } else {
+        TILE_STONE
+    };
     let mut rng = Rng::new(derive_seed(seed, &format!("interior:{}", theme)));
     let mut tiles = vec![floor; (w * h) as usize];
     let cx = w / 2;
@@ -688,11 +708,7 @@ fn generate_interior_tiles(theme: &str, seed: u64) -> Vec<u8> {
             if border {
                 let window = ((x % 5 == 2) && (y == 0 || y == h - 1))
                     || ((y % 4 == 2) && (x == 0 || x == w - 1));
-                tiles[idx(x, y, w)] = if window {
-                    TILE_WALL_WINDOW
-                } else {
-                    TILE_WALL
-                };
+                tiles[idx(x, y, w)] = if window { TILE_WALL_WINDOW } else { TILE_WALL };
             } else {
                 // Theme-specific floor pattern so every interior has its own feel.
                 let mut tile = floor;
@@ -775,7 +791,16 @@ fn generate_interior_tiles(theme: &str, seed: u64) -> Vec<u8> {
                     paint(x, y);
                 }
             }
-            for (x, y) in [(11, 7), (11, 8), (11, 9), (11, 10), (17, 7), (17, 8), (17, 9), (17, 10)] {
+            for (x, y) in [
+                (11, 7),
+                (11, 8),
+                (11, 9),
+                (11, 10),
+                (17, 7),
+                (17, 8),
+                (17, 9),
+                (17, 10),
+            ] {
                 paint(x, y);
             }
         }
@@ -926,25 +951,92 @@ fn generate_interior(
         });
     }
 
+    // Topic display in the main hall: one knowledge_display per building.
+    // Placed high in the centre of the hall so the whole room can see it.
+    let display_candidates: [(i32, i32); 10] = [
+        (door_x, 3),
+        (door_x, 2),
+        (door_x - 2, 3),
+        (door_x + 2, 3),
+        (door_x - 4, 3),
+        (door_x + 4, 3),
+        (door_x, 4),
+        (door_x - 2, 2),
+        (door_x + 2, 2),
+        (door_x - 3, 2),
+    ];
+    let mut occupied_for_display: HashSet<(i32, i32)> = objects
+        .iter()
+        .map(|o| (o.position_x, o.position_y))
+        .collect();
+    for (dx, dy) in display_candidates {
+        if !in_bounds(dx, dy, w, REGION_HEIGHT)
+            || occupied_for_display.contains(&(dx, dy))
+            || (dx == door_x && (dy - portal_y).abs() <= 1)
+        {
+            continue;
+        }
+        let t = tiles[idx(dx, dy, w)];
+        if matches!(
+            t,
+            TILE_WALL | TILE_WALL_WINDOW | TILE_DOORWAY | TILE_CARPET | TILE_VOID
+        ) {
+            continue;
+        }
+        occupied_for_display.insert((dx, dy));
+        objects.push(ObjectSpec {
+            linked_entry_id: None,
+            target_region_id: None,
+            object_type: "knowledge_display",
+            name: "Topic Display".to_string(),
+            position_x: dx,
+            position_y: dy,
+            interaction_type: "open_journal",
+            subtitle: Some("See the topics you have found".to_string()),
+            variant: Some(plan.theme.to_string()),
+        });
+        break;
+    }
+
     // Theme furniture along the walls (non-structural, never on the rug,
     // door lane or existing objects).
     let themed_furniture: &[(&str, &str, &str)] = match plan.theme {
         "observatory" => &[
-            ("lantern", "Star Lantern", "A lantern shaped like a little moon."),
+            (
+                "lantern",
+                "Star Lantern",
+                "A lantern shaped like a little moon.",
+            ),
             ("lantern", "Star Lantern", "It hums with a soft glow."),
             ("flower", "Moonflower", "Blooms only under the dome."),
             ("flower", "Moonflower", "Pale petals that face the sky."),
             ("rock", "Meteorite", "A cool stone from far away."),
         ],
         "laboratory" => &[
-            ("lantern", "Work Lamp", "Bright enough for late experiments."),
+            (
+                "lantern",
+                "Work Lamp",
+                "Bright enough for late experiments.",
+            ),
             ("rock", "Mineral Sample", "A labelled specimen on a stand."),
-            ("flower", "Glass Fern", "A fern that thrives in humid rooms."),
-            ("bush", "Herb Planter", "Fresh herbs for the next practical."),
+            (
+                "flower",
+                "Glass Fern",
+                "A fern that thrives in humid rooms.",
+            ),
+            (
+                "bush",
+                "Herb Planter",
+                "Fresh herbs for the next practical.",
+            ),
         ],
         "archive" => &[
             ("lantern", "Reading Lamp", "A warm lamp for quiet study."),
-            ("bench", "Reading Bench", "A quiet seat between the shelves."),
+            (
+                "bench",
+                "Reading Bench",
+                "A quiet seat between the shelves.",
+            ),
             ("lantern", "Reading Lamp", "The wick flickers gently."),
             ("flower", "Dusty Rose", "Pressed between old pages."),
         ],
@@ -975,8 +1067,22 @@ fn generate_interior(
         .collect();
     let portal_pos = (door_x, REGION_HEIGHT - 2);
     let mut candidates: Vec<(i32, i32)> = Vec::new();
-    for y in [2, 3, 4, REGION_HEIGHT - 5, REGION_HEIGHT - 4, REGION_HEIGHT - 3] {
-        for x in [2, 3, 4, REGION_WIDTH - 5, REGION_WIDTH - 4, REGION_WIDTH - 3] {
+    for y in [
+        2,
+        3,
+        4,
+        REGION_HEIGHT - 5,
+        REGION_HEIGHT - 4,
+        REGION_HEIGHT - 3,
+    ] {
+        for x in [
+            2,
+            3,
+            4,
+            REGION_WIDTH - 5,
+            REGION_WIDTH - 4,
+            REGION_WIDTH - 3,
+        ] {
             candidates.push((x, y));
         }
     }
@@ -1000,7 +1106,10 @@ fn generate_interior(
             continue;
         }
         let t = tiles[idx(x, y, REGION_WIDTH)];
-        if matches!(t, TILE_WALL | TILE_WALL_WINDOW | TILE_DOORWAY | TILE_CARPET | TILE_VOID) {
+        if matches!(
+            t,
+            TILE_WALL | TILE_WALL_WINDOW | TILE_DOORWAY | TILE_CARPET | TILE_VOID
+        ) {
             continue;
         }
         let (kind, name, subtitle) = themed_furniture[placed_furniture];
@@ -1110,10 +1219,127 @@ pub fn generate_world_into(
 
 /// Region ids from a previous world, reused so region ids (and therefore the
 /// saved player region, discovered regions and map travel) stay valid when the
-/// world is refreshed after an incremental rescan.
+/// world is refreshed after an incremental rescan or a layout upgrade.
+struct PreservedRegion {
+    id: i64,
+    source_entry_id: Option<i64>,
+    source_path: Option<String>,
+}
+
 struct PreservedRegions {
     overworld_id: Option<i64>,
-    by_source: HashMap<i64, i64>,
+    /// Existing non-overworld regions ordered by id.
+    regions: Vec<PreservedRegion>,
+}
+
+/// True when two relative folder paths are equal or one contains the other.
+fn paths_related(a: &str, b: &str) -> bool {
+    if a.is_empty() || b.is_empty() {
+        return a == b;
+    }
+    if a == b {
+        return true;
+    }
+    a.strip_prefix(b).is_some_and(|rest| rest.starts_with('/'))
+        || b.strip_prefix(a).is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Choose an existing region id for each candidate folder. Matching goes from
+/// the exact source folder, to a related parent/child folder, to any unused old
+/// id, so region ids never shift while a previous id is available.
+fn assign_preserved_region_ids(
+    candidates: &[(FsEntry, usize)],
+    preserved: Option<&PreservedRegions>,
+) -> Vec<Option<i64>> {
+    let mut assigned: Vec<Option<i64>> = vec![None; candidates.len()];
+    let Some(preserved) = preserved else {
+        return assigned;
+    };
+    let mut used: HashSet<i64> = HashSet::new();
+    // 1. Same source folder entry (or the same relative path when the entry
+    //    was replaced and got a new id).
+    for (i, (entry, _)) in candidates.iter().enumerate() {
+        let hit = preserved.regions.iter().find(|region| {
+            !used.contains(&region.id)
+                && (region.source_entry_id == Some(entry.id)
+                    || region.source_path.as_deref() == Some(entry.relative_path.as_str()))
+        });
+        if let Some(region) = hit {
+            assigned[i] = Some(region.id);
+            used.insert(region.id);
+        }
+    }
+    // 2. The layout moved regions to a parent or child folder (for example a
+    //    big folder split into subject regions): keep the old id on the
+    //    closest related region.
+    for (i, (entry, _)) in candidates.iter().enumerate() {
+        if assigned[i].is_some() {
+            continue;
+        }
+        let best = preserved
+            .regions
+            .iter()
+            .filter(|region| !used.contains(&region.id))
+            .filter_map(|region| {
+                let old_path = region.source_path.as_deref()?;
+                if paths_related(old_path, &entry.relative_path) {
+                    Some((old_path.len(), region.id))
+                } else {
+                    None
+                }
+            })
+            .max_by_key(|(len, id)| (*len, *id));
+        if let Some((_, id)) = best {
+            assigned[i] = Some(id);
+            used.insert(id);
+        }
+    }
+    // 3. Reuse remaining old ids in order instead of allocating new rows.
+    for slot in assigned.iter_mut() {
+        if slot.is_some() {
+            continue;
+        }
+        let next = preserved
+            .regions
+            .iter()
+            .find(|region| !used.contains(&region.id))
+            .map(|region| region.id);
+        if let Some(id) = next {
+            *slot = Some(id);
+            used.insert(id);
+        }
+    }
+    assigned
+}
+
+/// Keep the saved player region and discovered regions pointing at regions
+/// that still exist after the refresh.
+fn remap_player_state_conn(
+    conn: &Connection,
+    valid_ids: &HashSet<i64>,
+    overworld_id: i64,
+) -> Result<(), String> {
+    if let Some(saved) = db::get_state_conn(conn, "player_region")? {
+        if let Ok(id) = saved.trim().parse::<i64>() {
+            if id != 0 && !valid_ids.contains(&id) {
+                db::set_state_conn(conn, "player_region", &overworld_id.to_string())?;
+            }
+        }
+    }
+    if let Some(saved) = db::get_state_conn(conn, "discovered_regions")? {
+        if let Ok(ids) = serde_json::from_str::<Vec<i64>>(&saved) {
+            let kept: Vec<i64> = ids
+                .into_iter()
+                .filter(|id| valid_ids.contains(id))
+                .collect();
+            let json = serde_json::to_string(&kept)
+                .map_err(|e| format!("Could not serialize discovered regions: {}", e))?;
+            if json != saved {
+                db::set_state_conn(conn, "discovered_regions", &json)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Rebuild the world maps/objects from the current index while keeping the
@@ -1126,10 +1352,15 @@ pub fn regenerate_world_preserving_regions_into(
     root_entry_id: i64,
 ) -> Result<u32, String> {
     let mut overworld_id: Option<i64> = None;
-    let mut by_source: HashMap<i64, i64> = HashMap::new();
+    let mut existing: Vec<PreservedRegion> = Vec::new();
     {
         let mut stmt = conn
-            .prepare("SELECT id, source_entry_id, is_overworld FROM world_regions ORDER BY id ASC")
+            .prepare(
+                "SELECT wr.id, wr.source_entry_id, wr.is_overworld, e.relative_path
+                 FROM world_regions wr
+                 LEFT JOIN filesystem_entries e ON e.id = wr.source_entry_id
+                 ORDER BY wr.id ASC",
+            )
             .map_err(|e| format!("Could not read existing regions: {}", e))?;
         let rows = stmt
             .query_map([], |row| {
@@ -1137,18 +1368,23 @@ pub fn regenerate_world_preserving_regions_into(
                     row.get::<_, i64>(0)?,
                     row.get::<_, Option<i64>>(1)?,
                     row.get::<_, i64>(2)?,
+                    row.get::<_, Option<String>>(3)?,
                 ))
             })
             .map_err(|e| format!("Could not read existing regions: {}", e))?;
         for row in rows {
-            let (id, source, is_overworld) =
+            let (id, source, is_overworld, source_path) =
                 row.map_err(|e| format!("Could not read region row: {}", e))?;
             if is_overworld != 0 {
                 if overworld_id.is_none() {
                     overworld_id = Some(id);
                 }
-            } else if let Some(source_id) = source {
-                by_source.entry(source_id).or_insert(id);
+            } else {
+                existing.push(PreservedRegion {
+                    id,
+                    source_entry_id: source,
+                    source_path,
+                });
             }
         }
     }
@@ -1157,7 +1393,7 @@ pub fn regenerate_world_preserving_regions_into(
         .map_err(|e| format!("Could not clear old world layout: {}", e))?;
     let preserved = PreservedRegions {
         overworld_id,
-        by_source,
+        regions: existing,
     };
     generate_world_internal(conn, root_path, root_name, root_entry_id, Some(&preserved))
 }
@@ -1198,11 +1434,7 @@ fn generate_world_internal(
             for folder in &child_folders {
                 child_counts.push(count_files_under_path_conn(conn, &folder.relative_path)?);
             }
-            if should_use_child_regions(
-                total_indexed_files,
-                largest_top_count,
-                &child_counts,
-            ) {
+            if should_use_child_regions(total_indexed_files, largest_top_count, &child_counts) {
                 (child_folders, child_counts)
             } else {
                 (top_folders, top_counts)
@@ -1218,6 +1450,10 @@ fn generate_world_internal(
         .zip(selected_counts.into_iter())
         .collect();
     candidates.sort_by_key(|(_, count)| *count == 0);
+
+    // Reuse ids from the previous world so existing region ids and the saved
+    // player region stay valid across rescans and layout upgrades.
+    let preserved_ids = assign_preserved_region_ids(&candidates, preserved);
 
     // Overworld region row (source_entry_id is null for the overworld per contract).
     let overworld_description = format!(
@@ -1252,7 +1488,7 @@ fn generate_world_internal(
 
     // Region rows for each selected folder.
     let mut plans: Vec<RegionPlan> = Vec::new();
-    for (entry, _file_count) in candidates {
+    for (index, (entry, _file_count)) in candidates.into_iter().enumerate() {
         let keyword_theme = detect_theme(&entry.name).0;
         let theme = if keyword_theme == "village" {
             let ext_counts = extension_counts_under_path_conn(conn, &entry.relative_path)?;
@@ -1268,7 +1504,7 @@ fn generate_world_internal(
         let display_name = format!("{} {}", entry.name, suffix);
         let description = region_description(theme, &entry.name);
         let hue = accent_hue(&entry.name);
-        let region_id = match preserved.and_then(|p| p.by_source.get(&entry.id).copied()) {
+        let region_id = match preserved_ids.get(index).copied().flatten() {
             Some(id) => {
                 db::update_region_conn(
                     conn,
@@ -1390,6 +1626,9 @@ fn generate_world_internal(
             )
             .map_err(|e| format!("Could not remove stale region: {}", e))?;
         }
+        // Keep the saved player state pointing at a region that still exists.
+        let valid_ids: HashSet<i64> = used_region_ids.iter().copied().collect();
+        remap_player_state_conn(conn, &valid_ids, overworld_region_id)?;
     }
 
     // App state.
@@ -1586,7 +1825,10 @@ pub fn sync_overlay_conn(conn: &Connection) -> Result<(), String> {
         .iter()
         .filter(|o| o.object_type == "npc" || o.object_type == "cabinet_virtual")
         .collect();
-    let existing_npc = existing_overlay.iter().find(|o| o.object_type == "npc").is_some();
+    let existing_npc = existing_overlay
+        .iter()
+        .find(|o| o.object_type == "npc")
+        .is_some();
     let existing_cabs: Vec<Option<i64>> = existing_overlay
         .iter()
         .filter(|o| o.object_type == "cabinet_virtual")
@@ -1609,8 +1851,11 @@ pub fn sync_overlay_conn(conn: &Connection) -> Result<(), String> {
             .map_err(|e| format!("Could not remove overlapping study desk: {}", e))?;
         }
     }
-    let existing_desk =
-        !desk_overlaps && objects.iter().find(|o| o.object_type == "study_desk").is_some();
+    let existing_desk = !desk_overlaps
+        && objects
+            .iter()
+            .find(|o| o.object_type == "study_desk")
+            .is_some();
     let desired_ids: Vec<Option<i64>> = collections.iter().map(|c| Some(c.id)).collect();
     let npc_cabs_in_sync = existing_npc && existing_cabs == desired_ids;
 
@@ -1761,21 +2006,14 @@ pub fn load_world_state(db: &Db) -> Result<Option<WorldState>, String> {
 
     // Worlds built by an older layout version are rebuilt once in place, so
     // richer maps appear without a manual rescan or a lost player position.
-    let layout_current = db
-        .get_state("world_layout_version")?
-        .as_deref()
-        == Some(WORLD_LAYOUT_VERSION);
+    let layout_current =
+        db.get_state("world_layout_version")?.as_deref() == Some(WORLD_LAYOUT_VERSION);
     if !layout_current {
         db.with_connection_mut(|conn| {
             let tx = conn
                 .transaction()
                 .map_err(|e| format!("Could not start world upgrade: {}", e))?;
-            regenerate_world_preserving_regions_into(
-                &tx,
-                &root_path,
-                &root_name,
-                root_entry_id,
-            )?;
+            regenerate_world_preserving_regions_into(&tx, &root_path, &root_name, root_entry_id)?;
             tx.commit()
                 .map_err(|e| format!("Could not commit world upgrade: {}", e))?;
             Ok(())
@@ -1890,29 +2128,13 @@ mod tests {
         let result: Result<(), String> = db.with_connection_mut(|conn| {
             let ow_id = db::insert_region_conn(conn, "World", None, "overworld", "desc", true, 0)?;
             let ow_tiles = vec![TILE_PATH; (OVERWORLD_WIDTH * OVERWORLD_HEIGHT) as usize];
-            db::insert_map_conn(
-                conn,
-                ow_id,
-                OVERWORLD_WIDTH,
-                OVERWORLD_HEIGHT,
-                &ow_tiles,
-                1,
-            )?;
+            db::insert_map_conn(conn, ow_id, OVERWORLD_WIDTH, OVERWORLD_HEIGHT, &ow_tiles, 1)?;
             db::insert_object_conn(
-                conn,
-                ow_id,
-                None,
-                None,
-                "fountain",
-                "Fountain",
-                20,
-                14,
-                "inspect",
-                None,
-                None,
+                conn, ow_id, None, None, "fountain", "Fountain", 20, 14, "inspect", None, None,
             )?;
 
-            let reg_id = db::insert_region_conn(conn, "Maths", None, "observatory", "desc", false, 0)?;
+            let reg_id =
+                db::insert_region_conn(conn, "Maths", None, "observatory", "desc", false, 0)?;
             let tiles = generate_interior_tiles("observatory", 42);
             let w = REGION_WIDTH;
             let h = REGION_HEIGHT;
@@ -1938,11 +2160,17 @@ mod tests {
             let ow_objects = db::get_objects_conn(conn, ow_id)?;
             let reg_objects = db::get_objects_conn(conn, reg_id)?;
             assert_eq!(
-                ow_objects.iter().filter(|o| o.object_type == "study_desk").count(),
+                ow_objects
+                    .iter()
+                    .filter(|o| o.object_type == "study_desk")
+                    .count(),
                 1
             );
             assert_eq!(
-                reg_objects.iter().filter(|o| o.object_type == "study_desk").count(),
+                reg_objects
+                    .iter()
+                    .filter(|o| o.object_type == "study_desk")
+                    .count(),
                 1
             );
             let desk = reg_objects

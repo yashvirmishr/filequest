@@ -25,6 +25,10 @@ import type {
   FileQuestApiV2,
   FsEntry,
   InteractionType,
+  KnowledgeJournal,
+  KnowledgeKind,
+  KnowledgePiece,
+  MarkFileFoundResult,
   ObjectType,
   PlayerState,
   RegionDetail,
@@ -35,6 +39,7 @@ import type {
   ScanSummary,
   StudyItem,
   StudyStatus,
+  TopicProgress,
   VirtualCollection,
   WorldMapData,
   WorldObject,
@@ -98,6 +103,12 @@ function studyItemFor(entryId: number): StudyItem {
   if (!entry || !row) throw new Error("The selected file was not found in the index.");
   return { entryId, entry, status: row.status, note: row.note, createdAt: row.createdAt, updatedAt: row.updatedAt };
 }
+
+/** In-memory mirror of the `knowledge_pieces` table (browser preview only). */
+const knowledgePieces = new Map<
+  number,
+  { topic: string; text: string; kind: KnowledgeKind; foundAt: number }
+>();
 
 let scanStatus: ScanStatus = {
   state: "idle",
@@ -466,6 +477,12 @@ function buildTree(rootName: string): void {
   const hindiGrammar = folder(hindi.id, "Grammar");
   file(hindiGrammar.id, "Vyakaran_Worksheet.pdf", 16);
   file(hindi.id, "Hindi_Syllabus.pdf", 44);
+
+  // Large folder so browser mode can exercise virtualized folder lists.
+  const shared = folder(rootId, "Shared Drive");
+  for (let i = 1; i <= 140; i++) {
+    file(shared.id, `Lecture_Notes_${String(i).padStart(3, "0")}.pdf`, 1 + (i % 40));
+  }
 
   // Root-level files
   file(rootId, "Timetable_2026.xlsx", 1);
@@ -1053,6 +1070,140 @@ function beginScan(rootName: string, rootPath: string): Promise<ScanSummary> {
 /* API implementation                                                          */
 /* -------------------------------------------------------------------------- */
 
+/* ---------------------------- v0.4.0 knowledge loop (mock) ---------------- */
+
+const KNOWLEDGE_OTHER_TOPIC = "Other";
+
+function normaliseLabel(text: string): string {
+  return text
+    .split(/[^a-z0-9]+/i)
+    .filter((w) => w.length > 0)
+    .map((w) => w.toLowerCase())
+    .join(" ");
+}
+
+/** Collection title without its trailing " Notes" (mirrors the Rust backend). */
+function collectionCore(title: string): string {
+  const norm = normaliseLabel(title);
+  return norm.endsWith(" notes") ? norm.slice(0, -" notes".length).trim() : "";
+}
+
+function labelMatchesCollection(label: string, title: string): boolean {
+  const core = collectionCore(title);
+  const norm = normaliseLabel(label);
+  if (!core || !norm) return false;
+  return ` ${norm} `.includes(` ${core} `);
+}
+
+function displayTopic(topic: string): string {
+  return topic.length > 0 ? topic.charAt(0).toUpperCase() + topic.slice(1) : "";
+}
+
+/** Second path segment, like `content::subject_for` in Rust. */
+function mockSubjectFor(entry: FsEntry): string {
+  const segments = entry.relativePath.split(/[\\/]/).filter((s) => s.length > 0);
+  if (segments.length <= 1) return "";
+  const raw = segments.length === 2 ? segments[0] : segments[1];
+  return raw.replace(/_/g, " ").trim();
+}
+
+/** Offline piece + topic for a note: stored insight when present, else name-derived. */
+function mockKnowledgeFor(entry: FsEntry): { text: string; kind: KnowledgeKind; topic: string } {
+  const insight = insights.get(entry.id);
+  const nameWords = entry.name
+    .replace(/\.[^.]+$/, "")
+    .replace(/[_\-]+/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 2);
+  const subject = (insight?.subject ?? mockSubjectFor(entry)).trim();
+  const topics = (insight?.topics ?? nameWords).map((t) => t.trim()).filter((t) => t.length > 0);
+  const point = (insight?.keyPoints ?? []).map((p) => p.trim()).find((p) => p.length > 0);
+
+  let text = "";
+  let kind: KnowledgeKind = "opened";
+  if (point) {
+    text = point;
+    kind = "key_point";
+  } else if (topics.length > 0) {
+    text = displayTopic(topics[0]);
+    kind = "topic";
+  } else if (subject) {
+    text = subject;
+    kind = "subject";
+  } else if (insight?.docType) {
+    text = `Opened a ${insight.docType}`;
+  } else {
+    text = "Opened a note";
+  }
+
+  const candidates = [...topics, subject].filter((c) => c.length > 0);
+  for (const collection of virtualCollections) {
+    if (candidates.some((c) => labelMatchesCollection(c, collection.title))) {
+      return { text, kind, topic: collection.title };
+    }
+  }
+  if (subject) return { text, kind, topic: subject };
+  if (topics.length > 0) return { text, kind, topic: displayTopic(topics[0]) };
+  return { text, kind, topic: KNOWLEDGE_OTHER_TOPIC };
+}
+
+function knowledgePieceFor(
+  entry: FsEntry,
+  saved: { topic: string; text: string; kind: KnowledgeKind; foundAt: number },
+): KnowledgePiece {
+  return { entryId: entry.id, entry, topic: saved.topic, text: saved.text, kind: saved.kind, foundAt: saved.foundAt };
+}
+
+function buildMockJournal(): KnowledgeJournal {
+  interface Group {
+    title: string;
+    total: number;
+    found: number;
+    pieces: KnowledgePiece[];
+    rank: number;
+    collectionIds?: Set<number>;
+  }
+  const groups: Group[] = virtualCollections.map((c) => ({
+    title: c.title,
+    total: c.entryIds.filter((id) => entryById.get(id)?.entryType === "file").length,
+    found: 0,
+    pieces: [],
+    rank: 0,
+    collectionIds: new Set(c.entryIds),
+  }));
+  const rows = [...knowledgePieces.entries()]
+    .flatMap(([id, saved]) => {
+      const entry = entryById.get(id);
+      return entry ? [{ entry, saved }] : [];
+    })
+    .sort((a, b) => b.saved.foundAt - a.saved.foundAt || a.entry.id - b.entry.id);
+  for (const { entry, saved } of rows) {
+    const piece = knowledgePieceFor(entry, saved);
+    let group = groups.find((g) =>
+      g.rank === 0
+        ? g.title.toLowerCase() === piece.topic.toLowerCase() || g.collectionIds?.has(entry.id)
+        : g.title.toLowerCase() === piece.topic.toLowerCase(),
+    );
+    if (!group) {
+      group = { title: piece.topic, total: 0, found: 0, pieces: [], rank: 1 };
+      groups.push(group);
+    }
+    group.pieces.push(piece);
+  }
+  for (const group of groups) {
+    group.found = group.pieces.length;
+    if (group.total < group.found) group.total = group.found;
+  }
+  groups.sort(
+    (a, b) =>
+      a.rank - b.rank || a.title.toLowerCase().localeCompare(b.title.toLowerCase()),
+  );
+  return {
+    topics: groups.map((g) => ({ title: g.title, total: g.total, found: g.found, pieces: g.pieces })),
+    totalFound: rows.length,
+  };
+}
+
 export const mockApi: FileQuestApi & FileQuestApiV2 = {
   async select_root_directory(): Promise<string | null> {
     return "C:/School";
@@ -1190,6 +1341,7 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
     entryById = new Map();
     childrenByParent = new Map();
     studyItems.clear();
+    knowledgePieces.clear();
     world = null;
     lastRoot = null;
     insights.clear();
@@ -1674,6 +1826,38 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
 
   async remove_study_item(entryId: number): Promise<void> {
     studyItems.delete(entryId);
+  },
+
+  // --- v0.4.0 knowledge loop (mock) ---
+  async mark_file_found(entryId: number): Promise<MarkFileFoundResult> {
+    const entry = entryById.get(entryId);
+    if (!entry) throw new Error("The selected file was not found in the index.");
+    if (entry.entryType !== "file") throw new Error("Only files can give knowledge pieces.");
+    let isNew = false;
+    if (!knowledgePieces.has(entryId)) {
+      const { text, kind, topic } = mockKnowledgeFor(entry);
+      knowledgePieces.set(entryId, { topic, text, kind, foundAt: Date.now() });
+      isNew = true;
+    }
+    const saved = knowledgePieces.get(entryId)!;
+    const piece = knowledgePieceFor(entry, saved);
+    const journal = buildMockJournal();
+    const group = journal.topics.find((t) => t.title.toLowerCase() === saved.topic.toLowerCase());
+    return {
+      isNew,
+      piece,
+      topic: saved.topic,
+      topicFound: group?.found ?? 1,
+      topicTotal: group?.total ?? 1,
+    };
+  },
+
+  async get_knowledge_journal(): Promise<KnowledgeJournal> {
+    return buildMockJournal();
+  },
+
+  async get_topic_progress(): Promise<TopicProgress[]> {
+    return buildMockJournal().topics.map((t) => ({ title: t.title, total: t.total, found: t.found }));
   },
 };
 

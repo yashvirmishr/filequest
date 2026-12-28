@@ -33,7 +33,6 @@ export function PhaserGame({
   const onEventRef = useRef(onEvent);
   const detailRef = useRef<RegionDetail | null>(detail);
   const inputEnabledRef = useRef(inputEnabled);
-  const skipFirstDetailSync = useRef(true);
 
   // Always keep the latest callback / data available to the Phaser scene.
   onEventRef.current = onEvent;
@@ -158,17 +157,6 @@ export function PhaserGame({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  // Refresh the current region when the detail prop changes.
-  useEffect(() => {
-    if (skipFirstDetailSync.current) {
-      skipFirstDetailSync.current = false;
-      return;
-    }
-    if (detail) {
-      controllerRef.current?.loadDetail(detail);
-    }
-  }, [detail, controllerRef]);
 
   // Sync the input-enabled flag with the React shell (modals etc).
   useEffect(() => {

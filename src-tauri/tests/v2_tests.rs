@@ -58,17 +58,37 @@ fn make_content_fixture() -> TempDir {
     // Twelve unrelated documents keep the corpus large enough that the TF-IDF
     // pass keeps "photosynthesis" (df = 3 of 15: topical, but not boilerplate).
     let others = [
-        ("History", "revolution", "cavalry logistics during the revolution"),
-        ("Maths", "derivative", "derivative calculus integrals limits"),
-        ("Physics", "pendulum", "pendulum oscillation harmonic motion"),
-        ("Chemistry", "titration", "titration reagents burette equivalence"),
+        (
+            "History",
+            "revolution",
+            "cavalry logistics during the revolution",
+        ),
+        (
+            "Maths",
+            "derivative",
+            "derivative calculus integrals limits",
+        ),
+        (
+            "Physics",
+            "pendulum",
+            "pendulum oscillation harmonic motion",
+        ),
+        (
+            "Chemistry",
+            "titration",
+            "titration reagents burette equivalence",
+        ),
         ("Economics", "tariff", "tariff supply demand elasticity"),
         ("Literature", "sonnet", "sonnet stanza metaphor imagery"),
         ("Geography", "glacier", "glacier moraine erosion valley"),
         ("Law", "verdict", "verdict precedent statute tribunal"),
         ("Medicine", "antibody", "antibody antigen immune response"),
         ("Music", "symphony", "symphony orchestra tempo motif"),
-        ("Statistics", "variance", "variance distribution sample mean"),
+        (
+            "Statistics",
+            "variance",
+            "variance distribution sample mean",
+        ),
         ("Computing", "compiler", "compiler parser syntax bytecode"),
     ];
     for (folder, _, text) in others {
@@ -107,7 +127,11 @@ fn extraction_and_chunking() {
     assert!(!ex.truncated);
 
     let html = dir.path().join("a.html");
-    fs::write(&html, "<html><body><p>Tag <b>free</b> text</p></body></html>").unwrap();
+    fs::write(
+        &html,
+        "<html><body><p>Tag <b>free</b> text</p></body></html>",
+    )
+    .unwrap();
     let ex = extract::extract_text(&html, "html").unwrap();
     assert!(ex.text.contains("Tag"));
     assert!(!ex.text.contains("<b>"));
@@ -198,9 +222,7 @@ fn content_index_fts_incremental_collections_and_overlay() {
     assert!(cabinets
         .iter()
         .all(|c| c.interaction_type == "open_collection"));
-    assert!(cabinets
-        .iter()
-        .any(|c| c.collection_id == Some(photo.id)));
+    assert!(cabinets.iter().any(|c| c.collection_id == Some(photo.id)));
     let snapshot: Vec<(i64, i32, i32)> = state
         .overworld
         .objects
@@ -354,8 +376,15 @@ fn duplicates_compare_full_text_not_only_the_first_4096_chars() {
         stored_content_hash(&db, "long_two.txt")
     );
 
-    let groups = db.with_connection_mut(commands::find_duplicates_conn).unwrap();
-    assert_eq!(groups.len(), 1, "only the real copy pair is a group: {:?}", groups);
+    let groups = db
+        .with_connection_mut(commands::find_duplicates_conn)
+        .unwrap();
+    assert_eq!(
+        groups.len(),
+        1,
+        "only the real copy pair is a group: {:?}",
+        groups
+    );
     let mut names: Vec<String> = groups[0].entries.iter().map(|e| e.name.clone()).collect();
     names.sort();
     assert_eq!(names, vec!["copy_one.txt", "copy_two.txt"]);

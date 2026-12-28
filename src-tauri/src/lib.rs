@@ -6,6 +6,7 @@ pub mod commands;
 pub mod content;
 pub mod db;
 pub mod extract;
+pub mod knowledge;
 pub mod models;
 pub mod scanner;
 pub mod world;
@@ -79,9 +80,9 @@ pub fn run() {
                         |r| r.get(0),
                     )
                     .ok();
-                let Some(root_path) = has_root else {
+                if has_root.is_none() {
                     return;
-                };
+                }
                 let cleanup_done: Option<String> = conn
                     .query_row(
                         "SELECT value FROM app_state WHERE key = 'scanner_cleanup_version'",
@@ -93,7 +94,9 @@ pub fn run() {
                     .query_row("SELECT COUNT(*) FROM document_content", [], |r| r.get(0))
                     .unwrap_or(0);
                 let classified: i64 = conn
-                    .query_row("SELECT COUNT(*) FROM document_classifications", [], |r| r.get(0))
+                    .query_row("SELECT COUNT(*) FROM document_classifications", [], |r| {
+                        r.get(0)
+                    })
                     .unwrap_or(0);
                 let content_ver: Option<i64> = conn
                     .query_row(
@@ -108,15 +111,20 @@ pub fn run() {
                 // Idempotent overlay sync (keeps Archivist / cabinets / study desks current and repairs overlaps).
                 let _ = crate::world::sync_overlay_db(&state.db);
 
-                // One-time rescan after the scanner started skipping noise
+                // One-time cleanup after the scanner started skipping noise
                 // directories (.git, node_modules, ...), so old indexes lose
-                // that clutter. Runs in this background thread, never the UI.
+                // that clutter. It runs incrementally: entry ids, region ids
+                // and the saved player state stay intact, and only vanished
+                // entries are removed. Runs in the background, never the UI.
                 if cleanup_done.as_deref() != Some("1") {
-                    if !state.scan_running.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    if !state
+                        .scan_running
+                        .swap(true, std::sync::atomic::Ordering::SeqCst)
+                    {
                         let db = state.db.clone();
                         let status = state.scan_status.clone();
                         let cancel = state.cancel_flag.clone();
-                        let ok = scanner::perform_scan(&db, &root_path, &status, &cancel).is_ok();
+                        let ok = scanner::perform_incremental_scan(&db, &status, &cancel).is_ok();
                         state
                             .scan_running
                             .store(false, std::sync::atomic::Ordering::SeqCst);
@@ -179,6 +187,10 @@ pub fn run() {
             commands::list_study_items,
             commands::set_study_item,
             commands::remove_study_item,
+            commands::mark_file_found,
+            commands::get_knowledge_journal,
+            commands::get_topic_progress,
+            commands::get_knowledge_display,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileQuest");

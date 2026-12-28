@@ -5,12 +5,14 @@ import { api } from "../lib/api";
 import { errorMessage } from "../lib/format";
 import { playSound } from "../lib/sound";
 import { addRecent, loadFavourites, loadRecents, toggleFavouriteEntry } from "../lib/storage";
+import { useDailyQuests } from "../lib/useDailyQuests";
 import { flavourForObject } from "../lib/worldTheme";
 import { PhaserGame } from "../game/PhaserGame";
 import { AiSettingsPanel } from "./AiSettingsPanel";
 import { AssistantPanel } from "./AssistantPanel";
 import { FilePreviewPanel } from "./FilePreviewPanel";
 import { FolderBrowserPanel } from "./FolderBrowserPanel";
+import { KnowledgeJournalPanel } from "./KnowledgeJournalPanel";
 import { MapOverlay } from "./MapOverlay";
 import { NoticeboardPanel } from "./NoticeboardPanel";
 import { ModalShell } from "./PanelFrame";
@@ -36,6 +38,7 @@ type Overlay =
   | { kind: "file"; entryId: number }
   | { kind: "folder"; parentId: number | null; folderName: string }
   | { kind: "noticeboard" }
+  | { kind: "journal" }
   | null;
 
 const LEGEND: Array<{ key: string; label: string }> = [
@@ -53,17 +56,11 @@ export function WorldScreen({
   onClearIndex,
   onRescan,
   notify,
-  initialRegionId = null,
-  onSessionChange,
 }: {
   world: WorldState;
   onClearIndex: () => Promise<void>;
   onRescan: () => Promise<ScanSummary>;
   notify: Notify;
-  /** Region to open on mount, used when the screen rebuilds after a sync. */
-  initialRegionId?: number | null;
-  /** Tells the app which region the player is in and if a panel is open. */
-  onSessionChange?: (session: { regionId: number; panelOpen: boolean }) => void;
 }) {
   const controllerRef = useRef<GameController | null>(null);
 
@@ -79,6 +76,8 @@ export function WorldScreen({
   const [collections, setCollections] = useState<VirtualCollection[]>([]);
   const [travelling, setTravelling] = useState(false);
   const [studyOpen, setStudyOpen] = useState(0);
+  const [foundCount, setFoundCount] = useState(0);
+  const { quests, completed: questsDone } = useDailyQuests();
   const [titleCard, setTitleCard] = useState<{
     id: number;
     name: string;
@@ -114,6 +113,19 @@ export function WorldScreen({
     refreshStudy();
   }, [refreshStudy]);
 
+  const refreshKnowledge = useCallback(() => {
+    api
+      .get_knowledge_journal()
+      .then((journal) => setFoundCount(journal.totalFound))
+      .catch(() => {
+        // The journal is optional; a failure just hides the counter.
+      });
+  }, []);
+
+  useEffect(() => {
+    refreshKnowledge();
+  }, [refreshKnowledge]);
+
   const overlayRef = useRef<Overlay>(null);
   const detailRef = useRef<RegionDetail>(detail);
   const zoneRef = useRef<ZoneRef>(zone);
@@ -130,11 +142,6 @@ export function WorldScreen({
     detailRef.current = detail;
     zoneRef.current = zone;
   }, [detail, zone]);
-
-  // Report the current region and whether a panel covers the game.
-  useEffect(() => {
-    onSessionChange?.({ regionId: zone.regionId, panelOpen: overlay != null });
-  }, [zone.regionId, overlay, onSessionChange]);
 
   const closeOverlay = useCallback(() => {
     setOverlay(null);
@@ -382,6 +389,9 @@ export function WorldScreen({
           case "open_study_desk":
             setOverlay({ kind: "study_desk" });
             break;
+          case "open_journal":
+            setOverlay({ kind: "journal" });
+            break;
           case "inspect":
             notify("info", flavourForObject(obj));
             break;
@@ -453,9 +463,7 @@ export function WorldScreen({
     controllerRef.current?.setInputEnabled(overlay == null && !travelling);
   }, [overlay, travelling]);
 
-  // Restore the region (and discovered set) when the world loads. A region given
-  // by the app wins: it is read before a sync rebuilds the screen, so a slow
-  // save cannot drop the player back at the campus.
+  // Restore the saved region (and discovered set) when the screen opens.
   useEffect(() => {
     let alive = true;
     api
@@ -466,7 +474,7 @@ export function WorldScreen({
         if (st.tileX != null && st.tileY != null) {
           playerPosRef.current = { tileX: st.tileX, tileY: st.tileY };
         }
-        const wanted = initialRegionId ?? st.regionId ?? null;
+        const wanted = st.regionId ?? null;
         if (wanted != null && wanted !== zoneRef.current.regionId) {
           const known =
             wanted === world.overworld.region.id || world.regions.some((r) => r.id === wanted);
@@ -479,7 +487,44 @@ export function WorldScreen({
     return () => {
       alive = false;
     };
-  }, [goToRegion, world, initialRegionId]);
+    // Mount only: the screen remounts for a different world; syncs keep it open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // A sync or manual rescan passes a new `world` prop. Refresh the current map
+  // in place so the player and any open panel stay where they are.
+  const lastWorldRef = useRef(world);
+  useEffect(() => {
+    if (lastWorldRef.current === world) return;
+    lastWorldRef.current = world;
+    const current = zoneRef.current;
+    if (current.kind === "overworld") {
+      detailRef.current = world.overworld;
+      controllerRef.current?.loadDetail(world.overworld);
+      setDetail(world.overworld);
+      return;
+    }
+    if (!world.regions.some((r) => r.id === current.regionId)) {
+      // The region's folder is gone: return to the campus.
+      void applyOverworld(true);
+      return;
+    }
+    let alive = true;
+    api
+      .get_region(current.regionId)
+      .then((next) => {
+        if (!alive) return;
+        detailRef.current = next;
+        controllerRef.current?.loadDetail(next);
+        setDetail(next);
+      })
+      .catch(() => {
+        /* keep the current map if the refresh fails */
+      });
+    return () => {
+      alive = false;
+    };
+  }, [world, applyOverworld]);
 
   // Persist player state on unmount.
   useEffect(() => {
@@ -653,6 +698,16 @@ export function WorldScreen({
             Open study desk
           </button>
         );
+      case "open_journal":
+        return (
+          <button
+            type="button"
+            className="px-btn px-btn-sm px-btn-primary"
+            onClick={() => setOverlay({ kind: "journal" })}
+          >
+            Open journal
+          </button>
+        );
       case "enter_region":
         return activeObject.targetRegionId != null ? (
           <button
@@ -695,9 +750,9 @@ export function WorldScreen({
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-deep text-parchment">
-      {/* Phaser viewport — always mounted, panels overlay it. Zone changes are applied
-          imperatively via controller.setZone so the detail prop stays stable; this avoids
-          PhaserGame's prop-driven loadDetail firing a second time for the same region. */}
+      {/* Phaser viewport — always mounted, panels overlay it. Zone changes and map
+          refreshes are applied imperatively through the controller; the detail
+          prop only seeds the initial map. */}
       <div className="absolute inset-0">
         <PhaserGame
           detail={world.overworld}
@@ -746,6 +801,22 @@ export function WorldScreen({
         >
           Study list: <span className="text-amber">{studyOpen}</span>
           {studyOpen > 0 ? " to go" : " all clear"}
+        </button>
+        <button
+          type="button"
+          className="hud-chip pointer-events-auto w-fit px-2.5 py-1.5 text-left font-pixel text-[8px] uppercase leading-relaxed text-parchment/85 hover:text-parchment"
+          title="Open the Knowledge Journal of pieces found in your notes"
+          onClick={() => setOverlay({ kind: "journal" })}
+        >
+          Journal: <span className="text-amber">{foundCount}</span> found
+        </button>
+        <button
+          type="button"
+          className="hud-chip pointer-events-auto w-fit px-2.5 py-1.5 text-left font-pixel text-[8px] uppercase leading-relaxed text-parchment/85 hover:text-parchment"
+          title="Open the Noticeboard and your daily goals"
+          onClick={() => setOverlay({ kind: "noticeboard" })}
+        >
+          Daily goals: <span className="text-amber">{questsDone}/{quests.length}</span>
         </button>
         {travelling && (
           <div className="hud-chip blink-slow w-fit px-2.5 py-1 font-pixel text-[8px] uppercase text-amber">
@@ -823,7 +894,9 @@ export function WorldScreen({
                       ? "Shelf"
                       : (activeObject.interactionType as string) === "open_study_desk"
                         ? "Study desk"
-                        : activeObject.interactionType === "enter_region"
+                        : (activeObject.interactionType as string) === "open_journal"
+                          ? "Journal"
+                          : activeObject.interactionType === "enter_region"
                           ? "Landmark"
                           : activeObject.interactionType === "enter_overworld"
                             ? "Waystone"
@@ -903,6 +976,7 @@ export function WorldScreen({
             isFavourite={favourites.some((f) => f.id === searchChildFile.entryId)}
             onToggleFavourite={toggleFavourite}
             onStudyChanged={refreshStudy}
+            onKnowledgeFound={refreshKnowledge}
             onOpenEntry={(entryId) =>
               setOverlay({ kind: "search", child: { kind: "file", entryId } })
             }
@@ -933,6 +1007,7 @@ export function WorldScreen({
             recents={recent}
             favourites={favourites}
             onToggleFavourite={toggleFavourite}
+            onKnowledgeFound={refreshKnowledge}
           />
         </ModalShell>
       )}
@@ -952,6 +1027,7 @@ export function WorldScreen({
             isFavourite={favourites.some((f) => f.id === overlay.entryId)}
             onToggleFavourite={toggleFavourite}
             onStudyChanged={refreshStudy}
+            onKnowledgeFound={refreshKnowledge}
             onOpenEntry={(entryId) => setOverlay({ kind: "file", entryId })}
             onBrowseFolder={(entry) =>
               setOverlay({ kind: "folder", parentId: entry.id, folderName: entry.name })
@@ -973,6 +1049,7 @@ export function WorldScreen({
             recents={recent}
             favourites={favourites}
             onToggleFavourite={toggleFavourite}
+            onKnowledgeFound={refreshKnowledge}
           />
         </ModalShell>
       )}
@@ -992,6 +1069,16 @@ export function WorldScreen({
             onOpened={pushRecent}
             onViewEntry={viewEntry}
             onToggleFavourite={toggleFavourite}
+          />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "journal" && (
+        <ModalShell label="Knowledge Journal" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <KnowledgeJournalPanel
+            rootName={world.rootName}
+            onClose={closeOverlay}
+            onViewEntry={viewEntry}
           />
         </ModalShell>
       )}
@@ -1047,6 +1134,7 @@ export function WorldScreen({
             onClose={closeOverlay}
             notify={notify}
             onOpened={pushRecent}
+            onKnowledgeFound={refreshKnowledge}
           />
         </ModalShell>
       )}

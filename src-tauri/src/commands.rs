@@ -17,9 +17,9 @@ use crate::content;
 use crate::db::Db;
 use crate::models::{
     AiConfig, AiStatus, AssistantAnswer, AssistantMessage, AssistantReply, ContentHit,
-    ContentStatus, DocumentInsight, DuplicateGroup, EmbeddingStatus, FileMetadata, FilePreview, FsEntry,
-    PlayerState, RegionDetail, RelatedFile, ScanStatus, ScanSummary, StudyItem, VirtualCollection,
-    WorldState,
+    ContentStatus, DocumentInsight, DuplicateGroup, EmbeddingStatus, FileMetadata, FilePreview,
+    FsEntry, KnowledgeDisplay, KnowledgeJournal, MarkFileFoundResult, PlayerState, RegionDetail,
+    RelatedFile, ScanStatus, ScanSummary, StudyItem, TopicProgress, VirtualCollection, WorldState,
 };
 use crate::scanner;
 use crate::world;
@@ -39,18 +39,17 @@ pub fn classify_kind(entry_type: &str, extension: Option<&str>) -> &'static str 
     }
     let ext = extension.unwrap_or("").to_lowercase();
     match ext.as_str() {
-        "pdf" | "doc" | "docx" | "txt" | "md" | "rtf" | "odt" | "ppt" | "pptx" | "xls"
-        | "xlsx" | "csv" | "epub" => "document",
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "tif" | "tiff" => {
-            "image"
-        }
+        "pdf" | "doc" | "docx" | "txt" | "md" | "rtf" | "odt" | "ppt" | "pptx" | "xls" | "xlsx"
+        | "csv" | "epub" => "document",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" | "ico" | "tif" | "tiff" => "image",
         "mp3" | "wav" | "ogg" | "flac" | "m4a" | "aac" | "wma" => "audio",
         "mp4" | "mkv" | "mov" | "avi" | "webm" | "wmv" | "m4v" => "video",
         "zip" | "tar" | "gz" | "tgz" | "7z" | "rar" | "bz2" | "xz" => "archive",
-        "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "c" | "cpp" | "cc"
-        | "h" | "hpp" | "java" | "kt" | "go" | "rb" | "swift" | "php" | "sh" | "bat"
-        | "ps1" | "html" | "css" | "scss" | "json" | "xml" | "yml" | "yaml" | "toml"
-        | "sql" | "lua" | "dart" => "code",
+        "rs" | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "c" | "cpp" | "cc" | "h"
+        | "hpp" | "java" | "kt" | "go" | "rb" | "swift" | "php" | "sh" | "bat" | "ps1" | "html"
+        | "css" | "scss" | "json" | "xml" | "yml" | "yaml" | "toml" | "sql" | "lua" | "dart" => {
+            "code"
+        }
         _ => "other",
     }
 }
@@ -82,9 +81,7 @@ fn resolve_validated_entry(
     let canon_candidate = fs::canonicalize(&stored)
         .map_err(|_| format!("'{}' no longer exists on disk.", entry.name))?;
     if !canon_candidate.starts_with(&canon_root) {
-        return Err(
-            "Access denied: that path is outside the selected root folder.".to_string(),
-        );
+        return Err("Access denied: that path is outside the selected root folder.".to_string());
     }
     Ok((entry, stored))
 }
@@ -356,10 +353,7 @@ pub fn get_last_root(state: State<'_, AppState>) -> Result<Option<String>, Strin
 // ------------------------------------------------------------------ v0.2.0 commands
 
 #[tauri::command]
-pub fn get_file_preview(
-    state: State<'_, AppState>,
-    entry_id: i64,
-) -> Result<FilePreview, String> {
+pub fn get_file_preview(state: State<'_, AppState>, entry_id: i64) -> Result<FilePreview, String> {
     let entry = state
         .db
         .get_entry(entry_id)?
@@ -475,66 +469,64 @@ pub fn ask_assistant(
 /// so it is a cheap candidate key, not proof of a copy. Each candidate group is
 /// split by comparing the full extracted text before it is reported.
 pub fn find_duplicates_conn(conn: &mut Connection) -> Result<Vec<DuplicateGroup>, String> {
-    let hashes: Vec<String> = {
+    // One query: pick up to 100 candidate hash buckets, read the full text of
+    // every entry in them, and split each bucket on that text in Rust.
+    let rows: Vec<(String, i64, String)> = {
         let mut stmt = conn
             .prepare(
-                "SELECT dc.content_hash
-                 FROM document_content dc
+                "SELECT dc.content_hash, dc.entry_id, dc.text
+                 FROM (
+                     SELECT dc.content_hash, COUNT(*) AS n
+                     FROM document_content dc
+                     JOIN filesystem_entries e ON e.id = dc.entry_id AND e.entry_type = 'file'
+                     WHERE dc.content_hash IS NOT NULL AND dc.content_hash <> ''
+                       AND dc.state = 'ok' AND dc.text IS NOT NULL
+                     GROUP BY dc.content_hash
+                     HAVING COUNT(*) > 1
+                     ORDER BY COUNT(*) DESC, dc.content_hash ASC
+                     LIMIT 100
+                 ) dups
+                 JOIN document_content dc ON dc.content_hash = dups.content_hash
                  JOIN filesystem_entries e ON e.id = dc.entry_id AND e.entry_type = 'file'
-                 WHERE dc.content_hash IS NOT NULL AND dc.content_hash <> '' AND dc.state = 'ok'
-                 GROUP BY dc.content_hash
-                 HAVING COUNT(*) > 1
-                 ORDER BY COUNT(*) DESC, dc.content_hash ASC
-                 LIMIT 100",
+                 WHERE dc.state = 'ok' AND dc.text IS NOT NULL
+                 ORDER BY dups.n DESC, dc.content_hash ASC, dc.entry_id ASC",
             )
             .map_err(|e| format!("Could not prepare duplicate lookup: {}", e))?;
-        let rows = stmt
-            .query_map([], |row| row.get::<_, String>(0))
+        let mapped = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
             .map_err(|e| format!("Could not find duplicates: {}", e))?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row.map_err(|e| format!("Could not read duplicate hash: {}", e))?);
-        }
-        out
+        mapped
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Could not read duplicate row: {}", e))?
     };
 
     let mut groups = Vec::new();
-    for hash in hashes {
-        // Same candidate key, so read the whole text and group on that.
-        let rows: Vec<(i64, String)> = {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT entry_id, text FROM document_content
-                     WHERE content_hash = ?1 AND state = 'ok'
-                     ORDER BY entry_id ASC",
-                )
-                .map_err(|e| format!("Could not prepare duplicate entries: {}", e))?;
-            let mapped = stmt
-                .query_map(rusqlite::params![hash], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                })
-                .map_err(|e| format!("Could not read duplicate entries: {}", e))?;
-            let mut out = Vec::new();
-            for row in mapped {
-                out.push(row.map_err(|e| format!("Could not read duplicate entry: {}", e))?);
-            }
-            out
-        };
-
-        // Insertion order keeps the output stable: text -> entry ids.
-        let mut order: Vec<String> = Vec::new();
-        let mut by_text: std::collections::HashMap<String, Vec<i64>> =
+    let mut start = 0;
+    while start < rows.len() {
+        let hash = rows[start].0.clone();
+        let mut end = start;
+        // Rows arrive ordered by hash then entry id. Group each bucket by full text
+        // in first-seen order; a shared 4096-character prefix alone is not a copy.
+        let mut order: Vec<&str> = Vec::new();
+        let mut by_text: std::collections::HashMap<&str, Vec<i64>> =
             std::collections::HashMap::new();
-        for (id, text) in rows {
-            if !by_text.contains_key(&text) {
-                order.push(text.clone());
+        while end < rows.len() && rows[end].0 == hash {
+            let (_, id, text) = &rows[end];
+            let text = text.as_str();
+            if !by_text.contains_key(text) {
+                order.push(text);
             }
-            by_text.entry(text).or_default().push(id);
+            by_text.entry(text).or_default().push(*id);
+            end += 1;
         }
-
         for text in order {
-            let ids = by_text.remove(&text).unwrap_or_default();
-            // A shared 4096-character prefix alone is not a copy.
+            let ids = by_text.remove(text).unwrap_or_default();
             if ids.len() < 2 {
                 continue;
             }
@@ -554,6 +546,7 @@ pub fn find_duplicates_conn(conn: &mut Connection) -> Result<Vec<DuplicateGroup>
                 total_bytes,
             });
         }
+        start = end;
     }
     Ok(groups)
 }
@@ -569,10 +562,7 @@ pub fn get_player_state(state: State<'_, AppState>) -> Result<PlayerState, Strin
 }
 
 #[tauri::command]
-pub fn save_player_state(
-    app_state: State<'_, AppState>,
-    state: PlayerState,
-) -> Result<(), String> {
+pub fn save_player_state(app_state: State<'_, AppState>, state: PlayerState) -> Result<(), String> {
     crate::db::save_player_state_db(&app_state.db, &state)
 }
 
@@ -665,4 +655,32 @@ pub fn set_study_item(
 #[tauri::command]
 pub fn remove_study_item(state: State<'_, AppState>, entry_id: i64) -> Result<(), String> {
     crate::db::remove_study_item_db(&state.db, entry_id)
+}
+
+// --- v0.4.0 knowledge loop (one found piece per opened note) ---
+
+#[tauri::command]
+pub fn mark_file_found(
+    state: State<'_, AppState>,
+    entry_id: i64,
+) -> Result<MarkFileFoundResult, String> {
+    crate::knowledge::mark_file_found(&state.db, entry_id)
+}
+
+#[tauri::command]
+pub fn get_knowledge_journal(state: State<'_, AppState>) -> Result<KnowledgeJournal, String> {
+    crate::knowledge::get_knowledge_journal(&state.db)
+}
+
+#[tauri::command]
+pub fn get_topic_progress(state: State<'_, AppState>) -> Result<Vec<TopicProgress>, String> {
+    crate::knowledge::get_topic_progress(&state.db)
+}
+
+#[tauri::command]
+pub fn get_knowledge_display(
+    state: State<'_, AppState>,
+    region_id: i64,
+) -> Result<KnowledgeDisplay, String> {
+    crate::knowledge::get_knowledge_display(&state.db, region_id)
 }

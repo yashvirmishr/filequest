@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import type { FsEntry, StudyItem, StudyStatus, VirtualCollection } from "../../contracts/types";
 import { api } from "../../lib/api";
 import { errorMessage, formatBytes, formatDate } from "../../lib/format";
+import { recordQuestEvent } from "../../lib/quests";
 import { loadRecents } from "../../lib/storage";
 import { PanelFrame } from "../PanelFrame";
 import { ErrorBanner, LoadingRow } from "../Toasts";
+import { StudyPractice } from "./StudyPractice";
 
 /**
  * World-styled focused study workspace opened by the `study_desk` object.
@@ -32,6 +34,7 @@ export function StudyDeskOverlay({
   const [itemsError, setItemsError] = useState<string | null>(null);
   const [itemsAttempt, setItemsAttempt] = useState(0);
   const [busyEntryId, setBusyEntryId] = useState<number | null>(null);
+  const [tab, setTab] = useState<"desk" | "cards" | "quiz">("desk");
 
   useEffect(() => {
     let alive = true;
@@ -58,8 +61,12 @@ export function StudyDeskOverlay({
 
   const advanceItem = async (item: StudyItem): Promise<void> => {
     setBusyEntryId(item.entryId);
+    const nextStatus = nextStatusFor(item.status);
     try {
-      await api.set_study_item(item.entryId, nextStatusFor(item.status), null);
+      await api.set_study_item(item.entryId, nextStatus, null);
+      if (nextStatus === "done") {
+        recordQuestEvent({ type: "study_done", entryId: item.entryId });
+      }
       setItemsAttempt((n) => n + 1);
       onStudyChanged?.();
     } catch (err) {
@@ -118,6 +125,34 @@ export function StudyDeskOverlay({
         </div>
       }
     >
+      <div
+        className="mb-4 flex flex-wrap items-center gap-2"
+        role="group"
+        aria-label="Study desk views"
+      >
+        {(
+          [
+            ["desk", "Desk"],
+            ["cards", "Flashcards"],
+            ["quiz", "Quiz"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            className={`border-[3px] px-3 py-1.5 font-pixel text-[9px] uppercase leading-none ${
+              tab === id
+                ? "border-ink bg-amber text-deep"
+                : "border-ink/40 bg-ink/5 text-ink/85 hover:bg-amber/20"
+            }`}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "desk" && (
       <div className="space-y-5">
         <section aria-labelledby="study-list-heading">
           <div className="mb-2 flex items-baseline justify-between gap-2">
@@ -300,6 +335,11 @@ export function StudyDeskOverlay({
           </div>
         </section>
       </div>
+      )}
+
+      {tab !== "desk" && (
+        <StudyPractice key={tab} mode={tab} items={items} collections={collections} />
+      )}
     </PanelFrame>
   );
 }

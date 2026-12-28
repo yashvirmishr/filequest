@@ -16,6 +16,8 @@ import type {
   FileQuestApi,
   FileQuestApiV2,
   FsEntry,
+  KnowledgeJournal,
+  MarkFileFoundResult,
   PlayerState,
   RegionDetail,
   RelatedFile,
@@ -23,6 +25,7 @@ import type {
   ScanSummary,
   StudyItem,
   StudyStatus,
+  TopicProgress,
   VirtualCollection,
   WorldState,
 } from "../contracts/types";
@@ -210,6 +213,20 @@ const tauriApi: FileQuestApiFull = {
 
   remove_study_item(entryId: number): Promise<void> {
     return invoke<void>("remove_study_item", { entryId });
+  },
+
+  // --- v0.4.0 knowledge loop ---
+
+  mark_file_found(entryId: number): Promise<MarkFileFoundResult> {
+    return invoke<MarkFileFoundResult>("mark_file_found", { entryId });
+  },
+
+  get_knowledge_journal(): Promise<KnowledgeJournal> {
+    return invoke<KnowledgeJournal>("get_knowledge_journal");
+  },
+
+  get_topic_progress(): Promise<TopicProgress[]> {
+    return invoke<TopicProgress[]>("get_topic_progress");
   },
 };
 

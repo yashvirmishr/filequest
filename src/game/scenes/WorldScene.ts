@@ -49,7 +49,6 @@ const PLAYER_FRAME_HEIGHT = 24;
 /** Distance from the sprite's bottom origin to the physics body's centre. */
 const PLAYER_BODY_CENTER_FROM_BOTTOM =
   PLAYER_FRAME_HEIGHT - (PLAYER_FRAME_HEIGHT - PLAYER_BODY_HEIGHT + PLAYER_BODY_HEIGHT / 2);
-const ENABLE_REGION_AMBIENT = true;
 
 /** Sensible existing frame to use if the object sheet lacks the new 14..17 frames. */
 const OBJECT_FALLBACK_FRAMES: Partial<Record<WorldObject["objectType"], number>> = {
@@ -550,7 +549,6 @@ export class WorldScene extends Phaser.Scene {
   }
 
   private buildAmbientOverlay(detail: RegionDetail): void {
-    if (!ENABLE_REGION_AMBIENT) return;
     const mapW = detail.map.width * TILE_SIZE;
     const mapH = detail.map.height * TILE_SIZE;
     if (mapW <= 0 || mapH <= 0) return;

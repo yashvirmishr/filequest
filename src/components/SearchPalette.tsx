@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, 
 import type { ContentHit, EmbeddingStatus, FsEntry } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage, formatDate } from "../lib/format";
+import { recordQuestEvent } from "../lib/quests";
 import { EntryKindBadge } from "./KindBadge";
 import { PanelFrame } from "./PanelFrame";
 import { ErrorBanner, type Notify } from "./Toasts";
@@ -105,6 +106,7 @@ export function SearchPalette({
           setShowAll(false);
           setError(null);
           setIndex(0);
+          recordQuestEvent({ type: "search" });
         })
         .catch((err) => {
           if (!alive || reqId !== requestRef.current) return;

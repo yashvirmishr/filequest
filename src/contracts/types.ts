@@ -357,6 +357,52 @@ export interface StudyItem {
   updatedAt: number;
 }
 
+/** How a knowledge piece was chosen from the note's offline insight (v0.4.0). */
+export type KnowledgeKind = "key_point" | "topic" | "subject" | "opened";
+
+/** One knowledge piece a student found by opening a note. */
+export interface KnowledgePiece {
+  entryId: number;
+  entry: FsEntry;
+  topic: string;
+  text: string;
+  kind: KnowledgeKind;
+  /** Unix epoch milliseconds. */
+  foundAt: number;
+}
+
+/** One topic section in the Knowledge Journal. */
+export interface JournalTopic {
+  title: string;
+  /** Notes in this topic (collections, or files with this subject). */
+  total: number;
+  /** How many of them have given up their piece. */
+  found: number;
+  pieces: KnowledgePiece[];
+}
+
+/** Everything the student has found, grouped by topic. */
+export interface KnowledgeJournal {
+  topics: JournalTopic[];
+  totalFound: number;
+}
+
+/** Found / total counts for one topic (used by future topic displays). */
+export interface TopicProgress {
+  title: string;
+  total: number;
+  found: number;
+}
+
+/** Reply from `mark_file_found`. */
+export interface MarkFileFoundResult {
+  isNew: boolean;
+  piece: KnowledgePiece;
+  topic: string;
+  topicFound: number;
+  topicTotal: number;
+}
+
 /** Additive v0.2.0 commands. All existing FileQuestApi methods stay unchanged. */
 export interface FileQuestApiV2 {
   /** Incremental rescan of the current root (add/change/remove detection). */
@@ -392,6 +438,11 @@ export interface FileQuestApiV2 {
   /** Add a file to the study list or update its status/note (note omitted = keep existing). */
   set_study_item(entryId: number, status: StudyStatus, note?: string | null): Promise<StudyItem>;
   remove_study_item(entryId: number): Promise<void>;
+  /* v0.4.0 knowledge loop */
+  /** Record the first open of a note; returns its knowledge piece and topic progress. */
+  mark_file_found(entryId: number): Promise<MarkFileFoundResult>;
+  get_knowledge_journal(): Promise<KnowledgeJournal>;
+  get_topic_progress(): Promise<TopicProgress[]>;
 }
 
 export type ScreenId =

@@ -5,7 +5,7 @@ const FAVOURITES_KEY = "filequest.favourites.v1";
 const MAX_RECENTS = 10;
 const MAX_FAVOURITES = 30;
 
-function safeGet(key: string): string | null {
+export function safeGet(key: string): string | null {
   try {
     if (typeof window === "undefined" || !window.localStorage) return null;
     return window.localStorage.getItem(key);
@@ -14,7 +14,7 @@ function safeGet(key: string): string | null {
   }
 }
 
-function safeSet(key: string, value: string): void {
+export function safeSet(key: string, value: string): void {
   try {
     if (typeof window !== "undefined" && window.localStorage) {
       window.localStorage.setItem(key, value);
