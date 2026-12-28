@@ -44,6 +44,13 @@ pub struct ScanSummary {
     pub regions: u32,
     pub duration_ms: u64,
     pub errors: Vec<ScanError>,
+    /// Incremental rescan counters (0 for a full scan).
+    #[serde(default)]
+    pub added: u32,
+    #[serde(default)]
+    pub updated: u32,
+    #[serde(default)]
+    pub removed: u32,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -350,6 +357,15 @@ pub struct AssistantMessage {
     pub sources: Vec<AssistantSource>,
     pub used_ai: bool,
     pub created_at: i64,
+}
+
+/// Files whose full indexed text is identical.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateGroup {
+    pub content_hash: String,
+    pub entries: Vec<FsEntry>,
+    pub total_bytes: i64,
 }
 
 /// Assistant reply that also carries the persisted turn metadata.

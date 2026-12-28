@@ -127,17 +127,17 @@ export function SearchPalette({
     el?.scrollIntoView({ block: "nearest" });
   }, [index, showAll]);
 
+  /** Preview/browse a result in place without moving the player or opening the OS. */
   const viewResult = (entry: FsEntry) => {
-    onRevealInWorld?.(entry.id);
     onViewEntry(entry);
   };
 
-  const activate = async (entry: FsEntry) => {
+  /** Launch a file with the system's default app (folders browse in place). */
+  const openExternally = async (entry: FsEntry) => {
     if (entry.entryType === "folder") {
       viewResult(entry);
       return;
     }
-    onRevealInWorld?.(entry.id);
     try {
       await api.open_file(entry.id);
       onOpened?.(entry);
@@ -147,13 +147,11 @@ export function SearchPalette({
     }
   };
 
-  const revealInOs = async (entry: FsEntry) => {
-    try {
-      await api.reveal_file(entry.id);
-      notify("info", `Revealed ${entry.name} in your file manager.`);
-    } catch (err) {
-      notify("error", errorMessage(err));
-    }
+  /** Deliberate jump from a search result to its spot on the world map. */
+  const showInWorld = (entry: FsEntry) => {
+    if (!onRevealInWorld) return;
+    onRevealInWorld(entry.id);
+    onClose();
   };
 
   const onInputKeyDown = (e: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -166,7 +164,7 @@ export function SearchPalette({
     } else if (e.key === "Enter") {
       e.preventDefault();
       const row = visible[index];
-      if (row) void activate(row.entry);
+      if (row) viewResult(row.entry);
     }
   };
 
@@ -307,8 +305,8 @@ export function SearchPalette({
         {!loading && trimmed.length === 0 && (
           <div className="pixel-inset p-4 text-[21px] leading-tight text-ink/75">
             {tab === "contents"
-              ? "Search inside documents. Results include snippets from file contents."
-              : "Type part of a file or folder name. Use the arrow keys to pick a result, Enter opens it with your system app, and View inspects it here first."}
+              ? "Search inside indexed documents. Pick a result to preview it here, or use Show in world to jump to it on the map."
+              : "Type part of a file or folder name. Use the arrow keys to pick a result and press Enter to preview it here; Open launches a file in your system app, and Show in world jumps to it on the map."}
             {aiMode ? " AI semantic search is active." : ""}
           </div>
         )}
@@ -359,6 +357,8 @@ export function SearchPalette({
                     viewResult(entry);
                   }}
                   onKeyDown={(e) => {
+                    // Only the row itself handles keys; nested action buttons activate themselves.
+                    if (e.target !== e.currentTarget) return;
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       viewResult(entry);
@@ -403,28 +403,30 @@ export function SearchPalette({
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {entry.entryType === "file" ? (
-                      <>
-                        <button
-                          type="button"
-                          className="px-btn px-btn-xs px-btn-primary"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void activate(entry);
-                          }}
-                        >
-                          Open
-                        </button>
-                        <button
-                          type="button"
-                          className="px-btn px-btn-xs"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void revealInOs(entry);
-                          }}
-                        >
-                          Reveal
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        className="px-btn px-btn-xs px-btn-primary"
+                        title="Open with your system app"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void openExternally(entry);
+                        }}
+                      >
+                        Open
+                      </button>
+                    ) : null}
+                    {onRevealInWorld ? (
+                      <button
+                        type="button"
+                        className="px-btn px-btn-xs"
+                        title="Leave search and highlight this item on the world map"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          showInWorld(entry);
+                        }}
+                      >
+                        Show in world
+                      </button>
                     ) : null}
                     <button
                       type="button"
@@ -434,7 +436,7 @@ export function SearchPalette({
                         viewResult(entry);
                       }}
                     >
-                      View
+                      {entry.entryType === "folder" ? "Browse" : "View"}
                     </button>
                   </div>
                 </div>
@@ -447,7 +449,7 @@ export function SearchPalette({
           <span>
             <span className="keycap mr-1">↑</span>
             <span className="keycap mr-1">↓</span> move ·{" "}
-            <span className="keycap mr-1">Enter</span> open ·{" "}
+            <span className="keycap mr-1">Enter</span> preview ·{" "}
             <span className="keycap mr-1">Esc</span> close
           </span>
           <span>

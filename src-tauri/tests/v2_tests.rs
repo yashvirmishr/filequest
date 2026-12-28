@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use filequest_lib::db::Db;
 use filequest_lib::models::{ContentState, ContentStatus, ScanStatus};
-use filequest_lib::{ai, chunk, content, db, extract, scanner, world};
+use filequest_lib::{ai, chunk, commands, content, db, extract, scanner, world};
 
 struct TempDir {
     path: PathBuf,
@@ -303,4 +303,61 @@ fn ai_noop_flow_and_player_state_roundtrip() {
     };
     db::save_player_state_db(&db, &saved).unwrap();
     assert_eq!(db::get_player_state_db(&db).unwrap(), saved);
+}
+
+fn stored_content_hash(db: &Db, name: &str) -> String {
+    db.with_connection_mut(|conn| {
+        conn.query_row(
+            "SELECT dc.content_hash FROM document_content dc
+             JOIN filesystem_entries e ON e.id = dc.entry_id
+             WHERE e.name = ?1",
+            [name],
+            |row| row.get::<_, String>(0),
+        )
+        .map_err(|e| e.to_string())
+    })
+    .unwrap()
+}
+
+#[test]
+fn duplicates_compare_full_text_not_only_the_first_4096_chars() {
+    let root = TempDir::new("dups");
+    let p = root.path();
+    fs::create_dir_all(p.join("Notes")).unwrap();
+    // Two different notes with the same first 4096 characters.
+    let prefix = "A".repeat(4096);
+    fs::write(
+        p.join("Notes").join("long_one.txt"),
+        format!("{} ending one", prefix),
+    )
+    .unwrap();
+    fs::write(
+        p.join("Notes").join("long_two.txt"),
+        format!("{} ending two", prefix),
+    )
+    .unwrap();
+    // One real copy pair.
+    let body = "same body for both copies\n";
+    fs::write(p.join("Notes").join("copy_one.txt"), body).unwrap();
+    fs::write(p.join("Notes").join("copy_two.txt"), body).unwrap();
+    fs::write(p.join("Notes").join("other.txt"), "unrelated notes").unwrap();
+
+    let db_dir = TempDir::new("db_dups");
+    let db = Db::open(db_dir.path().join("dups.db")).unwrap();
+    scan_fixture(&db, p);
+    assert_eq!(run_index(&db).state, ContentState::Done);
+
+    // The stored hash only samples the first 4096 characters, so the two long
+    // notes land in the same candidate bucket.
+    assert_eq!(
+        stored_content_hash(&db, "long_one.txt"),
+        stored_content_hash(&db, "long_two.txt")
+    );
+
+    let groups = db.with_connection_mut(commands::find_duplicates_conn).unwrap();
+    assert_eq!(groups.len(), 1, "only the real copy pair is a group: {:?}", groups);
+    let mut names: Vec<String> = groups[0].entries.iter().map(|e| e.name.clone()).collect();
+    names.sort();
+    assert_eq!(names, vec!["copy_one.txt", "copy_two.txt"]);
+    assert!(!names.iter().any(|n| n.starts_with("long_")));
 }

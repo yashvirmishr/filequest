@@ -163,3 +163,169 @@ export function findSpawnTile(
 export function tileCenter(x: number, y: number): { x: number; y: number } {
   return { x: x * TILE_SIZE + TILE_SIZE / 2, y: y * TILE_SIZE + TILE_SIZE / 2 };
 }
+
+/** Chebyshev distance a tile may be from an object to interact with it. */
+export const INTERACT_RANGE_TILES = 1.5;
+
+function inBounds(detail: RegionDetail, x: number, y: number): boolean {
+  const { width, height } = detail.map;
+  return width > 0 && height > 0 && x >= 0 && y >= 0 && x < width && y < height;
+}
+
+/** True when a tile is inside the map, walkable terrain and not blocked by an object. */
+export function isTileWalkable(
+  detail: RegionDetail,
+  x: number,
+  y: number,
+  blockedTiles: ReadonlySet<string>,
+): boolean {
+  if (!inBounds(detail, x, y)) return false;
+  const id = detail.map.tileData[y * detail.map.width + x] ?? 0;
+  if (!isWalkableTileId(id)) return false;
+  return !blockedTiles.has(tileKey(x, y));
+}
+
+const NEIGHBOR_DELTAS: ReadonlyArray<TilePoint> = [
+  { x: 0, y: 1 },
+  { x: 0, y: -1 },
+  { x: 1, y: 0 },
+  { x: -1, y: 0 },
+];
+
+function reconstructPath(
+  cameFrom: ReadonlyMap<string, string>,
+  points: ReadonlyMap<string, TilePoint>,
+  startKey: string,
+  endKey: string,
+): TilePoint[] {
+  const path: TilePoint[] = [];
+  let cursor = endKey;
+  while (cursor !== startKey) {
+    const point = points.get(cursor);
+    if (!point) break;
+    path.push(point);
+    const parent = cameFrom.get(cursor);
+    if (parent === undefined) break;
+    cursor = parent;
+  }
+  return path.reverse();
+}
+
+/**
+ * Breadth-first path over walkable tiles. Returns the tiles to step on after
+ * `from` (including `to`), `[]` when already there, or `null` when unreachable.
+ */
+export function findTilePath(
+  detail: RegionDetail,
+  from: TilePoint,
+  to: TilePoint,
+  blockedTiles: ReadonlySet<string> = collectBlockedTiles(detail.objects),
+): TilePoint[] | null {
+  if (!inBounds(detail, to.x, to.y)) return null;
+  if (!isTileWalkable(detail, to.x, to.y, blockedTiles)) return null;
+  if (from.x === to.x && from.y === to.y) return [];
+
+  const startKey = tileKey(from.x, from.y);
+  const endKey = tileKey(to.x, to.y);
+  const visited = new Set<string>([startKey]);
+  const cameFrom = new Map<string, string>();
+  const points = new Map<string, TilePoint>([[startKey, from]]);
+  const queue: TilePoint[] = [from];
+  let head = 0;
+
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const curKey = tileKey(cur.x, cur.y);
+    for (const delta of NEIGHBOR_DELTAS) {
+      const nx = cur.x + delta.x;
+      const ny = cur.y + delta.y;
+      if (!isTileWalkable(detail, nx, ny, blockedTiles)) continue;
+      const nk = tileKey(nx, ny);
+      if (visited.has(nk)) continue;
+      visited.add(nk);
+      cameFrom.set(nk, curKey);
+      points.set(nk, { x: nx, y: ny });
+      if (nk === endKey) {
+        return reconstructPath(cameFrom, points, startKey, endKey);
+      }
+      queue.push({ x: nx, y: ny });
+    }
+  }
+  return null;
+}
+
+/**
+ * Find the shortest walkable path that brings the player within interaction
+ * range of `obj`. Returns `[]` when already in range, or `null` if no reachable
+ * tile is close enough.
+ */
+export function findPathToInteractionTile(
+  detail: RegionDetail,
+  obj: WorldObject,
+  from: TilePoint,
+  blockedTiles: ReadonlySet<string> = collectBlockedTiles(detail.objects),
+): TilePoint[] | null {
+  const goal = getInteractionTile(obj);
+  const inRange = (t: TilePoint): boolean =>
+    Math.hypot(t.x - goal.x, t.y - goal.y) <= INTERACT_RANGE_TILES;
+
+  if (inRange(from) && isTileWalkable(detail, from.x, from.y, blockedTiles)) {
+    return [];
+  }
+
+  const startKey = tileKey(from.x, from.y);
+  const visited = new Set<string>([startKey]);
+  const cameFrom = new Map<string, string>();
+  const points = new Map<string, TilePoint>([[startKey, from]]);
+  const queue: TilePoint[] = [from];
+  let head = 0;
+
+  while (head < queue.length) {
+    const cur = queue[head++];
+    const curKey = tileKey(cur.x, cur.y);
+    for (const delta of NEIGHBOR_DELTAS) {
+      const nx = cur.x + delta.x;
+      const ny = cur.y + delta.y;
+      if (!isTileWalkable(detail, nx, ny, blockedTiles)) continue;
+      const nk = tileKey(nx, ny);
+      if (visited.has(nk)) continue;
+      visited.add(nk);
+      cameFrom.set(nk, curKey);
+      const next = { x: nx, y: ny };
+      points.set(nk, next);
+      if (inRange(next)) {
+        return reconstructPath(cameFrom, points, startKey, nk);
+      }
+      queue.push(next);
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolve a clicked tile to a world object. Exact-tile objects (books, signs,
+ * desks...) win over a building footprint the tile might also belong to.
+ */
+export function findObjectAtTile(
+  detail: RegionDetail,
+  tileX: number,
+  tileY: number,
+): WorldObject | null {
+  let building: WorldObject | null = null;
+  for (const obj of detail.objects) {
+    if (obj.objectType === "building") {
+      // 3x3 footprint spans x-1..x+1, y-2..y with the entrance at positionX/Y.
+      if (
+        tileX >= obj.positionX - 1 &&
+        tileX <= obj.positionX + 1 &&
+        tileY >= obj.positionY - 2 &&
+        tileY <= obj.positionY
+      ) {
+        building = obj;
+      }
+    } else if (obj.positionX === tileX && obj.positionY === tileY) {
+      return obj;
+    }
+  }
+  return building;
+}

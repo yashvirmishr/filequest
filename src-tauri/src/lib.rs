@@ -140,6 +140,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::select_root_directory,
             commands::scan_directory,
+            commands::rescan_directory,
             commands::get_scan_status,
             commands::cancel_scan,
             commands::get_directory_tree,
@@ -171,6 +172,7 @@ pub fn run() {
             commands::ask_assistant_turn,
             commands::get_assistant_history,
             commands::clear_assistant_history,
+            commands::find_duplicates,
             commands::get_embedding_status,
             commands::start_embedding_index,
             commands::cancel_embedding_index,

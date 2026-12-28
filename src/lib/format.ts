@@ -121,6 +121,13 @@ export function fileKindFromExtension(extension: string | null | undefined): Fil
   return EXT_MAP[ext] ?? "other";
 }
 
+export function fileKindFromName(name: string): FileKind {
+  const base = baseName(name);
+  const dot = base.lastIndexOf(".");
+  if (dot <= 0 || dot === base.length - 1) return "other";
+  return fileKindFromExtension(base.slice(dot + 1));
+}
+
 export function kindForEntry(entry: FsEntry): FileKind {
   if (entry.entryType === "folder") return "folder";
   return fileKindFromExtension(entry.extension);

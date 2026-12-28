@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use filequest_lib::ai;
+use filequest_lib::ai::provider::AiProvider;
 use filequest_lib::db::Db;
 use filequest_lib::models::{AiConfig, ContentStatus, EmbeddingStatus};
 
@@ -50,6 +51,34 @@ fn main() {
             };
             let st = ai::set_ai_config(&db, &cfg)?;
             println!("configured provider={} endpoint={:?} model={:?} connected={:?}", st.provider, st.endpoint, st.model, st.connected);
+            Ok(())
+        }
+        // Real Google provider: key is read from FILEQUEST_AI_API_KEY (never printed)
+        // and stored in the OS keyring exactly like the app's AI Settings does.
+        "set-google" => {
+            let model = args.get(3).cloned();
+            let key = std::env::var("FILEQUEST_AI_API_KEY").map_err(|_| {
+                "set FILEQUEST_AI_API_KEY in the environment first".to_string()
+            })?;
+            let cfg = AiConfig {
+                enabled: true,
+                provider: "google".to_string(),
+                endpoint: None,
+                model,
+                api_key: Some(key),
+            };
+            let st = ai::set_ai_config(&db, &cfg)?;
+            println!("configured provider={} model={:?} has_key={}", st.provider, st.model, st.has_api_key);
+            Ok(())
+        }
+        "chat" => {
+            let q = args.get(3).cloned().unwrap_or_default();
+            let cfg = ai::read_config(&db)?;
+            let provider = ai::build_provider(&cfg);
+            match provider.complete_json("Reply with a JSON object only.", &q) {
+                Ok(v) => println!("chat ok: {}", v),
+                Err(e) => println!("chat error: {}", e),
+            }
             Ok(())
         }
         "disable" => {
@@ -135,6 +164,16 @@ fn main() {
         "clearhistory" => {
             ai::clear_assistant_history(&db)?;
             println!("history cleared");
+            Ok(())
+        }
+        "reindex" => {
+            let status = Arc::new(Mutex::new(ContentStatus::default()));
+            let cancel = Arc::new(AtomicBool::new(false));
+            let t0 = std::time::Instant::now();
+            filequest_lib::content::run_content_index(db.path().to_path_buf(), status.clone(), cancel);
+            let st = status.lock().unwrap().clone();
+            println!("reindex in {} ms: state={:?} indexed={} skipped={} failed={}",
+                t0.elapsed().as_millis(), st.state, st.indexed_files, st.skipped_files, st.failed_files);
             Ok(())
         }
         "contentstatus" => {

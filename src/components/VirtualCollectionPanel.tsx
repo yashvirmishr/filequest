@@ -7,6 +7,12 @@ import { EntryKindBadge } from "./KindBadge";
 import { ModalShell, PanelFrame } from "./PanelFrame";
 import { ErrorBanner, LoadingRow, type Notify } from "./Toasts";
 
+function groupingLabel(model: string): string {
+  return model === "deterministic" || model === ""
+    ? "grouped from document text"
+    : `grouped by ${model}`;
+}
+
 export function VirtualCollectionPanel({
   collectionId,
   onClose,
@@ -89,14 +95,15 @@ export function VirtualCollectionPanel({
   return (
     <>
       <PanelFrame
-        title={active?.title ?? "AI Collection"}
+        title={active?.title ?? "Collection"}
         eyebrow="Virtual collection"
         onClose={onClose}
         footer={
           active ? (
             <div className="flex flex-wrap items-center justify-between gap-2 text-[18px] text-ink/75">
               <span>
-                {entries.length} file{entries.length === 1 ? "" : "s"} · grouped by {active.model}
+                {entries.length} file{entries.length === 1 ? "" : "s"} ·{" "}
+                {groupingLabel(active.model)}
               </span>
               <span>Click a file to preview it</span>
             </div>
@@ -113,9 +120,9 @@ export function VirtualCollectionPanel({
           <div className="pixel-inset p-4 text-[21px] leading-tight text-ink/80">
             <div className="font-pixel text-[10px] uppercase text-ink">No collections yet</div>
             <p className="mt-2">
-              AI collections are groups of related documents gathered from your archive.
-              Enable AI features and generate insights or summaries to see smart collections
-              appear here.
+              Collections group related documents from your archive by topic. They are
+              built automatically from indexed document text during a scan, so they
+              appear here without any AI provider enabled.
             </p>
           </div>
         )}

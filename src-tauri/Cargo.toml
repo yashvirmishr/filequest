@@ -29,6 +29,8 @@ base64 = "0.22"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 keyring = "3"
 pdf-extract = "0.8"
+lopdf = { version = "0.34", default-features = false, features = ["nom_parser"] }
+flate2 = "1"
 
 [profile.release]
 panic = "abort"

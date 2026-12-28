@@ -9,6 +9,7 @@ import type {
   ContentHit,
   ContentStatus,
   DocumentInsight,
+  DuplicateGroup,
   EmbeddingStatus,
   FileMetadata,
   FilePreview,
@@ -93,6 +94,10 @@ const tauriApi: FileQuestApiFull = {
 
   // --- v0.2.0 intelligence commands ---
 
+  rescan_directory(): Promise<ScanSummary> {
+    return invoke<ScanSummary>("rescan_directory");
+  },
+
   get_file_preview(entryId: number): Promise<FilePreview> {
     return invoke<FilePreview>("get_file_preview", { entryId });
   },
@@ -147,6 +152,10 @@ const tauriApi: FileQuestApiFull = {
 
   get_virtual_collections(): Promise<VirtualCollection[]> {
     return invoke<VirtualCollection[]>("get_virtual_collections");
+  },
+
+  find_duplicates(): Promise<DuplicateGroup[]> {
+    return invoke<DuplicateGroup[]>("find_duplicates");
   },
 
   ask_assistant(question: string): Promise<AssistantAnswer> {

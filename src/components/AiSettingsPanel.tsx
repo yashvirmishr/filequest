@@ -14,7 +14,7 @@ import { ErrorBanner, LoadingRow, type Notify } from "./Toasts";
 const LOCAL_DEFAULT_ENDPOINT = "http://localhost:11434/v1";
 const OPENAI_DEFAULT_ENDPOINT = "https://api.openai.com/v1";
 const GOOGLE_DEFAULT_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/openai";
-const GOOGLE_DEFAULT_MODEL = "gemini-2.5-flash";
+const GOOGLE_DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 function defaultEndpoint(provider: AiProviderId): string {
   if (provider === "local") return LOCAL_DEFAULT_ENDPOINT;
@@ -198,7 +198,10 @@ export function AiSettingsPanel({
       await refreshContent();
       await refreshEmbedding();
       setConfirmDelete(false);
-      notify("success", "All AI-generated data was deleted.");
+      notify(
+        "success",
+        "AI data and settings were deleted, including the saved API key. Re-index contents to rebuild summaries and topics.",
+      );
     } catch (err) {
       notify("error", errorMessage(err));
     } finally {
@@ -587,8 +590,10 @@ export function AiSettingsPanel({
             {!confirmDelete ? (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="text-[19px] leading-tight text-ink/80">
-                  Delete AI insights, summaries, embeddings and virtual collections. Your
-                  files and AI settings stay.
+                  Delete summaries, topics, embeddings, assistant history and virtual
+                  collections. This also resets AI settings and removes the saved API
+                  key. Your files are never changed; re-index contents to rebuild
+                  summaries and topics.
                 </div>
                 <button
                   type="button"
@@ -602,10 +607,12 @@ export function AiSettingsPanel({
             ) : (
               <div className="border-[3px] border-rose bg-rose/15 p-3">
                 <div className="font-pixel text-[9px] uppercase leading-relaxed text-[#7d2a3d]">
-                  Delete all AI-generated data?
+                  Delete all AI data and settings?
                 </div>
                 <p className="mt-1 text-[19px] leading-tight text-ink/85">
-                  This cannot be undone. Your original files are never affected.
+                  This removes summaries, topic collections, embeddings, assistant
+                  history, AI settings and the saved API key. It cannot be undone. Your
+                  original files are never affected.
                 </p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button

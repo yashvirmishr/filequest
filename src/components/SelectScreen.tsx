@@ -5,7 +5,7 @@ const PROMISES: Array<{ tag: string; color: string; title: string; body: string 
     tag: "RO",
     color: "#e08a3c",
     title: "Read-only index",
-    body: "FileQuest scans folder and file names to draw the map. It never writes to your files.",
+    body: "FileQuest reads folder and file names and extracts text from supported documents (TXT, Markdown, code, DOCX, text PDFs) into a local index. It never writes to your files.",
   },
   {
     tag: "SAFE",
@@ -17,7 +17,7 @@ const PROMISES: Array<{ tag: string; color: string; title: string; body: string 
     tag: "LOCAL",
     color: "#3f6c8e",
     title: "Stays on this computer",
-    body: "Everything is stored in a small local index. No network, no accounts, no uploads.",
+    body: "Your index lives in a local database on this computer, with no account needed. AI is off until you enable a provider; if you enable a cloud provider, excerpts from the files you ask about are sent to it.",
   },
   {
     tag: "CLEAR",
@@ -129,7 +129,7 @@ export function SelectScreen({
           </button>
           <div className="flex items-center gap-3">
             <span className="hidden text-[19px] text-ink/75 sm:inline">
-              Next: a quick read-only scan
+              Next: a read-only scan of names and text
             </span>
             <button
               type="button"

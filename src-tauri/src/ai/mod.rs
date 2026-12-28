@@ -29,7 +29,7 @@ const DEFAULT_CLOUD_ENDPOINT: &str = "https://api.openai.com/v1";
 const DEFAULT_CLOUD_MODEL: &str = "gpt-4o-mini";
 // Google Gemini "AI API" is OpenAI-compatible at this endpoint (Bearer API key).
 const DEFAULT_GOOGLE_ENDPOINT: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
-const DEFAULT_GOOGLE_MODEL: &str = "gemini-2.5-flash";
+const DEFAULT_GOOGLE_MODEL: &str = "gemini-3.5-flash-lite";
 
 // ------------------------------------------------------------------ key storage
 
@@ -91,7 +91,16 @@ pub fn read_config(db: &Db) -> Result<StoredAiConfig, String> {
         .filter(|p| !p.is_empty())
         .unwrap_or_else(|| "none".to_string());
     let endpoint = db.get_state("ai_endpoint")?.filter(|e| !e.trim().is_empty());
-    let model = db.get_state("ai_model")?.filter(|m| !m.trim().is_empty());
+    let mut model = db.get_state("ai_model")?.filter(|m| !m.trim().is_empty());
+    // Google retired `gemini-2.5-flash` for new API keys (404 "no longer available").
+    // Saved configs that still point at it transparently use the current default.
+    if provider == "google" {
+        if let Some(m) = model.as_deref() {
+            if matches!(m, "gemini-2.5-flash" | "gemini-1.5-flash" | "gemini-1.5-pro") {
+                model = Some(DEFAULT_GOOGLE_MODEL.to_string());
+            }
+        }
+    }
     Ok(StoredAiConfig {
         enabled,
         provider,

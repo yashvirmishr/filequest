@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { AssistantMessage, ContentHit } from "../contracts/types";
 import { api } from "../lib/api";
-import { errorMessage } from "../lib/format";
-import { EntryKindBadge } from "./KindBadge";
+import { errorMessage, fileKindFromName } from "../lib/format";
+import { EntryKindBadge, KindBadge } from "./KindBadge";
 import { PanelFrame } from "./PanelFrame";
 import { type Notify } from "./Toasts";
 
@@ -340,11 +340,8 @@ export function AssistantPanel({
                           className="inline-flex max-w-full items-center gap-1.5 border-2 border-ink/40 bg-parchment/80 px-2 py-1 text-left text-[18px] leading-tight text-ink hover:border-ink hover:bg-amber/25"
                           onClick={() => openSource(source.entryId)}
                         >
-                          <span
-                            className="kind-badge shrink-0"
-                            style={{ background: "#e08a3c", color: "#1b1420" }}
-                          >
-                            DOC
+                          <span className="shrink-0">
+                            <KindBadge kind={fileKindFromName(source.name)} />
                           </span>
                           <span className="truncate font-pixel text-[9px] leading-relaxed">
                             {source.name}

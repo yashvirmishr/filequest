@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { GameController, GameEvent, ZoneRef } from "../contracts/game";
-import type { FsEntry, RegionDetail, VirtualCollection, WorldObject, WorldState } from "../contracts/types";
+import type { FsEntry, RegionDetail, ScanSummary, VirtualCollection, WorldObject, WorldState } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage } from "../lib/format";
+import { playSound } from "../lib/sound";
 import { addRecent, loadFavourites, loadRecents, toggleFavouriteEntry } from "../lib/storage";
 import { flavourForObject } from "../lib/worldTheme";
 import { PhaserGame } from "../game/PhaserGame";
@@ -39,6 +40,7 @@ type Overlay =
 
 const LEGEND: Array<{ key: string; label: string }> = [
   { key: "WASD", label: "Move" },
+  { key: "CLICK", label: "Walk to spot" },
   { key: "E", label: "Interact / Talk" },
   { key: "NPC", label: "Archivist Wren" },
   { key: "Tab", label: "Search" },
@@ -49,11 +51,19 @@ const LEGEND: Array<{ key: string; label: string }> = [
 export function WorldScreen({
   world,
   onClearIndex,
+  onRescan,
   notify,
+  initialRegionId = null,
+  onSessionChange,
 }: {
   world: WorldState;
   onClearIndex: () => Promise<void>;
+  onRescan: () => Promise<ScanSummary>;
   notify: Notify;
+  /** Region to open on mount, used when the screen rebuilds after a sync. */
+  initialRegionId?: number | null;
+  /** Tells the app which region the player is in and if a panel is open. */
+  onSessionChange?: (session: { regionId: number; panelOpen: boolean }) => void;
 }) {
   const controllerRef = useRef<GameController | null>(null);
 
@@ -85,6 +95,11 @@ export function WorldScreen({
     detailRef.current = detail;
     zoneRef.current = zone;
   }, [detail, zone]);
+
+  // Report the current region and whether a panel covers the game.
+  useEffect(() => {
+    onSessionChange?.({ regionId: zone.regionId, panelOpen: overlay != null });
+  }, [zone.regionId, overlay, onSessionChange]);
 
   const closeOverlay = useCallback(() => {
     setOverlay(null);
@@ -297,6 +312,7 @@ export function WorldScreen({
         break;
       case "interact": {
         const obj = ev.object;
+        playSound("select");
         setActiveObject(obj);
         // `open_study_desk` is a v0.2.0 interaction; cast so this switch keeps
         // working even when the shared contracts types lag behind the backend.
@@ -342,10 +358,12 @@ export function WorldScreen({
       }
       case "enter_region":
         if (travellingRef.current) break;
+        playSound("enter");
         void enterRegionSafe(ev.regionId);
         break;
       case "exit_region":
         if (travellingRef.current) break;
+        playSound("exit");
         void goToOverworld();
         break;
       case "zone_changed": {
@@ -386,6 +404,7 @@ export function WorldScreen({
         break;
       }
       case "error":
+        playSound("error");
         notify("error", ev.message);
         break;
     }
@@ -399,7 +418,9 @@ export function WorldScreen({
     controllerRef.current?.setInputEnabled(overlay == null && !travelling);
   }, [overlay, travelling]);
 
-  // Restore the previously saved region (and discovered set) when the world loads.
+  // Restore the region (and discovered set) when the world loads. A region given
+  // by the app wins: it is read before a sync rebuilds the screen, so a slow
+  // save cannot drop the player back at the campus.
   useEffect(() => {
     let alive = true;
     api
@@ -410,11 +431,11 @@ export function WorldScreen({
         if (st.tileX != null && st.tileY != null) {
           playerPosRef.current = { tileX: st.tileX, tileY: st.tileY };
         }
-        if (st.regionId != null && st.regionId !== zoneRef.current.regionId) {
+        const wanted = initialRegionId ?? st.regionId ?? null;
+        if (wanted != null && wanted !== zoneRef.current.regionId) {
           const known =
-            st.regionId === world.overworld.region.id ||
-            world.regions.some((r) => r.id === st.regionId);
-          if (known) await goToRegion(st.regionId, true);
+            wanted === world.overworld.region.id || world.regions.some((r) => r.id === wanted);
+          if (known) await goToRegion(wanted, true);
         }
       })
       .catch(() => {
@@ -423,7 +444,7 @@ export function WorldScreen({
     return () => {
       alive = false;
     };
-  }, [goToRegion, world]);
+  }, [goToRegion, world, initialRegionId]);
 
   // Persist player state on unmount.
   useEffect(() => {
@@ -926,6 +947,7 @@ export function WorldScreen({
           <PauseMenu
             onResume={closeOverlay}
             onClear={onClearIndex}
+            onRescan={onRescan}
             onOpenAi={() => setOverlay({ kind: "ai" })}
             notify={notify}
           />

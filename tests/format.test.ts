@@ -6,6 +6,7 @@ import {
   displayExtension,
   errorMessage,
   fileKindFromExtension,
+  fileKindFromName,
   formatBytes,
   formatDate,
   formatDateTime,
@@ -44,6 +45,24 @@ describe("fileKindFromExtension", () => {
     expect(fileKindFromExtension(undefined)).toBe("other");
     expect(fileKindFromExtension("")).toBe("other");
     expect(fileKindFromExtension("xyz")).toBe("other");
+  });
+});
+
+describe("fileKindFromName", () => {
+  it("derives the kind from the trailing extension", () => {
+    expect(fileKindFromName("Chemistry IA.pdf")).toBe("document");
+    expect(fileKindFromName("diagram.PNG")).toBe("image");
+    expect(fileKindFromName("notes.ts")).toBe("code");
+    expect(fileKindFromName("archive.zip")).toBe("archive");
+  });
+
+  it("ignores dots in parent folders and handles names without extensions", () => {
+    expect(fileKindFromName("C:/School/v1.2/README")).toBe("other");
+    expect(fileKindFromName("C:\\School\\v1.2\\photo.jpg")).toBe("image");
+    expect(fileKindFromName("noext")).toBe("other");
+    expect(fileKindFromName(".gitignore")).toBe("other");
+    expect(fileKindFromName("trailing.")).toBe("other");
+    expect(fileKindFromName("")).toBe("other");
   });
 });
 

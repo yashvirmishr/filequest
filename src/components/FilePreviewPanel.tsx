@@ -48,7 +48,10 @@ export function FilePreviewPanel({
 
   const [insight, setInsight] = useState<DocumentInsight | null>(null);
   const [insightLoading, setInsightLoading] = useState(false);
+  const [insightError, setInsightError] = useState<string | null>(null);
   const [related, setRelated] = useState<RelatedFile[]>([]);
+  const [relatedLoading, setRelatedLoading] = useState(false);
+  const [relatedError, setRelatedError] = useState<string | null>(null);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [summarising, setSummarising] = useState(false);
 
@@ -110,15 +113,18 @@ export function FilePreviewPanel({
   useEffect(() => {
     let alive = true;
     setInsight(null);
+    setInsightError(null);
     setRelated([]);
+    setRelatedError(null);
     setInsightLoading(true);
+    setRelatedLoading(true);
     api
       .get_document_insight(activeId)
       .then((ins) => {
         if (alive) setInsight(ins);
       })
-      .catch(() => {
-        /* insights are optional */
+      .catch((err) => {
+        if (alive) setInsightError(errorMessage(err));
       })
       .finally(() => {
         if (alive) setInsightLoading(false);
@@ -128,8 +134,11 @@ export function FilePreviewPanel({
       .then((rel) => {
         if (alive) setRelated(rel);
       })
-      .catch(() => {
-        /* related files are optional */
+      .catch((err) => {
+        if (alive) setRelatedError(errorMessage(err));
+      })
+      .finally(() => {
+        if (alive) setRelatedLoading(false);
       });
     api
       .get_ai_status()
@@ -214,6 +223,7 @@ export function FilePreviewPanel({
     try {
       const result = await api.summarize_file(activeId);
       setInsight(result);
+      setInsightError(null);
       notify("success", "Document insight generated.");
     } catch (err) {
       notify("error", errorMessage(err));
@@ -363,9 +373,27 @@ export function FilePreviewPanel({
                 <div className="mt-2 text-[19px] text-ink/75">Checking for insight...</div>
               )}
 
+              {!insightLoading && !insight && insightError && (
+                <div
+                  role="alert"
+                  className="mt-2 flex flex-wrap items-center justify-between gap-2 border-2 border-rose bg-rose/10 px-2.5 py-2 text-[18px] leading-tight text-[#7d2a3d]"
+                >
+                  <span className="min-w-0 flex-1 break-words">
+                    Could not check for an existing insight: {insightError}
+                  </span>
+                  <button
+                    type="button"
+                    className="px-btn px-btn-xs shrink-0"
+                    onClick={() => setAttempt((n) => n + 1)}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
               {!insightLoading && insight && <InsightView insight={insight} />}
 
-              {!insightLoading && !insight && (
+              {!insightLoading && !insight && !insightError && (
                 <div className="mt-2 space-y-2">
                   {aiEnabled ? (
                     <>
@@ -390,7 +418,31 @@ export function FilePreviewPanel({
                 </div>
               )}
 
-              {related.length > 0 && (
+              {relatedLoading && (
+                <div className="mt-4 text-[19px] text-ink/75">
+                  Finding related documents...
+                </div>
+              )}
+
+              {!relatedLoading && relatedError && (
+                <div
+                  role="alert"
+                  className="mt-4 flex flex-wrap items-center justify-between gap-2 border-2 border-rose bg-rose/10 px-2.5 py-2 text-[18px] leading-tight text-[#7d2a3d]"
+                >
+                  <span className="min-w-0 flex-1 break-words">
+                    Could not load related documents: {relatedError}
+                  </span>
+                  <button
+                    type="button"
+                    className="px-btn px-btn-xs shrink-0"
+                    onClick={() => setAttempt((n) => n + 1)}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )}
+
+              {!relatedLoading && related.length > 0 && (
                 <div className="mt-4">
                   <div className="mb-1.5 font-pixel text-[8px] uppercase tracking-wider text-ink/80">
                     Related documents

@@ -130,10 +130,16 @@ impl AiProvider for OpenAiCompatibleProvider {
                 { "role": "user", "content": user }
             ]
         });
-        let resp = self
-            .request()
-            .send_json(body)
-            .map_err(|e| format!("AI request failed: {}", e))?;
+        let resp = self.auth_request(self.request()).send_json(body).map_err(|e| match e {
+            // Surface the provider's own error message (bad model, quota, key)
+            // instead of a bare status code.
+            ureq::Error::Status(code, response) => {
+                let detail = response.into_string().unwrap_or_default();
+                let detail = detail.trim().chars().take(400).collect::<String>();
+                format!("AI request failed (HTTP {}): {}", code, detail)
+            }
+            other => format!("AI request failed: {}", other),
+        })?;
         let value: Value = resp
             .into_json()
             .map_err(|e| format!("AI response was not JSON: {}", e))?;

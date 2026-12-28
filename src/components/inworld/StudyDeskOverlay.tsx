@@ -80,7 +80,7 @@ export function StudyDeskOverlay({
             >
               What to revise
             </h3>
-            <span className="text-[17px] text-ink/65">Smart topics from your archive</span>
+            <span className="text-[17px] text-ink/65">Grouped automatically from document text</span>
           </div>
 
           {loading && <LoadingRow label="Gathering topics..." />}
@@ -91,8 +91,8 @@ export function StudyDeskOverlay({
 
           {!loading && !error && collections.length === 0 && (
             <div className="pixel-inset p-4 text-[19px] leading-tight text-ink/75">
-              No revision topics yet. Generate document insights or summaries and smart
-              collections will appear here.
+              No revision topics yet. Topics are grouped automatically from the text of
+              indexed documents and appear when a few files share a theme. No AI is needed.
             </div>
           )}
 

@@ -16,6 +16,7 @@ import type {
   ContentHit,
   ContentStatus,
   DocumentInsight,
+  DuplicateGroup,
   EmbeddingStatus,
   EntryType,
   FileMetadata,
@@ -1051,6 +1052,37 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
     return beginScan(rootName, rootPath);
   },
 
+  async rescan_directory(): Promise<ScanSummary> {
+    if (!scanStatus.rootPath || !world) {
+      throw new Error("No folder has been indexed yet. Run a full scan first.");
+    }
+    const rootPath = scanStatus.rootPath;
+    const rootName = baseName(rootPath) || "School";
+    const all = entries.filter((e) => e.parentId != null);
+    const folders = 1 + all.filter((e) => e.entryType === "folder").length;
+    const files = all.filter((e) => e.entryType === "file").length;
+    scanStatus = {
+      ...scanStatus,
+      state: "done",
+      folders,
+      files,
+      currentPath: null,
+      message: "Index is up to date.",
+    };
+    return {
+      rootPath,
+      rootName,
+      folders,
+      files,
+      regions: world.state.regions.length,
+      durationMs: 0,
+      errors: [],
+      added: 0,
+      updated: 0,
+      removed: 0,
+    };
+  },
+
   async get_scan_status(): Promise<ScanStatus> {
     return {
       ...scanStatus,
@@ -1567,6 +1599,11 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
         message: "Embedding build cancelled.",
       };
     }
+  },
+
+  async find_duplicates(): Promise<DuplicateGroup[]> {
+    // The mock content index keeps no real hashes, so report no duplicates.
+    return [];
   },
 
   async get_player_state(): Promise<PlayerState> {

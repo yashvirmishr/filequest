@@ -410,6 +410,161 @@ fn rescan_same_db_is_deterministic() {
 }
 
 #[test]
+fn incremental_rescan_picks_up_added_changed_and_removed() {
+    let fixture = make_fixture();
+    let db_dir = TempDir::new("db_incremental");
+    let db = Db::open(db_dir.path().join("incremental.db")).unwrap();
+    let status = Arc::new(Mutex::new(ScanStatus::default()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let root_str = fixture.path().to_string_lossy().to_string();
+
+    let first = scanner::perform_scan(&db, &root_str, &status, &cancel).unwrap();
+    assert_eq!(first.regions, 2);
+    let state_before = world::load_world_state(&db).unwrap().unwrap();
+    let math_before = state_before
+        .regions
+        .iter()
+        .find(|r| r.name.starts_with("Math"))
+        .cloned()
+        .expect("Math region");
+    let calc_before = db.search("calculus", 10).unwrap().remove(0);
+    let essay_before = db.search("essay", 10).unwrap().remove(0);
+    let notes_before = db.search("notes", 10).unwrap().remove(0);
+
+    // Simulate content-index rows for the essay so invalidation is observable.
+    db.with_connection_mut(|conn| {
+        conn.execute(
+            "INSERT INTO document_content
+                (entry_id, content_hash, mime, text, char_count, file_size, modified_at, extracted_at, state)
+             VALUES (?1, 'h', 'text/plain', 'old body', 8, ?2, ?3, 0, 'ok')",
+            rusqlite::params![essay_before.id, essay_before.file_size, essay_before.modified_at],
+        )
+        .map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO document_chunks (entry_id, chunk_index, text) VALUES (?1, 0, 'old body')",
+            rusqlite::params![essay_before.id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    })
+    .unwrap();
+
+    // Change on disk: modify one file, add a file, add a folder with a file,
+    // remove a file. All folders keep covering the tree except deleted file.
+    fs::write(
+        fixture.path().join("Math").join("IA").join("essay.txt"),
+        "essay body with much more text",
+    )
+    .unwrap();
+    fs::write(
+        fixture.path().join("Math").join("IA").join("new.txt"),
+        "brand new file",
+    )
+    .unwrap();
+    fs::create_dir_all(fixture.path().join("Math").join("Extra")).unwrap();
+    fs::write(
+        fixture.path().join("Math").join("Extra").join("extra.md"),
+        "extra",
+    )
+    .unwrap();
+    fs::remove_file(fixture.path().join("Math").join("IA").join("notes.md")).unwrap();
+
+    let second = scanner::perform_incremental_scan(&db, &status, &cancel).unwrap();
+    assert_eq!(status.lock().unwrap().state, ScanState::Done);
+    // added: new.txt + Extra folder + Extra/extra.md = 3; updated: essay.txt = 1;
+    // removed: notes.md = 1.
+    assert_eq!(second.added, 3, "added");
+    assert_eq!(second.updated, 1, "updated");
+    assert_eq!(second.removed, 1, "removed");
+    assert_eq!(second.regions, 2);
+    assert_eq!(second.files, 6);
+    assert_eq!(second.folders, 5);
+
+    // Unchanged entry keeps its id.
+    let calc_after = db.search("calculus", 10).unwrap().remove(0);
+    assert_eq!(calc_after.id, calc_before.id);
+    // Changed entry keeps its id, takes the new size, and loses derived rows.
+    let essay_after = db.search("essay", 10).unwrap().remove(0);
+    assert_eq!(essay_after.id, essay_before.id);
+    assert_ne!(essay_after.file_size, essay_before.file_size);
+    let (content_left, chunks_left): (i64, i64) = db
+        .with_connection_mut(|conn| {
+            let content: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM document_content WHERE entry_id = ?1",
+                    rusqlite::params![essay_before.id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let chunks: i64 = conn
+                .query_row(
+                    "SELECT COUNT(*) FROM document_chunks WHERE entry_id = ?1",
+                    rusqlite::params![essay_before.id],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            Ok((content, chunks))
+        })
+        .unwrap();
+    assert_eq!(content_left, 0, "stale content row must be cleared");
+    assert_eq!(chunks_left, 0, "stale chunks must be cleared");
+
+    // Removed entry is gone from the index.
+    assert_eq!(db.search("notes", 10).unwrap().len(), 0);
+    assert!(db.get_entry(notes_before.id).unwrap().is_none());
+
+    // New folder is linked correctly.
+    let extra = db
+        .search("Extra", 10)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.entry_type == "folder")
+        .expect("Extra folder");
+    let extra_children = db.get_children(extra.id).unwrap();
+    assert_eq!(extra_children.len(), 1);
+    assert_eq!(extra_children[0].relative_path, "Math/Extra/extra.md");
+
+    // World refreshed: region id is preserved and the new file is listed.
+    let state_after = world::load_world_state(&db).unwrap().unwrap();
+    assert_eq!(state_after.root_entry_id, state_before.root_entry_id);
+    let math_after = state_after
+        .regions
+        .iter()
+        .find(|r| r.id == math_before.id)
+        .expect("Math region id must be preserved");
+    assert_eq!(math_after.name, math_before.name);
+    let detail = world::load_region(&db, math_after.id).unwrap();
+    assert!(detail.files.iter().any(|f| f.name == "new.txt"));
+    assert!(!detail.files.iter().any(|f| f.name == "notes.md"));
+    // Overlay objects (Archivist NPC + study desk) are present after refresh.
+    assert!(state_after
+        .overworld
+        .objects
+        .iter()
+        .any(|o| o.object_type == "npc"));
+    assert!(detail.objects.iter().any(|o| o.object_type == "study_desk"));
+
+    // Second incremental run with no disk changes reports zero changes and
+    // keeps every entry id stable.
+    let calc_stable = db.search("calculus", 10).unwrap().remove(0);
+    let third = scanner::perform_incremental_scan(&db, &status, &cancel).unwrap();
+    assert_eq!((third.added, third.updated, third.removed), (0, 0, 0));
+    assert_eq!(third.regions, 2);
+    assert_eq!(db.search("calculus", 10).unwrap().remove(0).id, calc_stable.id);
+    assert_eq!(world::load_world_state(&db).unwrap().unwrap().root_entry_id, state_before.root_entry_id);
+}
+
+#[test]
+fn incremental_rescan_requires_existing_index() {
+    let db_dir = TempDir::new("db_incremental_empty");
+    let db = Db::open(db_dir.path().join("empty.db")).unwrap();
+    let status = Arc::new(Mutex::new(ScanStatus::default()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let err = scanner::perform_incremental_scan(&db, &status, &cancel).unwrap_err();
+    assert!(err.contains("full scan"), "unexpected error: {}", err);
+}
+
+#[test]
 fn cancelled_or_invalid_scan_preserves_previous_index() {
     let fixture = make_fixture();
     let db_dir = TempDir::new("db_cancel");

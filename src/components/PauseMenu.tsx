@@ -1,5 +1,7 @@
 import { useState } from "react";
+import type { ScanSummary } from "../contracts/types";
 import { errorMessage } from "../lib/format";
+import { isSoundEnabled, setSoundEnabled } from "../lib/sound";
 import { PanelFrame } from "./PanelFrame";
 import { type Notify } from "./Toasts";
 
@@ -14,16 +16,42 @@ const CONTROLS: Array<{ key: string; action: string }> = [
 export function PauseMenu({
   onResume,
   onClear,
+  onRescan,
   onOpenAi,
   notify,
 }: {
   onResume: () => void;
   onClear: () => Promise<void>;
+  onRescan: () => Promise<ScanSummary>;
   onOpenAi: () => void;
   notify: Notify;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [clearing, setClearing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
+
+  const handleRescan = async () => {
+    setSyncing(true);
+    try {
+      const summary = await onRescan();
+      const added = summary.added ?? 0;
+      const updated = summary.updated ?? 0;
+      const removed = summary.removed ?? 0;
+      if (added + updated + removed === 0) {
+        notify("success", "Everything is up to date.");
+      } else {
+        notify(
+          "success",
+          `Index synced: ${added} added, ${updated} changed, ${removed} removed.`,
+        );
+      }
+    } catch (err) {
+      notify("error", errorMessage(err));
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   const handleClear = async () => {
     setClearing(true);
@@ -51,8 +79,29 @@ export function PauseMenu({
           <button type="button" className="px-btn px-btn-primary" onClick={onResume}>
             Resume
           </button>
+          <button
+            type="button"
+            className="px-btn"
+            onClick={() => void handleRescan()}
+            disabled={clearing || syncing}
+            title="Pick up files that were added, changed or removed"
+          >
+            {syncing ? "Syncing..." : "Sync changes"}
+          </button>
           <button type="button" className="px-btn" onClick={onOpenAi} disabled={clearing}>
             AI Settings
+          </button>
+          <button
+            type="button"
+            className="px-btn"
+            onClick={() => {
+              const next = !soundOn;
+              setSoundOn(next);
+              setSoundEnabled(next);
+            }}
+            title="Turn world and interaction sounds on or off"
+          >
+            Sound: {soundOn ? "On" : "Off"}
           </button>
           {!confirming && (
             <button

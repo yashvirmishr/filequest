@@ -6,6 +6,7 @@
 //! transaction, so a cancelled or failed scan leaves the previous index and
 //! world completely intact.
 
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -392,11 +393,523 @@ pub fn scan_into(
         regions: 0, // filled in after world generation
         duration_ms: 0,
         errors,
+        added: 0,
+        updated: 0,
+        removed: 0,
     };
     Ok(ScanOutcome {
         summary,
         root_entry_id,
     })
+}
+
+// ------------------------------------------------------------------ incremental rescan
+
+struct WalkedEntry {
+    relative_path: String,
+    parent_relative: String,
+    name: String,
+    absolute_path: String,
+    extension: Option<String>,
+    entry_type: &'static str,
+    file_size: Option<i64>,
+    modified_at: Option<i64>,
+}
+
+struct WalkOutcome {
+    root_name: String,
+    entries: Vec<WalkedEntry>,
+    folders: u32,
+    files: u32,
+    errors: Vec<ScanError>,
+    capped: bool,
+    had_read_errors: bool,
+}
+
+/// Walk the current filesystem using the same rules as the full scan (noise
+/// dirs/files skipped, symlinks ignored, same entry cap) but without touching
+/// the database. Returns entries in parent-before-child order.
+fn walk_tree(
+    root: &Path,
+    root_abs: &str,
+    status: &Arc<Mutex<ScanStatus>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<WalkOutcome, String> {
+    let meta = fs::metadata(root)
+        .map_err(|e| format!("Cannot access folder '{}': {}", root_abs, e))?;
+    if !meta.is_dir() {
+        return Err(format!("'{}' is not a directory.", root_abs));
+    }
+
+    let root_name = root_display_name(root);
+    let mut errors: Vec<ScanError> = Vec::new();
+    let mut folders: u32 = 1;
+    let mut files: u32 = 0;
+    let mut entries: Vec<WalkedEntry> = Vec::new();
+    entries.push(WalkedEntry {
+        relative_path: String::new(),
+        parent_relative: String::new(),
+        name: root_name.clone(),
+        absolute_path: root_abs.to_string(),
+        extension: None,
+        entry_type: "folder",
+        file_size: None,
+        modified_at: meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as i64),
+    });
+    let mut entry_count: usize = 1;
+    let mut stack: Vec<(PathBuf, String)> = vec![(root.to_path_buf(), String::new())];
+    let mut capped = false;
+    let mut cancelled = false;
+    let mut had_read_errors = false;
+    let mut since_update: usize = 0;
+
+    'walk: while let Some((dir, rel_prefix)) = stack.pop() {
+        if cancel.load(Ordering::Relaxed) {
+            cancelled = true;
+            break;
+        }
+        let read_dir = match fs::read_dir(&dir) {
+            Ok(rd) => rd,
+            Err(e) => {
+                had_read_errors = true;
+                let msg = e.to_string();
+                errors.push(ScanError {
+                    path: dir.to_string_lossy().to_string(),
+                    message: msg.clone(),
+                });
+                set_status(status, |s| {
+                    s.errors.push(ScanError {
+                        path: dir.to_string_lossy().to_string(),
+                        message: msg,
+                    });
+                });
+                continue;
+            }
+        };
+
+        let mut children: Vec<(PathBuf, String, fs::Metadata)> = Vec::new();
+        for item in read_dir {
+            match item {
+                Ok(entry) => {
+                    let path = entry.path();
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    match fs::symlink_metadata(&path) {
+                        Ok(md) => {
+                            if md.file_type().is_symlink() {
+                                continue;
+                            }
+                            children.push((path, name, md));
+                        }
+                        Err(e) => {
+                            had_read_errors = true;
+                            errors.push(ScanError {
+                                path: path.to_string_lossy().to_string(),
+                                message: e.to_string(),
+                            });
+                        }
+                    }
+                }
+                Err(e) => {
+                    had_read_errors = true;
+                    errors.push(ScanError {
+                        path: dir.to_string_lossy().to_string(),
+                        message: e.to_string(),
+                    });
+                }
+            }
+        }
+        children.sort_by(|a, b| {
+            a.1.to_lowercase()
+                .cmp(&b.1.to_lowercase())
+                .then_with(|| a.1.cmp(&b.1))
+        });
+
+        let mut child_dirs: Vec<(PathBuf, String)> = Vec::new();
+        for (path, name, md) in children {
+            if cancel.load(Ordering::Relaxed) {
+                cancelled = true;
+                break 'walk;
+            }
+            if entry_count >= MAX_ENTRIES {
+                capped = true;
+                break 'walk;
+            }
+            let is_dir = md.is_dir();
+            if is_dir && is_noise_dir(&name) {
+                continue;
+            }
+            if !is_dir && is_noise_file(&name) {
+                continue;
+            }
+            let relative = if rel_prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{}/{}", rel_prefix, name)
+            };
+            let modified_at = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_millis() as i64);
+            let extension = if is_dir {
+                None
+            } else {
+                path.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.to_lowercase())
+            };
+            entries.push(WalkedEntry {
+                relative_path: relative.clone(),
+                parent_relative: rel_prefix.clone(),
+                name,
+                absolute_path: path.to_string_lossy().to_string(),
+                extension,
+                entry_type: if is_dir { "folder" } else { "file" },
+                file_size: if is_dir { None } else { Some(md.len() as i64) },
+                modified_at,
+            });
+            entry_count += 1;
+            if is_dir {
+                folders += 1;
+                child_dirs.push((path.clone(), relative));
+            } else {
+                files += 1;
+            }
+            since_update += 1;
+            if since_update >= 50 {
+                since_update = 0;
+                let cur = path.to_string_lossy().to_string();
+                set_status(status, |s| {
+                    s.folders = folders;
+                    s.files = files;
+                    s.current_path = Some(cur.clone());
+                });
+            }
+        }
+        for job in child_dirs.into_iter().rev() {
+            stack.push(job);
+        }
+    }
+
+    if cancelled {
+        set_status(status, |s| {
+            s.state = ScanState::Cancelled;
+            s.current_path = None;
+            s.message = Some("Scan cancelled.".to_string());
+        });
+        return Err("Scan cancelled".to_string());
+    }
+    if capped {
+        let message = format!(
+            "Entry limit of {} reached; some files and folders were skipped.",
+            MAX_ENTRIES
+        );
+        errors.push(ScanError {
+            path: root_abs.to_string(),
+            message: message.clone(),
+        });
+        set_status(status, |s| {
+            s.errors.push(ScanError {
+                path: root_abs.to_string(),
+                message,
+            });
+        });
+    }
+
+    Ok(WalkOutcome {
+        root_name,
+        entries,
+        folders,
+        files,
+        errors,
+        capped,
+        had_read_errors,
+    })
+}
+
+struct ExistingEntryRow {
+    id: i64,
+    entry_type: String,
+    extension: Option<String>,
+    file_size: Option<i64>,
+    modified_at: Option<i64>,
+}
+
+fn new_entry_from_walk(entry: &WalkedEntry, parent_id: Option<i64>, now: i64) -> NewEntry {
+    NewEntry {
+        parent_id,
+        name: entry.name.clone(),
+        relative_path: entry.relative_path.clone(),
+        absolute_path: entry.absolute_path.clone(),
+        extension: entry.extension.clone(),
+        entry_type: entry.entry_type.to_string(),
+        file_size: entry.file_size,
+        modified_at: entry.modified_at,
+        last_scanned_at: now,
+    }
+}
+
+/// Incremental rescan: diff the current filesystem against the existing index.
+/// Unchanged entries keep their ids (so world links, favourites and recents
+/// stay valid); changed files are updated in place and their derived content
+/// rows are dropped; new entries are inserted; vanished entries are deleted.
+/// The world is rebuilt only when the file tree changed, and existing region
+/// ids are preserved. Runs inside one transaction: cancel/error keeps the old
+/// index intact.
+pub fn perform_incremental_scan(
+    db: &Db,
+    status: &Arc<Mutex<ScanStatus>>,
+    cancel: &Arc<AtomicBool>,
+) -> Result<ScanSummary, String> {
+    let started = Instant::now();
+    let stored_root = match db.get_state("root_path")? {
+        Some(p) if !p.is_empty() => p,
+        _ => {
+            let msg = "No folder has been indexed yet. Run a full scan first.".to_string();
+            set_error_status(status, "", &msg);
+            return Err(msg);
+        }
+    };
+    let (root, root_abs) = match prepare_root(&stored_root) {
+        Ok(v) => v,
+        Err(e) => {
+            set_error_status(status, &stored_root, &e);
+            return Err(e);
+        }
+    };
+    let root_entry_id = match db.root_entry_id()? {
+        Some(id) => id,
+        None => {
+            let msg = "No folder has been indexed yet. Run a full scan first.".to_string();
+            set_error_status(status, &root_abs, &msg);
+            return Err(msg);
+        }
+    };
+
+    set_status(status, |s| {
+        s.state = ScanState::Scanning;
+        s.root_path = Some(root_abs.clone());
+        s.folders = 0;
+        s.files = 0;
+        s.current_path = Some(root_abs.clone());
+        s.errors.clear();
+        s.message = Some("Checking for changes...".to_string());
+    });
+
+    let internal_abs = root.to_string_lossy().to_string();
+    let result = db.with_connection_mut(|conn| -> Result<ScanSummary, String> {
+        let tx = conn
+            .transaction()
+            .map_err(|e| format!("Could not start rescan transaction: {}", e))?;
+        let walk = walk_tree(&root, &internal_abs, status, cancel)?;
+        let now = unix_ms();
+
+        let mut existing: HashMap<String, ExistingEntryRow> = HashMap::new();
+        {
+            let mut stmt = tx
+                .prepare(
+                    "SELECT id, relative_path, entry_type, extension, file_size, modified_at
+                     FROM filesystem_entries",
+                )
+                .map_err(|e| format!("Could not read the existing index: {}", e))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(1)?,
+                        ExistingEntryRow {
+                            id: row.get(0)?,
+                            entry_type: row.get(2)?,
+                            extension: row.get(3)?,
+                            file_size: row.get(4)?,
+                            modified_at: row.get(5)?,
+                        },
+                    ))
+                })
+                .map_err(|e| format!("Could not read the existing index: {}", e))?;
+            for row in rows {
+                let (rel, info) =
+                    row.map_err(|e| format!("Could not read an index row: {}", e))?;
+                existing.insert(rel, info);
+            }
+        }
+        if !existing.contains_key("") {
+            return Err("The saved index is incomplete. Run a full scan again.".to_string());
+        }
+
+        let mut id_by_rel: HashMap<String, i64> = existing
+            .iter()
+            .map(|(rel, row)| (rel.clone(), row.id))
+            .collect();
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut added: u32 = 0;
+        let mut updated: u32 = 0;
+        let mut removed: u32 = 0;
+        let mut world_dirty = false;
+
+        for entry in &walk.entries {
+            seen.insert(entry.relative_path.clone());
+            match existing.get(&entry.relative_path) {
+                Some(old) if old.entry_type != entry.entry_type => {
+                    // The path changed between file and folder: replace the row.
+                    db::invalidate_entry_derived_conn(&tx, old.id)?;
+                    tx.execute(
+                        "DELETE FROM filesystem_entries WHERE id = ?1",
+                        rusqlite::params![old.id],
+                    )
+                    .map_err(|e| format!("Could not remove replaced entry: {}", e))?;
+                    let parent_id = if entry.relative_path.is_empty() {
+                        None
+                    } else {
+                        id_by_rel.get(&entry.parent_relative).copied()
+                    };
+                    let new_id = insert_entry_conn(&tx, &new_entry_from_walk(entry, parent_id, now))
+                        .map_err(|e| format!("Could not insert '{}': {}", entry.relative_path, e))?;
+                    id_by_rel.insert(entry.relative_path.clone(), new_id);
+                    updated += 1;
+                    world_dirty = true;
+                }
+                Some(old) if entry.entry_type == "folder" => {
+                    db::update_entry_conn(
+                        &tx,
+                        old.id,
+                        &entry.name,
+                        &entry.absolute_path,
+                        None,
+                        None,
+                        entry.modified_at,
+                        now,
+                    )?;
+                }
+                Some(old) => {
+                    let changed = old.file_size != entry.file_size
+                        || old.modified_at != entry.modified_at
+                        || old.extension != entry.extension;
+                    if changed {
+                        db::update_entry_conn(
+                            &tx,
+                            old.id,
+                            &entry.name,
+                            &entry.absolute_path,
+                            entry.extension.as_deref(),
+                            entry.file_size,
+                            entry.modified_at,
+                            now,
+                        )?;
+                        db::invalidate_entry_derived_conn(&tx, old.id)?;
+                        updated += 1;
+                    }
+                }
+                None => {
+                    let parent_id = if entry.relative_path.is_empty() {
+                        None
+                    } else {
+                        id_by_rel.get(&entry.parent_relative).copied()
+                    };
+                    let new_id = insert_entry_conn(&tx, &new_entry_from_walk(entry, parent_id, now))
+                        .map_err(|e| format!("Could not insert '{}': {}", entry.relative_path, e))?;
+                    id_by_rel.insert(entry.relative_path.clone(), new_id);
+                    added += 1;
+                    world_dirty = true;
+                }
+            }
+        }
+
+        // Removed entries: skip when the walk was truncated or hit read errors,
+        // so a temporarily unreadable folder never drops index rows.
+        if !walk.capped && !walk.had_read_errors {
+            let removed_rows: Vec<&ExistingEntryRow> = existing
+                .iter()
+                .filter(|(rel, _)| !seen.contains(rel.as_str()))
+                .map(|(_, row)| row)
+                .collect();
+            if !removed_rows.is_empty() {
+                for row in &removed_rows {
+                    db::invalidate_entry_derived_conn(&tx, row.id)?;
+                }
+                for row in &removed_rows {
+                    tx.execute(
+                        "DELETE FROM filesystem_entries WHERE id = ?1",
+                        rusqlite::params![row.id],
+                    )
+                    .map_err(|e| format!("Could not remove missing entry: {}", e))?;
+                }
+                removed = removed_rows.len() as u32;
+                world_dirty = true;
+            }
+        }
+
+        let regions = if world_dirty {
+            let regions = world::regenerate_world_preserving_regions_into(
+                &tx,
+                &internal_abs,
+                &walk.root_name,
+                root_entry_id,
+            )?;
+            world::sync_overlay_conn(&tx)?;
+            regions
+        } else {
+            tx.query_row(
+                "SELECT COUNT(*) FROM world_regions WHERE is_overworld = 0",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(|e| format!("Could not count regions: {}", e))? as u32
+        };
+
+        let summary = ScanSummary {
+            root_path: internal_abs.clone(),
+            root_name: walk.root_name.clone(),
+            folders: walk.folders,
+            files: walk.files,
+            regions,
+            duration_ms: 0,
+            errors: walk.errors,
+            added,
+            updated,
+            removed,
+        };
+        tx.commit()
+            .map_err(|e| format!("Could not save rescan results: {}", e))?;
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)");
+        Ok(summary)
+    });
+
+    match result {
+        Ok(mut summary) => {
+            summary.duration_ms = started.elapsed().as_millis() as u64;
+            let (added, updated, removed) = (summary.added, summary.updated, summary.removed);
+            let message = if added + updated + removed == 0 {
+                "Index is up to date.".to_string()
+            } else {
+                format!(
+                    "Updated index: {} added, {} changed, {} removed.",
+                    added, updated, removed
+                )
+            };
+            set_status(status, |s| {
+                s.state = ScanState::Done;
+                s.folders = summary.folders;
+                s.files = summary.files;
+                s.current_path = None;
+                s.message = Some(message);
+            });
+            Ok(summary)
+        }
+        Err(e) => {
+            let already_cancelled = status
+                .lock()
+                .map(|s| s.state == ScanState::Cancelled)
+                .unwrap_or(false);
+            if !already_cancelled {
+                set_error_status(status, &root_abs, &e);
+            }
+            Err(e)
+        }
+    }
 }
 
 /// Full scan pipeline: clear old index, scan, generate world — all inside one

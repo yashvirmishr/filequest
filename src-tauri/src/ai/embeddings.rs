@@ -62,7 +62,8 @@ pub fn embedding_model_for(cfg: &StoredAiConfig) -> String {
                 "nomic-embed-text".to_string()
             }
         }
-        "google" => env_embedding_model().unwrap_or_else(|| "text-embedding-004".to_string()),
+        // Google retired `text-embedding-004`; `gemini-embedding-001` is the current model.
+        "google" => env_embedding_model().unwrap_or_else(|| "gemini-embedding-001".to_string()),
         "openai-compatible" => {
             env_embedding_model().unwrap_or_else(|| "text-embedding-3-small".to_string())
         }

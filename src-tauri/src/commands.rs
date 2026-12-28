@@ -8,6 +8,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+use rusqlite::Connection;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
 
@@ -16,7 +17,7 @@ use crate::content;
 use crate::db::Db;
 use crate::models::{
     AiConfig, AiStatus, AssistantAnswer, AssistantMessage, AssistantReply, ContentHit,
-    ContentStatus, DocumentInsight, EmbeddingStatus, FileMetadata, FilePreview, FsEntry,
+    ContentStatus, DocumentInsight, DuplicateGroup, EmbeddingStatus, FileMetadata, FilePreview, FsEntry,
     PlayerState, RegionDetail, RelatedFile, ScanStatus, ScanSummary, VirtualCollection,
     WorldState,
 };
@@ -190,6 +191,39 @@ pub async fn scan_directory(
         }
         Ok(Err(e)) => Err(e),
         Err(e) => Err(format!("The scan task failed: {}", e)),
+    }
+}
+
+/// Incremental rescan of the current root: picks up added, changed and removed
+/// files without clearing the index. Returns the counts in the summary.
+#[tauri::command]
+pub async fn rescan_directory(state: State<'_, AppState>) -> Result<ScanSummary, String> {
+    if state.scan_running.swap(true, Ordering::SeqCst) {
+        return Err("A scan is already running".to_string());
+    }
+    let guard = ScanRunningGuard {
+        flag: state.scan_running.clone(),
+    };
+
+    let db = state.db.clone();
+    let status = state.scan_status.clone();
+    let cancel = state.cancel_flag.clone();
+    cancel.store(false, Ordering::SeqCst);
+
+    let handle = tauri::async_runtime::spawn_blocking(move || -> Result<ScanSummary, String> {
+        let _guard = guard;
+        scanner::perform_incremental_scan(&db, &status, &cancel)
+    });
+
+    match handle.await {
+        Ok(Ok(summary)) => {
+            // Re-extract only new/changed files in the background; unchanged
+            // files are skipped by the content job.
+            let _ = spawn_content_index(&state);
+            Ok(summary)
+        }
+        Ok(Err(e)) => Err(e),
+        Err(e) => Err(format!("The rescan task failed: {}", e)),
     }
 }
 
@@ -432,6 +466,101 @@ pub fn ask_assistant(
     question: String,
 ) -> Result<AssistantAnswer, String> {
     ai::ask_assistant(&state.db, &question)
+}
+
+/// Files whose indexed text is identical. Only extracted documents appear here;
+/// images and archives are not compared yet.
+///
+/// `document_content.content_hash` is built from the first 4096 characters only,
+/// so it is a cheap candidate key, not proof of a copy. Each candidate group is
+/// split by comparing the full extracted text before it is reported.
+pub fn find_duplicates_conn(conn: &mut Connection) -> Result<Vec<DuplicateGroup>, String> {
+    let hashes: Vec<String> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT dc.content_hash
+                 FROM document_content dc
+                 JOIN filesystem_entries e ON e.id = dc.entry_id AND e.entry_type = 'file'
+                 WHERE dc.content_hash IS NOT NULL AND dc.content_hash <> '' AND dc.state = 'ok'
+                 GROUP BY dc.content_hash
+                 HAVING COUNT(*) > 1
+                 ORDER BY COUNT(*) DESC, dc.content_hash ASC
+                 LIMIT 100",
+            )
+            .map_err(|e| format!("Could not prepare duplicate lookup: {}", e))?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(0))
+            .map_err(|e| format!("Could not find duplicates: {}", e))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| format!("Could not read duplicate hash: {}", e))?);
+        }
+        out
+    };
+
+    let mut groups = Vec::new();
+    for hash in hashes {
+        // Same candidate key, so read the whole text and group on that.
+        let rows: Vec<(i64, String)> = {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT entry_id, text FROM document_content
+                     WHERE content_hash = ?1 AND state = 'ok'
+                     ORDER BY entry_id ASC",
+                )
+                .map_err(|e| format!("Could not prepare duplicate entries: {}", e))?;
+            let mapped = stmt
+                .query_map(rusqlite::params![hash], |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
+                .map_err(|e| format!("Could not read duplicate entries: {}", e))?;
+            let mut out = Vec::new();
+            for row in mapped {
+                out.push(row.map_err(|e| format!("Could not read duplicate entry: {}", e))?);
+            }
+            out
+        };
+
+        // Insertion order keeps the output stable: text -> entry ids.
+        let mut order: Vec<String> = Vec::new();
+        let mut by_text: std::collections::HashMap<String, Vec<i64>> =
+            std::collections::HashMap::new();
+        for (id, text) in rows {
+            if !by_text.contains_key(&text) {
+                order.push(text.clone());
+            }
+            by_text.entry(text).or_default().push(id);
+        }
+
+        for text in order {
+            let ids = by_text.remove(&text).unwrap_or_default();
+            // A shared 4096-character prefix alone is not a copy.
+            if ids.len() < 2 {
+                continue;
+            }
+            let mut entries = Vec::new();
+            for id in ids {
+                if let Some(entry) = crate::db::get_entry_conn(conn, id)? {
+                    entries.push(entry);
+                }
+            }
+            if entries.len() < 2 {
+                continue;
+            }
+            let total_bytes = entries.iter().filter_map(|e| e.file_size).sum();
+            groups.push(DuplicateGroup {
+                content_hash: hash.clone(),
+                entries,
+                total_bytes,
+            });
+        }
+    }
+    Ok(groups)
+}
+
+#[tauri::command]
+pub fn find_duplicates(state: State<'_, AppState>) -> Result<Vec<DuplicateGroup>, String> {
+    state.db.with_connection_mut(find_duplicates_conn)
 }
 
 #[tauri::command]

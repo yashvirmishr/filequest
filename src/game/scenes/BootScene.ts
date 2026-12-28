@@ -2,10 +2,10 @@ import Phaser from "phaser";
 import { ASSET_KEYS } from "../../contracts/game";
 
 /** Width/height (in frames) needed by the rest of the game. */
-const TERRAIN_FRAMES = 13;
+const TERRAIN_FRAMES = 16;
 const PLAYER_FRAMES = 16; // 4 columns x 4 rows
 const BUILDING_FRAMES_COUNT = 6;
-const OBJECT_FRAMES_COUNT = 14;
+const OBJECT_FRAMES_COUNT = 18;
 
 const TILE_COLORS: Record<number, string> = {
   0: "#6b9e5e", // grass
@@ -21,6 +21,9 @@ const TILE_COLORS: Record<number, string> = {
   10: "#7a5b3a", // doorway
   11: "#b0524a", // carpet
   12: "#120d16", // void
+  13: "#6b9e5e", // grass_tufts
+  14: "#6b9e5e", // grass_pebbles
+  15: "#c49a6c", // path_alt2
 };
 
 const BUILDING_ROOFS = ["#6c5b9e", "#4f8a8b", "#a9744f", "#b0524a", "#6b9e5e", "#c98a3c"];
@@ -39,6 +42,10 @@ const OBJECT_COLORS = [
   "#d9c7a0", // sign
   "#d97a9e", // flower
   "#b07a4a", // bench
+  "#b48ad9", // npc
+  "#c98a3c", // study_desk
+  "#e0b24a", // shrine
+  "#6b9fd6", // cabinet_virtual
 ];
 
 /**
@@ -62,6 +69,10 @@ export class BootScene extends Phaser.Scene {
       frameWidth: 16,
       frameHeight: 16,
     });
+    this.load.spritesheet(ASSET_KEYS.water, "/assets/sprites/water.png", {
+      frameWidth: 16,
+      frameHeight: 16,
+    });
     this.load.spritesheet(ASSET_KEYS.player, "/assets/sprites/player.png", {
       frameWidth: 16,
       frameHeight: 24,
@@ -79,6 +90,7 @@ export class BootScene extends Phaser.Scene {
   create(): void {
     this.ensureFallbackAssets();
     this.createPlayerAnimations();
+    this.createWaterAnimation();
     this.scene.start("World");
   }
 
@@ -217,6 +229,27 @@ export class BootScene extends Phaser.Scene {
       ctx.fillStyle = "rgba(0,0,0,0.14)";
       ctx.fillRect(x + 4, y, 1, 16);
       ctx.fillRect(x + 11, y + 4, 1, 12);
+    } else if (index === 13) {
+      // grass tufts
+      ctx.fillStyle = "#4f7d46";
+      ctx.fillRect(x + 3, y + 5, 1, 3);
+      ctx.fillRect(x + 5, y + 4, 1, 4);
+      ctx.fillRect(x + 10, y + 9, 1, 3);
+      ctx.fillRect(x + 12, y + 8, 1, 4);
+    } else if (index === 14) {
+      // grass pebbles
+      ctx.fillStyle = "#a7a49a";
+      ctx.fillRect(x + 4, y + 6, 2, 2);
+      ctx.fillRect(x + 9, y + 11, 3, 2);
+      ctx.fillStyle = "rgba(0,0,0,0.25)";
+      ctx.fillRect(x + 4, y + 8, 2, 1);
+      ctx.fillRect(x + 9, y + 13, 3, 1);
+    } else if (index === 15) {
+      // path_alt2: a lighter worn stone patch
+      ctx.fillStyle = "rgba(255,255,255,0.12)";
+      ctx.fillRect(x + 2, y + 3, 5, 4);
+      ctx.fillStyle = "rgba(0,0,0,0.12)";
+      ctx.fillRect(x + 9, y + 9, 4, 3);
     }
   }
 
@@ -317,6 +350,21 @@ export class BootScene extends Phaser.Scene {
       ctx.fillRect(x + 3, y + 6, 10, 1);
       ctx.fillRect(x + 3, y + 9, 10, 1);
     }
+  }
+
+  private createWaterAnimation(): void {
+    if (!this.textures.exists(ASSET_KEYS.water)) return;
+    if (this.anims.exists("water-shimmer")) return;
+    const frames: Phaser.Types.Animations.AnimationFrame[] = [];
+    for (let i = 0; i < 4; i++) {
+      frames.push({ key: ASSET_KEYS.water, frame: i });
+    }
+    this.anims.create({
+      key: "water-shimmer",
+      frames,
+      frameRate: 5,
+      repeat: -1,
+    });
   }
 
   private createPlayerAnimations(): void {

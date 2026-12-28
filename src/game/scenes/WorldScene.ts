@@ -26,9 +26,13 @@ import {
 import type { RegionDetail, WorldObject } from "../../contracts/types";
 import type { GameBridge } from "../createGame";
 import {
+  INTERACT_RANGE_TILES,
   NON_WALKABLE_TILE_IDS,
   collectBlockedTiles,
+  findObjectAtTile,
+  findPathToInteractionTile,
   findSpawnTile,
+  findTilePath,
   getBlockedTiles,
   getInteractionTile,
   isWalkableTileId,
@@ -37,12 +41,14 @@ import {
 
 const PLAYER_SPEED = 150;
 const CAMERA_ZOOM = 2.5;
-const INTERACT_RANGE_TILES = 1.5;
 const FACING_BONUS = 0.35;
 const PLAYER_BODY_WIDTH = 12;
 const PLAYER_BODY_HEIGHT = 10;
 const PLAYER_FRAME_WIDTH = 16;
 const PLAYER_FRAME_HEIGHT = 24;
+/** Distance from the sprite's bottom origin to the physics body's centre. */
+const PLAYER_BODY_CENTER_FROM_BOTTOM =
+  PLAYER_FRAME_HEIGHT - (PLAYER_FRAME_HEIGHT - PLAYER_BODY_HEIGHT + PLAYER_BODY_HEIGHT / 2);
 const ENABLE_REGION_AMBIENT = true;
 
 /** Sensible existing frame to use if the object sheet lacks the new 14..17 frames. */
@@ -113,6 +119,16 @@ export class WorldScene extends Phaser.Scene {
   private transitioning = false;
   private pendingTransition: { detail: RegionDetail; zone?: ZoneRef } | null = null;
 
+  // Pointer / click-to-move state.
+  private clickPath: TilePoint[] = [];
+  private clickedObject: WorldObject | null = null;
+  private clickMarker!: Phaser.GameObjects.Ellipse;
+  private clickTween: Phaser.Tweens.Tween | null = null;
+
+  // Animated water overlay + building name labels.
+  private waterSprites: Phaser.GameObjects.Sprite[] = [];
+  private buildingLabels: Phaser.GameObjects.Text[] = [];
+
   constructor() {
     super("World");
   }
@@ -181,6 +197,13 @@ export class WorldScene extends Phaser.Scene {
       .setResolution(TEXT_RES)
       .setVisible(false);
 
+    // --- Click-to-move destination marker ---
+    this.clickMarker = this.add
+      .ellipse(0, 0, 14, 8, 0xffe066, 0.3)
+      .setStrokeStyle(1, 0xffe066, 0.95)
+      .setDepth(999_997)
+      .setVisible(false);
+
     // --- Camera ---
     this.cameras.main.setZoom(CAMERA_ZOOM);
     this.cameras.main.setRoundPixels(true);
@@ -190,6 +213,7 @@ export class WorldScene extends Phaser.Scene {
     this.scale.on(Phaser.Scale.Events.RESIZE, this.updateCameraZoom, this);
 
     this.setupInput();
+    this.input.on(Phaser.Input.Events.POINTER_DOWN, this.handlePointerDown, this);
 
     // --- Initial map (pick up whatever detail React has right now) ---
     const initialDetail = this.bridge.getDetail();
@@ -204,6 +228,9 @@ export class WorldScene extends Phaser.Scene {
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.scale.off(Phaser.Scale.Events.RESIZE, this.updateCameraZoom, this);
+      this.input.off(Phaser.Input.Events.POINTER_DOWN, this.handlePointerDown, this);
+      this.clickTween?.stop();
+      this.clickTween = null;
       this.removeKeyboardBindings();
       this.bridge?.registerScene(null);
     });
@@ -319,6 +346,7 @@ export class WorldScene extends Phaser.Scene {
   setInputEnabled(enabled: boolean): void {
     this.inputEnabled = enabled;
     if (!enabled) {
+      this.cancelClickMove();
       this.currentTarget = null;
       if (this.marker) this.marker.setVisible(false);
       if (this.player && this.player.body) {
@@ -500,6 +528,15 @@ export class WorldScene extends Phaser.Scene {
       sprite.destroy();
     }
     this.objectSprites = [];
+    for (const sprite of this.waterSprites) {
+      sprite.destroy();
+    }
+    this.waterSprites = [];
+    for (const label of this.buildingLabels) {
+      label.destroy();
+    }
+    this.buildingLabels = [];
+    this.cancelClickMove();
     if (this.solids) {
       this.solids.clear(true, true);
     }
@@ -547,6 +584,23 @@ export class WorldScene extends Phaser.Scene {
       }
     }
     this.tilemap = map;
+
+    // Animated water on top of the static water tiles (if the sheet loaded).
+    if (this.textures.exists(ASSET_KEYS.water)) {
+      const frames = this.textures.get(ASSET_KEYS.water).frames as Record<string, unknown>;
+      if (frames["3"] !== undefined) {
+        for (let y = 0; y < height; y++) {
+          for (let x = 0; x < width; x++) {
+            if (tileData[y * width + x] !== 4) continue;
+            const sprite = this.add
+              .sprite(x * TILE_SIZE + TILE_SIZE / 2, y * TILE_SIZE + TILE_SIZE / 2, ASSET_KEYS.water, (x + y) % 4)
+              .setDepth(-99);
+            if (this.anims.exists("water-shimmer")) sprite.play("water-shimmer");
+            this.waterSprites.push(sprite);
+          }
+        }
+      }
+    }
   }
 
   private buildObjects(detail: RegionDetail): void {
@@ -566,6 +620,22 @@ export class WorldScene extends Phaser.Scene {
           .setOrigin(0.5, 1)
           .setDepth((obj.positionY + 1) * TILE_SIZE - 2);
         this.objectSprites.push(sprite);
+
+        // Name plaque above the roof on the overworld map.
+        const labelName = obj.name.length > 24 ? `${obj.name.slice(0, 23)}…` : obj.name;
+        const res = Math.max(2, Math.ceil((window.devicePixelRatio || 1) * CAMERA_ZOOM));
+        const label = this.add
+          .text(x, y - 50, labelName, {
+            fontFamily: "VT323, monospace",
+            fontSize: "9px",
+            color: "#fff6df",
+            backgroundColor: "#2b1d2ae6",
+            padding: { x: 2, y: 1 },
+          })
+          .setOrigin(0.5, 1)
+          .setDepth(999_990)
+          .setResolution(res);
+        this.buildingLabels.push(label);
       } else {
         const desiredFrame = OBJECT_FRAMES[obj.objectType] ?? 0;
         const fallbackFrame = OBJECT_FALLBACK_FRAMES[obj.objectType] ?? 0;
@@ -690,12 +760,13 @@ export class WorldScene extends Phaser.Scene {
   // Update loop
   // ---------------------------------------------------------------------------
 
-  update(time: number, _delta: number): void {
+  update(time: number, delta: number): void {
     if (!this.detail || !this.player) return;
 
     const keys = this.keys;
     let vx = 0;
     let vy = 0;
+    let keyboardMoving = false;
 
     if (this.inputEnabled && keys) {
       const left = keys.a.isDown || keys.left.isDown;
@@ -709,9 +780,36 @@ export class WorldScene extends Phaser.Scene {
       if (down) vy += 1;
 
       if (vx !== 0 || vy !== 0) {
+        keyboardMoving = true;
         const len = Math.hypot(vx, vy);
         vx = (vx / len) * PLAYER_SPEED;
         vy = (vy / len) * PLAYER_SPEED;
+      }
+    }
+
+    if (keyboardMoving) {
+      // Manual input cancels any click-to-move route.
+      this.cancelClickMove();
+    } else if (this.inputEnabled && this.clickPath.length > 0) {
+      const step = this.clickPath[0];
+      const targetX = step.x * TILE_SIZE + TILE_SIZE / 2;
+      const targetY = step.y * TILE_SIZE + TILE_SIZE / 2;
+      const currentBodyY = this.player.y - PLAYER_BODY_CENTER_FROM_BOTTOM;
+      const dx = targetX - this.player.x;
+      const dy = targetY - currentBodyY;
+      const dist = Math.hypot(dx, dy);
+      const maxStep = Math.max(2, (PLAYER_SPEED * Math.max(delta, 1)) / 1000);
+      if (dist <= maxStep) {
+        this.clickPath.shift();
+        if (this.clickPath.length === 0) {
+          const targetObj = this.clickedObject;
+          this.clickedObject = null;
+          this.hideClickMarker();
+          if (targetObj) this.triggerObject(targetObj);
+        }
+      } else {
+        vx = (dx / dist) * PLAYER_SPEED;
+        vy = (dy / dist) * PLAYER_SPEED;
       }
     }
 
@@ -866,7 +964,10 @@ export class WorldScene extends Phaser.Scene {
     if (!this.detail || !this.inputEnabled) return;
     const target = this.findInteractable();
     if (!target) return;
+    this.triggerObject(target);
+  }
 
+  private triggerObject(target: WorldObject): void {
     if (target.objectType === "building") {
       if (target.targetRegionId !== null && target.targetRegionId !== undefined) {
         this.emit({ type: "enter_region", regionId: target.targetRegionId });
@@ -878,5 +979,75 @@ export class WorldScene extends Phaser.Scene {
       return;
     }
     this.emit({ type: "interact", object: target });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Click-to-move
+  // ---------------------------------------------------------------------------
+
+  private handlePointerDown(pointer: Phaser.Input.Pointer): void {
+    if (!this.inputEnabled || !this.detail || !this.player || this.transitioning) return;
+    if (pointer.rightButtonDown()) return;
+    const worldPoint = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+    const tx = Math.floor(worldPoint.x / TILE_SIZE);
+    const ty = Math.floor(worldPoint.y / TILE_SIZE);
+    const { width, height } = this.detail.map;
+    if (tx < 0 || ty < 0 || tx >= width || ty >= height) return;
+
+    this.cancelClickMove();
+    const blocked = collectBlockedTiles(this.detail.objects);
+    const from = this.getPlayerTilePoint();
+    const clicked = findObjectAtTile(this.detail, tx, ty);
+    let path: TilePoint[] | null;
+    if (clicked) {
+      path = findPathToInteractionTile(this.detail, clicked, from, blocked);
+      this.clickedObject = path !== null ? clicked : null;
+    } else {
+      path = findTilePath(this.detail, from, { x: tx, y: ty }, blocked);
+    }
+    if (path === null) {
+      this.clickedObject = null;
+      return;
+    }
+    if (path.length === 0) {
+      if (clicked) this.triggerObject(clicked);
+      return;
+    }
+    this.clickPath = path;
+    const last = path[path.length - 1];
+    this.showClickMarker(last.x, last.y);
+  }
+
+  private showClickMarker(tileX: number, tileY: number): void {
+    if (!this.clickMarker) return;
+    this.clickTween?.stop();
+    this.clickMarker
+      .setPosition(tileX * TILE_SIZE + TILE_SIZE / 2, tileY * TILE_SIZE + TILE_SIZE / 2)
+      .setScale(1)
+      .setVisible(true);
+    this.clickTween = this.tweens.add({
+      targets: this.clickMarker,
+      scaleX: 0.6,
+      scaleY: 0.6,
+      alpha: 0.35,
+      duration: 420,
+      yoyo: true,
+      repeat: -1,
+      ease: "Sine.easeInOut",
+    });
+  }
+
+  private hideClickMarker(): void {
+    this.clickTween?.stop();
+    this.clickTween = null;
+    if (this.clickMarker) {
+      this.clickMarker.setVisible(false).setAlpha(1).setScale(1);
+    }
+  }
+
+  private cancelClickMove(): void {
+    this.clickPath = [];
+    this.clickedObject = null;
+    this.hideClickMarker();
   }
 }

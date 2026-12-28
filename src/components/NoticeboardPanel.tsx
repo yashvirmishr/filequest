@@ -1,5 +1,5 @@
-import { useState } from "react";
-import type { FsEntry, VirtualCollection, WorldState } from "../contracts/types";
+import { useEffect, useState } from "react";
+import type { DuplicateGroup, FsEntry, VirtualCollection, WorldState } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage, formatDate } from "../lib/format";
 import { EntryKindBadge } from "./KindBadge";
@@ -72,6 +72,31 @@ export function NoticeboardPanel({
   onToggleFavourite?: (entry: FsEntry) => void;
 }) {
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [duplicates, setDuplicates] = useState<DuplicateGroup[]>([]);
+  const [duplicatesLoading, setDuplicatesLoading] = useState(true);
+  const [duplicatesError, setDuplicatesError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setDuplicatesLoading(true);
+    setDuplicatesError(null);
+    api
+      .find_duplicates()
+      .then((groups) => {
+        if (alive) setDuplicates(groups);
+      })
+      .catch((err) => {
+        if (alive) setDuplicatesError(errorMessage(err));
+      })
+      .finally(() => {
+        if (alive) setDuplicatesLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const duplicateCount = duplicates.reduce((n, group) => n + group.entries.length, 0);
 
   const openEntry = async (entry: FsEntry) => {
     setBusyId(entry.id);
@@ -166,9 +191,9 @@ export function NoticeboardPanel({
           <div>
             <div className="mb-2 flex items-center gap-2">
               <span className="kind-badge" style={{ background: "#3f6c8e", color: "#f4e4c1" }}>
-                AI
+                TOPIC
               </span>
-              <h3 className="font-pixel text-[10px] uppercase text-ink">AI Collections</h3>
+              <h3 className="font-pixel text-[10px] uppercase text-ink">Topic collections</h3>
             </div>
             <div className="space-y-1.5">
               {collections.map((collection) => (
@@ -196,6 +221,63 @@ export function NoticeboardPanel({
             </div>
           </div>
         )}
+
+        <div>
+          <div className="mb-2 flex items-center gap-2">
+            <span className="kind-badge" style={{ background: "#7d5aa8", color: "#f4e4c1" }}>
+              DUP
+            </span>
+            <h3 className="font-pixel text-[10px] uppercase text-ink">Duplicate files</h3>
+          </div>
+          {duplicatesLoading && (
+            <div className="text-[19px] text-ink/75">Comparing indexed documents...</div>
+          )}
+          {!duplicatesLoading && duplicatesError && (
+            <div
+              role="alert"
+              className="border-2 border-rose bg-rose/10 px-2.5 py-2 text-[18px] leading-tight text-[#7d2a3d]"
+            >
+              Could not look for duplicates: {duplicatesError}
+            </div>
+          )}
+          {!duplicatesLoading && !duplicatesError && duplicates.length === 0 && (
+            <div className="pixel-inset p-3 text-[19px] leading-tight text-ink/75">
+              No duplicate documents found. Files with identical extracted text will
+              appear here, so you can clean them up.
+            </div>
+          )}
+          {!duplicatesLoading && !duplicatesError && duplicates.length > 0 && (
+            <div className="pixel-scroll max-h-[32vh] space-y-2 overflow-y-auto pr-1">
+              <div className="text-[18px] leading-tight text-ink/70">
+                {duplicates.length} group{duplicates.length === 1 ? "" : "s"} ·{" "}
+                {duplicateCount} files share content.
+              </div>
+              {duplicates.map((group) => (
+                <div key={group.entries[0]?.id ?? group.contentHash} className="border-[3px] border-ink/15 bg-ink/[0.03] p-2">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[18px] leading-tight text-ink/75">
+                    <span>
+                      {group.entries.length} copies · same text
+                    </span>
+                    <span>
+                      {Math.max(1, Math.round(group.totalBytes / 1024))} KB total
+                    </span>
+                  </div>
+                  <div className="space-y-1.5">
+                    {group.entries.map((entry) => (
+                      <div key={entry.id} className={busyId === entry.id ? "opacity-60" : ""}>
+                        <FileRow
+                          entry={entry}
+                          onOpen={() => void openEntry(entry)}
+                          onView={() => onViewEntry(entry)}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div>
           <div className="mb-2 flex items-center gap-2">

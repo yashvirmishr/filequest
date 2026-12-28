@@ -13,13 +13,15 @@ Version: **0.2.0** · Stack: Tauri 2 · Rust · React 19 · TypeScript · Vite 7
 ### World
 - Deterministic, persistent overworld (40×28 tiles) with subject buildings for each top-level folder and interiors per region (28×20).
 - 16×16 tile grid, 4-direction player animation, tile + object collision, camera follow with adaptive zoom, fade zone transitions.
-- Interact with doors, shelves, books, noticeboard, search terminal, and the Archivist NPC (`WASD`/arrows, `E`, `TAB`, `M`, `ESC`).
+- Rich terrain: three grass variants (plain, tufts, pebbles), three path variants, two ponds, forest edge, animated water, flowers, lamps and other decorations. Building name plaques label the campus.
+- Themed regions: each interior has its own floor pattern, rug shape and wall furniture (star lanterns and meteorites in observatories, herb planters in laboratories, reading lamps in archives, flower beds in gardens).
+- Interact with doors, shelves, books, noticeboard, search terminal, and the Archivist NPC (`WASD`/arrows, `E`, `TAB`, `M`, `ESC`). Click or tap the ground to walk there; click a building to walk to it and enter.
 - Highlight-in-world: search results can jump you to the right region and pulse the matching object.
-- Player region/position persists between sessions.
+- Player region/position persists between sessions. The map upgrade is automatic: a world built by an older layout is rebuilt once while keeping your discovered regions and position.
 
 ### Intelligence (works offline by default)
-- **Content indexing**: extracts text from txt, md, code, csv, json, html, docx and PDFs (native text; scanned image-only PDFs are reported as failures, no OCR); images get inline previews.
-- **Hybrid semantic search**: chunk embeddings are built on demand (AI Settings → Build embeddings; provider-agnostic: `nomic-embed-text` for local, `text-embedding-004` for Google, `text-embedding-3-small` for OpenAI-compatible, override with `FILEQUEST_EMBEDDING_MODEL`) and fused with FTS5 via reciprocal rank fusion; falls back to keyword search when unavailable.
+- **Content indexing**: extracts text from txt, md, code, csv, json, html, docx and PDFs (native text). Scanned image-only PDFs are OCR'd with [Tesseract](https://tesseract-ocr.github.io/) when it is installed (set `FILEQUEST_TESSERACT` or put `tesseract` on PATH). Without Tesseract they fail cleanly with a message that says how to enable OCR. Images get inline previews.
+- **Hybrid semantic search**: chunk embeddings are built on demand (AI Settings → Build embeddings; provider-agnostic: `nomic-embed-text` for local, `gemini-embedding-001` for Google, `text-embedding-3-small` for OpenAI-compatible, override with `FILEQUEST_EMBEDDING_MODEL`) and fused with FTS5 via reciprocal rank fusion; falls back to keyword search when unavailable.
 - **Full-text search (SQLite FTS5)** with ranked matches and snippets — no AI key required.
 - **Deterministic document insight**: doc type, subject, topics, key points; related documents by topic/name similarity.
 - **AI-provided insight (optional)**: summaries, classification, assistant answers grounded in your files with source references.
@@ -31,7 +33,10 @@ Version: **0.2.0** · Stack: Tauri 2 · Rust · React 19 · TypeScript · Vite 7
 ### File management
 - Welcome → select folder → live scan → world generation flow.
 - Conventional browser with sorting, kind filters, breadcrumbs, copy path.
+- **Incremental rescan**: Pause → **Sync changes** picks up files and folders added, changed or removed since the last scan without clearing the index. Unchanged entries keep their ids, and the world refreshes in place. The app also checks quietly when the window regains focus (and every two minutes) and only refreshes when something changed.
+- **Duplicate finder**: the Noticeboard lists files whose extracted text is identical, with size and copy count, so you can review them.
 - Search palette with **Names** / **Contents** / **AI** modes; previews with text, code, images; Open in OS / Reveal in file manager; recents & favourites persisted.
+- Small WebAudio sound cues for interaction and travel, with a **Sound: On/Off** toggle in the pause menu.
 
 ### Safety
 - All file access is validated in Rust and confined to the chosen root.
@@ -83,7 +88,7 @@ npm run dev:vite       # http://127.0.0.1:1420
 3. Choose a provider:
    - **Local**: endpoint `http://localhost:11434/v1` (Ollama) or `http://localhost:1234/v1` (LM Studio), model e.g. `llama3.1` or whatever you have pulled. Nothing leaves your PC.
    - **OpenAI-compatible**: your endpoint + model + API key (stored in the OS credential store; write-only from the UI).
-   - **Google Gemini (AI API)**: paste an API key from Google AI Studio; the default endpoint is `https://generativelanguage.googleapis.com/v1beta/openai` and the default model `gemini-2.5-flash` (both editable).
+   - **Google Gemini (AI API)**: paste an API key from Google AI Studio; the default endpoint is `https://generativelanguage.googleapis.com/v1beta/openai` and the default model `gemini-3.5-flash-lite` (both editable).
 4. **Test connection**, then **Save**.
 5. Use **Summarise this document** in a file preview, the **AI** tab in search, or talk to the Archivist NPC.
 
@@ -120,7 +125,7 @@ docs/                   ARCHITECTURE.md, V0.2.0_BLUEPRINT.md, V0.2.0_ENHANCEMENT
 
 - **`dlltool.exe not found` / sqlite build errors** — the bundled SQLite needs MSVC. `src-tauri/rust-toolchain.toml` pins `stable-x86_64-pc-windows-msvc`; if your install lacks it: `rustup toolchain install stable-x86_64-pc-windows-msvc`.
 - **Database location** — `%APPDATA%\com.filequest.app\filequest.db`. A corrupt DB is renamed to `filequest.db.corrupt-<ts>` and recreated automatically. Override the path with `FILEQUEST_DB_PATH`.
-- **PDF preview shows a notice** — PDF text extraction is included, but scanned (image-only) PDFs have no text layer, so there is nothing to show. Open those files with the OS app instead.
+- **Scanned PDF shows a notice** — scanned (image-only) PDFs need Tesseract OCR. Install Tesseract OCR and add `tesseract` to PATH, or set `FILEQUEST_TESSERACT` to `tesseract.exe`. Without it, the preview and content indexing show a clear "OCR is unavailable" message. Supported page images: JPEG and uncompressed/Flate-compressed bitmaps (JBIG2/CCITT/JPX-only PDFs are not OCR'd).
 - **AI key** — set via AI Settings (keyring) or the `FILEQUEST_AI_API_KEY` environment variable as a fallback.
 
 ## Credits

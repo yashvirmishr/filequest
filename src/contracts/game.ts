@@ -14,6 +14,7 @@ export const TILE_SIZE = 16;
 /** Asset keys registered in the Phaser boot scene. Must match public/assets/manifest.json. */
 export const ASSET_KEYS = {
   terrain: "terrain", // spritesheet 16x16, frames = tile ids
+  water: "water", // animated water spritesheet 16x16, 4 frames
   player: "player", // spritesheet 16x24, 4 dirs x 4 frames (down, left, right, up)
   buildings: "buildings", // spritesheet 48x48, one frame per region theme
   objects: "objects", // spritesheet 16x16, one frame per ObjectType

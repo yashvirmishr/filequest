@@ -76,6 +76,11 @@ Key types (see files for the full definitions):
 | 10 | doorway (interior exit / entrance mat) | yes |
 | 11 | carpet | yes |
 | 12 | void/black (outside bounds) | **no** |
+| 13 | grass with tufts | yes |
+| 14 | grass with pebbles | yes |
+| 15 | path_alt2 (worn stone) | yes |
+
+`water.png` is a separate 4-frame 16×16 sheet animated over water tile 4.
 
 ### Object types & interaction types
 
@@ -185,9 +190,11 @@ CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)
   `node_modules`/`target`/`.git`? NO — do not silently hide user folders; instead cap entries.
 - `world.rs`: deterministic generator (seeded by FNV-1a hash of root path + region names).
 
-  **Overworld map** — `width = 40`, `height = 28` (tiles). Outer 2-tile water border, grass field,
-  dirt-path ring/roads linking buildings, a pond, a plaza in the centre with the noticeboard,
-  search computer and fountain, central archive sign, trees/bushes/rocks/flowers scattered
+  **Overworld map** — `width = 40`, `height = 28` (tiles). Outer 2-tile water border, mixed grass
+  (plain/tufts/pebbles), dirt-path ring/roads with three path variants linking buildings, two ponds,
+  a forest edge just inside the water border, a plaza in the centre with the noticeboard,
+  search computer and fountain, central archive sign, district dressing (themed plants/lamps),
+  a readable signpost beside every building, and trees/bushes/rocks/flowers scattered
   deterministically (seeded RNG — never `rand::random`). Buildings for each top-level folder are
   placed around the plaza on a deterministic layout grid (up to 12 regions; extra folders are
   reachable via the noticeboard/browser panel). Building sprite is 3×3 tiles; its *entrance tile*
@@ -197,10 +204,12 @@ CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)
   Path tiles must connect plaza → each building entrance (simple L-shaped roads; water never
   overwrites a path).
 
-  **Region interior** — `width = 28`, `height = 20`. Wall border (tiles 8/9), floor tiles 6 or 7
-  alternating by theme, carpet strip at entrance, `portal` at bottom-centre (`enter_overworld`),
+  **Region interior** — `width = 28`, `height = 20`. Wall border (tiles 8/9), theme floor pattern
+  (stone compass ring, lab bench lanes, archive plank, garden checker, village stone walkway),
+  a theme rug shape, carpet strip at entrance, `portal` at bottom-centre (`enter_overworld`),
   one `bookshelf`/`cabinet` per direct subfolder (max 8, placed along the walls, ordered
-  alphabetically), and `book` objects for files directly in the region folder or in the first
+  alphabetically), themed wall furniture (lanterns, benches, flowers, rocks; non-structural tiles
+  only), and `book` objects for files directly in the region folder or in the first
   subfolders (max 12 books spread on floor/stands; each linked to a real file entry id). Files
   deeper than that remain accessible via the React browser panel. If a region has zero files,
   place a `sign` saying the folder is empty.
@@ -216,6 +225,8 @@ CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL)
   `accentHue` = deterministic 0..360 from folder name hash.
 
   World seed = FNV-1a(rootPath) as i64; persisted in `app_state`.
+  `world_layout_version` in `app_state` lets an existing world rebuild once after a layout
+  change, keeping region ids, discovered regions and the saved player position.
   **Stability**: re-scanning the same root keeps identical coordinates (seed derived from root path
   + index position, not from timestamps).
 
@@ -311,7 +322,9 @@ The 13 original commands, v1 tables, tile ids and world coordinates are unchange
 - Modules: `extract.rs` (offline text extraction), `chunk.rs`, `content.rs` (background
   incremental content index on its own connection), `ai/` (provider trait: Noop /
   OpenAI-compatible; API key in OS keyring).
-- Commands (`FileQuestApiV2`): `get_file_preview`, `search_content`, `start_content_index`,
+- Commands (`FileQuestApiV2`): `rescan_directory` (incremental entry diff; keeps unchanged ids,
+  invalidates derived content of changed/removed files, refreshes the world while preserving
+  region ids), `get_file_preview`, `search_content`, `start_content_index`,
   `cancel_content_index`, `get_content_status`, `get_ai_status`, `set_ai_config`,
   `test_ai_connection`, `delete_ai_data`, `get_document_insight`, `summarize_file`,
   `get_related_files`, `semantic_search`, `get_virtual_collections`, `ask_assistant`,

@@ -42,6 +42,10 @@ export interface ScanSummary {
   regions: number;
   durationMs: number;
   errors: ScanError[];
+  /** Incremental rescan counters (0 or absent for a full scan). */
+  added?: number;
+  updated?: number;
+  removed?: number;
 }
 
 export type ScanState = "idle" | "scanning" | "done" | "error" | "cancelled";
@@ -272,6 +276,13 @@ export interface RelatedFile {
   reason: string;
 }
 
+/** Files whose indexed text is identical (same content hash). */
+export interface DuplicateGroup {
+  contentHash: string;
+  entries: FsEntry[];
+  totalBytes: number;
+}
+
 export interface VirtualCollection {
   id: number;
   title: string;
@@ -335,6 +346,8 @@ export interface EmbeddingStatus {
 
 /** Additive v0.2.0 commands. All existing FileQuestApi methods stay unchanged. */
 export interface FileQuestApiV2 {
+  /** Incremental rescan of the current root (add/change/remove detection). */
+  rescan_directory(): Promise<ScanSummary>;
   get_file_preview(entryId: number): Promise<FilePreview>;
   search_content(query: string, limit: number): Promise<ContentHit[]>;
   start_content_index(): Promise<void>;
@@ -349,6 +362,8 @@ export interface FileQuestApiV2 {
   get_related_files(entryId: number, limit: number): Promise<RelatedFile[]>;
   semantic_search(query: string, limit: number): Promise<ContentHit[]>;
   get_virtual_collections(): Promise<VirtualCollection[]>;
+  /** Groups of files whose indexed text is identical. */
+  find_duplicates(): Promise<DuplicateGroup[]>;
   ask_assistant(question: string): Promise<AssistantAnswer>;
   get_player_state(): Promise<PlayerState>;
   save_player_state(state: PlayerState): Promise<void>;
