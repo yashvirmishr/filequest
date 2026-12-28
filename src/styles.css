@@ -677,3 +677,113 @@ canvas {
     animation: none !important;
   }
 }
+
+/* ---------------- Questmaster dialogue (Undertale-style) ---------------- */
+.qm-box {
+  background: #07060b;
+  border: 4px solid #ffffff;
+  box-shadow: 0 0 0 4px #07060b, 10px 10px 0 0 rgba(0, 0, 0, 0.55);
+  padding: 18px 20px;
+  color: #ffffff;
+  font-family: "VT323", monospace;
+}
+.qm-avatar {
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  background-image: url("/assets/sprites/objects.png");
+  background-repeat: no-repeat;
+  background-position: -224px 0;
+  background-size: 448px 16px;
+  image-rendering: pixelated;
+  transform: scale(3);
+  transform-origin: top left;
+  margin-right: 136px;
+  border: 2px solid #ffffff55;
+}
+.qm-text {
+  font-family: "VT323", monospace;
+  font-size: 22px;
+  line-height: 1.25;
+  color: #ffffff;
+  white-space: pre-wrap;
+}
+.qm-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.qm-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 6px 8px;
+  border: 2px solid transparent;
+  color: #ffffff;
+  cursor: pointer;
+}
+.qm-choice:hover:not(:disabled),
+.qm-choice:focus-visible {
+  border-color: #ffe066;
+  background: rgba(255, 224, 102, 0.1);
+  outline: none;
+}
+.qm-choice:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.qm-heart {
+  color: #ff4d5e;
+  font-family: "VT323", monospace;
+  font-size: 20px;
+  line-height: 1.1;
+  width: 16px;
+  flex-shrink: 0;
+}
+.qm-input {
+  flex: 1;
+  min-width: 0;
+  background: #120c18;
+  border: 2px solid #ffffff;
+  color: #ffffff;
+  font-family: "VT323", monospace;
+  font-size: 21px;
+  padding: 4px 8px;
+}
+.qm-input:focus {
+  outline: none;
+  border-color: #ffe066;
+}
+.qm-btn {
+  border: 2px solid #ffffff;
+  background: #07060b;
+  color: #ffffff;
+  font-family: "VT323", monospace;
+  font-size: 19px;
+  padding: 3px 10px;
+  cursor: pointer;
+}
+.qm-btn:hover:not(:disabled),
+.qm-btn:focus-visible {
+  background: #ffffff;
+  color: #07060b;
+  outline: none;
+}
+.qm-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.qm-btn-primary {
+  border-color: #ffe066;
+  color: #ffe066;
+}
+.qm-btn-primary:hover {
+  background: #ffe066;
+  color: #07060b;
+}
+.qm-active {
+  border-top: 2px solid #ffffff40;
+  padding-top: 10px;
+}

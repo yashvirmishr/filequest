@@ -17,6 +17,7 @@ import { MapOverlay } from "./MapOverlay";
 import { NoticeboardPanel } from "./NoticeboardPanel";
 import { ModalShell } from "./PanelFrame";
 import { PauseMenu } from "./PauseMenu";
+import { QuestMasterDialogue } from "./QuestMasterDialogue";
 import { SearchPalette } from "./SearchPalette";
 import { ThemeBadge } from "./ThemeBadge";
 import { type Notify } from "./Toasts";
@@ -33,6 +34,7 @@ type Overlay =
   | { kind: "pause" }
   | { kind: "ai" }
   | { kind: "assistant" }
+  | { kind: "questmaster" }
   | { kind: "collection"; collectionId: number | null }
   | { kind: "study_desk" }
   | { kind: "file"; entryId: number }
@@ -423,7 +425,7 @@ export function WorldScreen({
             setOverlay({ kind: "search", child: null });
             break;
           case "open_assistant":
-            setOverlay({ kind: "assistant" });
+            setOverlay({ kind: "questmaster" });
             break;
           case "open_collection":
             setOverlay({ kind: "collection", collectionId: obj.collectionId ?? null });
@@ -713,7 +715,7 @@ export function WorldScreen({
           <button
             type="button"
             className="px-btn px-btn-sm px-btn-primary"
-            onClick={() => setOverlay({ kind: "assistant" })}
+            onClick={() => setOverlay({ kind: "questmaster" })}
           >
             Talk to {activeObject.name}
           </button>
@@ -1091,6 +1093,13 @@ export function WorldScreen({
             notify={notify}
           />
         </ModalShell>
+      )}
+
+      {overlay?.kind === "questmaster" && (
+        <QuestMasterDialogue
+          onClose={closeOverlay}
+          onOpenAssistant={() => setOverlay({ kind: "assistant" })}
+        />
       )}
 
       {overlay?.kind === "ai" && (
