@@ -21,12 +21,21 @@ Turn FileQuest (Tauri 2 + Rust + React 19 + TS + Vite 7 + Phaser 3.90 + Tailwind
 ## Verification
 `npx tsc --noEmit` OK; `npm test` 12 files / 108 tests; `npm run test:e2e` OK; `cargo test` 25 tests OK.
 
-## Remaining backlog
-1. Outfits visible on the player sprite (tint/accessory via `filequest:outfit` window event; shop helper `equippedOutfit()`).
-2. Vast world: biomes + districts unlocking with knowledge (`src-tauri/src/world.rs`).
-3. Closed/broken-down sprite when a folder is removed.
-4. Janitor & Clerk characters (reuse Questmaster dialogue box styles `.qm-*`).
-5. Optional AI-backed Questmaster quest parsing.
+## Remaining backlog (by branch)
+
+| Branch | Item | Notes |
+|---|---|---|
+| `main` | Promote v0.5.0 release | Only when the dev milestone is complete: merge `dev` → `main`, bump version off `-dev`, build installers, tag. No feature work on `main`. |
+| `dev` | Vast world: biomes + districts unlocking with knowledge | `src-tauri/src/world.rs`; currently only an interior *theme* called `district`, not world districts. |
+| `dev` | Closed/broken-down building when a folder is removed | Rescan already deletes vanished entries; keep the building as a derelict sprite instead. |
+| `dev` | Janitor & Clerk characters | Reuse Questmaster dialogue box styles (`.qm-*`). |
+| `dev` | Questmaster periodic check-ins | Remembers quest/progress state; needs a suggestion/check-in pass without an AI provider. |
+| `dev` | Nested folders → rooms/doors in interiors | Lighter slice is acceptable per scope §4. |
+| `dev` | Final verification + polish pass | tsc, vitest, e2e, cargo test, clippy, fmt; screenshots/docs. |
+| `experimental` | Google Drive / Google Classroom linking | Explicitly out of scope for v0.5.0; separate spike. |
+| `experimental` | AI-backed Questmaster quest parsing (optional) | Deterministic parser already ships; AI version is optional risk work. |
+
+Done: outfits visible on the player sprite (`705d13e`, tint + `filequest:outfit` event).
 
 ## Key files
 `src-tauri/src/world.rs`, `src/App.tsx`, `src/components/{SetupScreen,ArchivistTutorial,ShopPanel,PauseMenu,WorldScreen,QuestMasterDialogue,FileReader}.tsx`, `src/lib/{shop,villageDecor,questmaster}.ts`, `tests/`, `e2e/smoke.e2e.ts`, `docs/V0.5.0_SCOPE.md`.
