@@ -20,6 +20,7 @@ import { PauseMenu } from "./PauseMenu";
 import { ArchivistTutorial, tutorialSeen } from "./ArchivistTutorial";
 import { QuestMasterDialogue } from "./QuestMasterDialogue";
 import { ShopPanel } from "./ShopPanel";
+import { withVillageDecor } from "../lib/villageDecor";
 import { SearchPalette } from "./SearchPalette";
 import { ThemeBadge } from "./ThemeBadge";
 import { type Notify } from "./Toasts";
@@ -235,7 +236,7 @@ export function WorldScreen({
   }, [saveStateNow]);
 
   const applyOverworld = useCallback(async (keepOverlay = false) => {
-    const overworld = world.overworld;
+    const overworld = withVillageDecor(world.overworld);
     const target: ZoneRef = { kind: "overworld", regionId: overworld.region.id };
     if (!keepOverlay) {
       setActiveObject(null);
@@ -275,7 +276,7 @@ export function WorldScreen({
           setActiveObject(null);
           setOverlay(null);
         }
-        const next = await api.get_region(regionId);
+        const next = withVillageDecor(await api.get_region(regionId));
         const target: ZoneRef = { kind: "region", regionId };
         discoveredRef.current.add(regionId);
         detailRef.current = next;
@@ -470,12 +471,14 @@ export function WorldScreen({
         }
         zoneRef.current = ev.zone;
         if (ev.zone.kind === "overworld") {
-          detailRef.current = world.overworld;
-          setDetail(world.overworld);
+          const nextOverworld = withVillageDecor(world.overworld);
+          detailRef.current = nextOverworld;
+          setDetail(nextOverworld);
         } else {
           api
             .get_region(ev.zone.regionId)
-            .then((next) => {
+            .then((raw) => {
+              const next = withVillageDecor(raw);
               detailRef.current = next;
               setDetail(next);
             })
@@ -547,9 +550,10 @@ export function WorldScreen({
     lastWorldRef.current = world;
     const current = zoneRef.current;
     if (current.kind === "overworld") {
-      detailRef.current = world.overworld;
-      controllerRef.current?.loadDetail(world.overworld);
-      setDetail(world.overworld);
+      const nextOverworld = withVillageDecor(world.overworld);
+      detailRef.current = nextOverworld;
+      controllerRef.current?.loadDetail(nextOverworld);
+      setDetail(nextOverworld);
       return;
     }
     if (!world.regions.some((r) => r.id === current.regionId)) {
@@ -560,8 +564,9 @@ export function WorldScreen({
     let alive = true;
     api
       .get_region(current.regionId)
-      .then((next) => {
+      .then((raw) => {
         if (!alive) return;
+        const next = withVillageDecor(raw);
         detailRef.current = next;
         controllerRef.current?.loadDetail(next);
         setDetail(next);
