@@ -32,6 +32,14 @@ the final asset sheets under `public/assets/` using nearest-neighbour pixel oper
 | `public/assets/sprites/objects.png` | 18 frames: tree, bush, noticeboard and sign from Tiny Town frames 4, 5, 71, 83; cabinet and computer terminal from Tiny Dungeon frames 75, 65; rock, flower and bench from the Kenney Roguelike/RPG Pack sheet frames 750, 543, 82; frames 0, 2, 5, 9, 10 composed programmatically, plus v0.2 additions 14 npc_archivist (robed Archivist holding a book), 15 study_desk, 16 shrine (amber altar) and 17 cabinet_virtual (teal-glow AI collection shelf) composed programmatically. |
 | `src-tauri/icons/*` | Original FileQuest compass + "F" emblem drawn at 32×32 and upscaled nearest-neighbour to 128/256/512; `icon.ico` embeds the 256×256 PNG. |
 
+## Candidate sources (not used yet)
+
+Shared as options for future art. Nothing from these sites is included in the build yet, and
+any future addition must check the licence of the individual asset before use:
+
+- Pixel-Deck — https://pixel-deck.com/free-pixel-art-assets (each uploader chooses its own licence: CC0, free commercial, attribution, or personal use only; see https://pixel-deck.com/licensing).
+- itch.io free pixel art assets — https://itch.io/game-assets/free/tag-pixel-art (licences vary per asset; check each asset page).
+
 ## Licence
 
 All generated assets are derivative compositions of CC0-1.0 source material and are likewise

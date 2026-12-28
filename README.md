@@ -110,11 +110,12 @@ public/assets/          Runtime sprite sheets + manifest (CC0 Kenney + composed)
 assets_raw/kenney/      Raw CC0 packs (git-ignored; re-fetch with the script above)
 tools/                  Asset pipeline scripts
 tests/                  Vitest suites
-docs/                   ARCHITECTURE.md, V0.2.0_BLUEPRINT.md, V0.2.0_ENHANCEMENT.md, ART_CREDITS.md
+docs/                   ARCHITECTURE.md, wiki/ (GitHub wiki source), blueprints, reports, ART_CREDITS.md
 ```
 
 ## Documentation
 
+- **[Wiki](https://github.com/yashvirmishr/filequest/wiki)** — Getting Started, Controls, Architecture, World Generation, Search & AI, File Management, Development, Changelog (source in `docs/wiki/`)
 - `docs/ARCHITECTURE.md` — contracts, commands, schema, world rules
 - `docs/V0.2.0_BLUEPRINT.md` — audit, roadmap, AI/world/test plans
 - `docs/V0.2.0_ENHANCEMENT.md` — v0.2.0 intelligence + experience sprint record
