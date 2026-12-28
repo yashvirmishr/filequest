@@ -18,12 +18,32 @@ export function PauseMenu({
   onClear,
   onRescan,
   onOpenAi,
+  onOpenSearch,
+  onOpenMap,
+  onOpenFiles,
+  onOpenJournal,
+  onOpenStudyDesk,
+  onOpenNoticeboard,
+  studyOpen,
+  journalFound,
+  questsDone,
+  questsTotal,
   notify,
 }: {
   onResume: () => void;
   onClear: () => Promise<void>;
   onRescan: () => Promise<ScanSummary>;
   onOpenAi: () => void;
+  onOpenSearch: () => void;
+  onOpenMap: () => void;
+  onOpenFiles: () => void;
+  onOpenJournal: () => void;
+  onOpenStudyDesk: () => void;
+  onOpenNoticeboard: () => void;
+  studyOpen: number;
+  journalFound: number;
+  questsDone: number;
+  questsTotal: number;
   notify: Notify;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -79,6 +99,35 @@ export function PauseMenu({
           <button type="button" className="px-btn px-btn-primary" onClick={onResume}>
             Resume
           </button>
+        </div>
+
+        <div className="pixel-inset p-3">
+          <div className="font-pixel text-[9px] uppercase tracking-wider text-ink/75">
+            Go to
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-2">
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenSearch}>
+              Search <span className="keycap">Tab</span>
+            </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenMap}>
+              Map <span className="keycap">M</span>
+            </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenFiles}>
+              Files
+            </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenJournal}>
+              Journal · {journalFound} found
+            </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenStudyDesk}>
+              Study desk{studyOpen > 0 ? ` · ${studyOpen} to go` : ""}
+            </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenNoticeboard}>
+              Noticeboard · {questsDone}/{questsTotal} goals
+            </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-3">
           <button
             type="button"
             className="px-btn"

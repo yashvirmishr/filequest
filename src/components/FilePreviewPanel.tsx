@@ -21,6 +21,7 @@ import {
   kindFromApi,
 } from "../lib/format";
 import { EntryKindBadge, KindBadge } from "./KindBadge";
+import { FileReader } from "./FileReader";
 import { PanelFrame } from "./PanelFrame";
 import { ErrorBanner, LoadingRow, type Notify } from "./Toasts";
 
@@ -78,6 +79,9 @@ export function FilePreviewPanel({
 
   // --- Knowledge piece found by opening this note (v0.4.0) ---
   const [knowledge, setKnowledge] = useState<KnowledgePiece | null>(null);
+
+  // --- Clean in-app reader overlay (v0.5.0) ---
+  const [readerOpen, setReaderOpen] = useState(false);
   const onKnowledgeFoundRef = useRef(onKnowledgeFound);
   useEffect(() => {
     onKnowledgeFoundRef.current = onKnowledgeFound;
@@ -444,14 +448,26 @@ export function FilePreviewPanel({
                 Browse folder
               </button>
             ) : (
-              <button
-                type="button"
-                className="px-btn px-btn-primary"
-                onClick={handleOpen}
-                disabled={busy != null || !meta.exists}
-              >
-                {busy === "open" ? "Opening..." : "Open with OS"}
-              </button>
+              <>
+                {(preview?.text || preview?.kind === "image") && (
+                  <button
+                    type="button"
+                    className="px-btn px-btn-primary"
+                    onClick={() => setReaderOpen(true)}
+                    disabled={!meta.exists}
+                  >
+                    Read
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={preview?.text || preview?.kind === "image" ? "px-btn" : "px-btn px-btn-primary"}
+                  onClick={handleOpen}
+                  disabled={busy != null || !meta.exists}
+                >
+                  {busy === "open" ? "Opening..." : "Open with OS"}
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -676,6 +692,17 @@ export function FilePreviewPanel({
             </div>
           )}
         </div>
+      )}
+      {readerOpen && entry && (
+        <FileReader
+          title={entry.name}
+          pathLabel={entry.relativePath}
+          preview={preview}
+          loading={previewLoading}
+          onClose={() => setReaderOpen(false)}
+          onOpenExternal={() => void handleOpen()}
+          onReveal={() => void handleReveal()}
+        />
       )}
     </PanelFrame>
   );

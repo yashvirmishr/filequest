@@ -45,16 +45,6 @@ type Overlay =
     }
   | null;
 
-const LEGEND: Array<{ key: string; label: string }> = [
-  { key: "WASD", label: "Move" },
-  { key: "CLICK", label: "Walk to spot" },
-  { key: "E", label: "Interact / Talk" },
-  { key: "NPC", label: "Archivist Wren" },
-  { key: "Tab", label: "Search" },
-  { key: "M", label: "Map" },
-  { key: "Esc", label: "Menu" },
-];
-
 export function WorldScreen({
   world,
   onClearIndex,
@@ -845,31 +835,6 @@ export function WorldScreen({
           </div>
           <div className="mt-1.5 text-[19px] leading-tight text-parchment/80">{objective}</div>
         </div>
-        <button
-          type="button"
-          className="hud-chip pointer-events-auto w-fit px-2.5 py-1.5 text-left font-pixel text-[8px] uppercase leading-relaxed text-parchment/85 hover:text-parchment"
-          title="Open the Study Desk and your study list"
-          onClick={() => setOverlay({ kind: "study_desk" })}
-        >
-          Study list: <span className="text-amber">{studyOpen}</span>
-          {studyOpen > 0 ? " to go" : " all clear"}
-        </button>
-        <button
-          type="button"
-          className="hud-chip pointer-events-auto w-fit px-2.5 py-1.5 text-left font-pixel text-[8px] uppercase leading-relaxed text-parchment/85 hover:text-parchment"
-          title="Open the Knowledge Journal of pieces found in your notes"
-          onClick={() => setOverlay({ kind: "journal" })}
-        >
-          Journal: <span className="text-amber">{foundCount}</span> found
-        </button>
-        <button
-          type="button"
-          className="hud-chip pointer-events-auto w-fit px-2.5 py-1.5 text-left font-pixel text-[8px] uppercase leading-relaxed text-parchment/85 hover:text-parchment"
-          title="Open the Noticeboard and your daily goals"
-          onClick={() => setOverlay({ kind: "noticeboard" })}
-        >
-          Daily goals: <span className="text-amber">{questsDone}/{quests.length}</span>
-        </button>
         {travelling && (
           <div className="hud-chip blink-slow w-fit px-2.5 py-1 font-pixel text-[8px] uppercase text-amber">
             Travelling...
@@ -877,60 +842,16 @@ export function WorldScreen({
         )}
       </div>
 
-      {/* Top-right HUD: buttons */}
-      <div className="absolute right-3 top-3 z-10 flex flex-wrap items-center justify-end gap-2">
-        <button
-          type="button"
-          className="world-hud-btn"
-          onClick={() => setOverlay({ kind: "search", child: null })}
-        >
-          Search <span className="keycap">Tab</span>
-        </button>
-        <button
-          type="button"
-          className="world-hud-btn"
-          onClick={() => setOverlay({ kind: "map" })}
-        >
-          Map <span className="keycap">M</span>
-        </button>
-        <button
-          type="button"
-          className="world-hud-btn"
-          onClick={() =>
-            setOverlay({ kind: "folder", parentId: null, folderName: world.rootName })
-          }
-        >
-          Files
-        </button>
-        <button
-          type="button"
-          className="world-hud-btn"
-          onClick={() => setOverlay({ kind: "ai" })}
-          title="AI Settings"
-        >
-          AI
-        </button>
+      {/* Top-right HUD: single menu button (everything else lives inside it) */}
+      <div className="absolute right-3 top-3 z-10 flex items-center justify-end gap-2">
         <button
           type="button"
           className="world-hud-btn"
           onClick={() => setOverlay({ kind: "pause" })}
+          aria-label="Menu"
         >
-          Pause <span className="keycap">Esc</span>
+          Menu <span className="keycap">Esc</span>
         </button>
-      </div>
-
-      {/* Bottom-left: controls legend */}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-10 hidden flex-col gap-1 sm:flex">
-        <div className="hud-chip px-3 py-2">
-          <div className="flex flex-wrap gap-x-3 gap-y-1.5 font-pixel text-[8px] uppercase text-parchment/85">
-            {LEGEND.map((item) => (
-              <span key={item.key} className="inline-flex items-center gap-1.5">
-                <span className="keycap">{item.key}</span>
-                {item.label}
-              </span>
-            ))}
-          </div>
-        </div>
       </div>
 
       {/* Bottom-center contextual interaction prompt */}
@@ -1155,6 +1076,18 @@ export function WorldScreen({
             onClear={onClearIndex}
             onRescan={onRescan}
             onOpenAi={() => setOverlay({ kind: "ai" })}
+            onOpenSearch={() => setOverlay({ kind: "search", child: null })}
+            onOpenMap={() => setOverlay({ kind: "map" })}
+            onOpenFiles={() =>
+              setOverlay({ kind: "folder", parentId: null, folderName: world.rootName })
+            }
+            onOpenJournal={() => setOverlay({ kind: "journal" })}
+            onOpenStudyDesk={() => setOverlay({ kind: "study_desk" })}
+            onOpenNoticeboard={() => setOverlay({ kind: "noticeboard" })}
+            studyOpen={studyOpen}
+            journalFound={foundCount}
+            questsDone={questsDone}
+            questsTotal={quests.length}
             notify={notify}
           />
         </ModalShell>

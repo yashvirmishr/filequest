@@ -58,6 +58,7 @@ test("smoke: scan, browse a large folder, study, quiz, and check daily goals", a
     ["Acid_Base", "Acid_Base_Practical.md"],
   ] as const) {
     if (!(await page.getByRole("dialog", { name: "Search the archive" }).isVisible())) {
+      await menuButton.click();
       await page.getByRole("button", { name: /^Search/ }).click();
     }
     const searchDialog = page.getByRole("dialog", { name: "Search the archive" });
