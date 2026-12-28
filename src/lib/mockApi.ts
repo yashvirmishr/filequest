@@ -893,19 +893,18 @@ function buildRegionDetail(folder: FsEntry, region: WorldRegion): RegionDetail {
   }
 
   // Topic display in the main hall (mirrors the backend's knowledge_display).
+  // Row 7 keeps the board above the display clear of the top-left HUD.
   const spineX = Math.floor(width / 2);
   const occupiedSpots = new Set(objects.map((o) => `${o.positionX},${o.positionY}`));
   const displaySpots: Array<[number, number]> = [
-    [spineX, 3],
-    [spineX, 2],
-    [spineX - 2, 3],
-    [spineX + 2, 3],
-    [spineX - 4, 3],
-    [spineX + 4, 3],
-    [spineX, 4],
+    [spineX, 7],
+    [spineX - 1, 7],
+    [spineX + 1, 7],
+    [spineX, 6],
+    [spineX, 8],
   ];
   const displaySpot =
-    displaySpots.find(([x, y]) => !occupiedSpots.has(`${x},${y}`)) ?? [spineX, 3];
+    displaySpots.find(([x, y]) => !occupiedSpots.has(`${x},${y}`)) ?? [spineX, 7];
   objects.push(
     makeObject(
       region.id,

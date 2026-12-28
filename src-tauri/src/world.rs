@@ -54,7 +54,7 @@ pub const MAX_BOOK_SUBFOLDERS: usize = 3;
 
 /// Bump when the generated map layout should replace worlds built by older
 /// versions (existing region ids and player state stay valid).
-const WORLD_LAYOUT_VERSION: &str = "4";
+const WORLD_LAYOUT_VERSION: &str = "5";
 
 // Plaza bounds (inclusive).
 const PLAZA_MIN_X: i32 = 15;
@@ -951,8 +951,9 @@ fn generate_interior(
             target_region_id: None,
             object_type: "knowledge_display",
             name: "Topic Display".to_string(),
+            // Row 7 keeps the board above the display clear of the top-left HUD.
             position_x: door_x,
-            position_y: 3,
+            position_y: 7,
             interaction_type: "open_journal",
             subtitle: Some("See the topics you have found".to_string()),
             variant: Some(plan.theme.to_string()),
