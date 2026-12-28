@@ -1,5 +1,12 @@
 # FileQuest — session handoff (v0.5.0-dev)
 
+## Branches
+- `main` — the main site / stable release. Only pushed, working builds land here (currently v0.3.0, `55cbe5f`).
+- `dev` — current dev build (`0.5.0-dev`). All v0.4/v0.5 work lives here; day-to-day commits go here first.
+- `experimental` — sandbox for risky/spike work (e.g. Google Drive/Classroom). Branch off `dev`, cherry-pick back only what works.
+- Flow: work on `experimental` → merge into `dev` when proven → promote `dev` → `main` for a release.
+- CI (`.github/workflows/ci.yml`) runs on push to `main`, `dev` and `experimental`.
+
 ## Goal
 Turn FileQuest (Tauri 2 + Rust + React 19 + TS + Vite 7 + Phaser 3.90 + Tailwind 4 + SQLite) into a study companion: cozy pixel-art village that grows with knowledge, Archivist/Questmaster NPC giving quests for credits, in-app reader, rich interiors, vast world. Deadline: early Jan 2026 (SyntaxHacks 2026).
 
