@@ -6,7 +6,7 @@ FileQuest turns a local school directory into a cozy top-down pixel-art RPG you 
 
 | | |
 |---|---|
-| Version | **0.3.0 (in development)** |
+| Version | **0.5.0 (in development)** |
 | Stack | Tauri 2 · Rust · React 19 · TypeScript · Vite 7 · Phaser 3.90 · Tailwind CSS 4 · SQLite (rusqlite) |
 | Platform | Windows (desktop app) |
 | Repository | [yashvirmishr/filequest](https://github.com/yashvirmishr/filequest) |
@@ -28,9 +28,10 @@ FileQuest turns a local school directory into a cozy top-down pixel-art RPG you 
 ## At a glance
 
 ### World
-- A deterministic, persistent overworld (40×28 tiles) with a subject building for each top-level folder, plus themed interiors (28×20 tiles).
+- A deterministic, persistent overworld (40×28 tiles) with a subject building for each top-level folder, plus themed interiors (34×24 tiles).
 - 16×16 tile grid, 4-direction player animation, collision, camera follow, fade transitions, click-to-walk and click-a-building-to-enter.
-- Terrain: grass/path variants, two ponds, forest edge, animated water, flowers, lamps, signposts. Every interior has its own floor pattern, rug and themed wall furniture.
+- Terrain: seeded **biomes** (meadow, autumn woods, lakeside, snowfield), grass/path variants, two ponds, forest edge, animated water, flowers, lamps, signposts. Every interior has its own floor pattern, rug and themed wall furniture.
+- **Knowledge-gated districts**: four plots that start as locked, overgrown patches and develop into themed mini-districts as you find knowledge pieces (1 / 3 / 6 / 10). The HUD shows what the next one needs.
 - Player position, discovered regions and favourites persist between sessions.
 - Region title card on arrival, flickering lanterns and warm drifting motes.
 
@@ -39,6 +40,9 @@ FileQuest turns a local school directory into a cozy top-down pixel-art RPG you 
 - **Hybrid semantic search**: on-demand chunk embeddings fused with SQLite FTS5 results via reciprocal rank fusion.
 - **Document insight**: deterministic doc type, subject, topics, key points and related documents — no AI key needed.
 - **Archivist NPC**: a multi-turn, grounded assistant with validated, clickable source citations and an offline fallback.
+- **Questmaster**: quests for credits, live progress, and periodic check-ins that need no AI provider.
+- **Janitor Juniper**: a read-only tidy-up plan (duplicates, old notes, huge files, empty folders).
+- **Clerk Quill**: suggests what to study next from your quests, study list, collections and recents.
 - **Study Desk**: a focused revision workspace with topic chips, recent documents and quick actions.
 - **AI providers** (optional): `none` · `local` (Ollama / LM Studio) · `openai-compatible` · `google` (Gemini). API keys live in the Windows Credential Manager.
 

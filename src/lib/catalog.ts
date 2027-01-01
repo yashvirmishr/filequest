@@ -9,6 +9,7 @@ export async function loadAllEntries(limit = 2000): Promise<FsEntry[]> {
   const out: FsEntry[] = [];
   const queue: Array<number | null> = [null];
   const visited = new Set<number>();
+  const seen = new Set<number>();
   let head = 0;
   while (head < queue.length && out.length < limit) {
     const parentId = queue[head++];
@@ -21,10 +22,11 @@ export async function loadAllEntries(limit = 2000): Promise<FsEntry[]> {
     }
     for (const entry of children) {
       if (out.length >= limit) break;
-      if (out.some((existing) => existing.id === entry.id)) continue;
+      if (seen.has(entry.id)) continue;
+      seen.add(entry.id);
       out.push(entry);
-      if (entry.entryType === "folder") {
-        if (!visited.has(entry.id)) queue.push(entry.id);
+      if (entry.entryType === "folder" && !visited.has(entry.id)) {
+        queue.push(entry.id);
       }
     }
   }

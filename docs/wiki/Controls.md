@@ -12,6 +12,7 @@
 | `M` | Toggle the campus map |
 | `Esc` | Close the current panel, or open the pause menu |
 | Click the **Study list** HUD chip | Open the Study Desk (study list, topics, recents) |
+| Look at the overworld HUD | Shows `unlocked/total` districts and what the next one needs |
 
 The highlight and `[E]` prompt over an object appear automatically when you stand within reach.
 
@@ -39,3 +40,14 @@ On touch displays, tapping the ground walks there and tapping a building enters 
 
 - **Archivist NPC** (overworld): start or continue a conversation; conversation history persists between sessions. Sources are clickable citations.
 - **Study Desk** (one per region and in the overworld): topic chips from your collections, recent documents and quick actions.
+
+## Village characters (overworld plaza)
+
+| Character | What they do |
+|---|---|
+| **Questmaster** | Gives quests for credits, tracks progress, and checks in periodically with a reminder about your quests and study list. |
+| **Janitor Juniper** | Builds a read-only tidy-up plan from your library: duplicates, old notes, huge files, empty folders. You mark items handled; he never deletes, moves or renames a file. |
+| **Clerk Quill** | Suggests what to study next from your quests, study list, topic collections and recents, and can add the pick to your study list. |
+| **Archivist Wren** | Open conversation grounded in your files. |
+
+Walk up and press `E` (or click them) to talk. No AI provider is needed for the Questmaster check-ins, the Janitor or the Clerk.

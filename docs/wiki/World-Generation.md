@@ -5,11 +5,27 @@ Every folder in your chosen directory becomes a place you can walk through. The 
 ## Overworld (40 × 28 tiles)
 
 - Outer 2-tile water border and a forest edge just inside it.
-- Mixed grass (plain / tufts / pebbles) and dirt roads with three path variants linking the plaza to every building entrance.
+- Four seeded **biome** bands: `meadow` (centre/south-east), `autumn-woods` (north-west), `lakeside` (west/south-west around the pond) and `snowfield` (north-east). The north band is split along a seeded wavy line, so the same root always yields the same layout.
+- Biome-themed ground tiles and scatter (flowers, bushes) plus an edge ring of trees, bushes and rocks. Blocking decoration only ever sits on the outermost walkable ring, so it can never seal off the interior.
+- Dirt roads with three path variants linking the plaza to every building entrance.
 - A central plaza with the **noticeboard**, the **search terminal (computer)**, the fountain, the **Archivist NPC** and signposts.
 - Two ponds, scattered trees, bushes, rocks, flowers, lamps and district dressing themed to the nearby building.
+- **Four knowledge-gated district plots** (see below) reserved before any dressing so they never collide with buildings, ponds or decorations.
 - One **building** per top-level folder (up to 12). Each building is 3×3 tiles; its entrance tile triggers `enter_region`. Extra top-level folders beyond 12 remain reachable from the noticeboard and the browser panel.
 - A readable signpost beside every building.
+
+## Knowledge-gated districts
+
+Every plot starts as a locked, overgrown patch with a readable sign and develops into a themed mini-district (shrine, lantern, bench, flowers, sign) once you have found enough knowledge pieces. Plots are 4 × 4 tiles and are reserved at generation time.
+
+| District | Biome | Pieces | Blurb |
+|---|---|---|---|
+| Meadow Commons | meadow | 1 | A sunny commons where the first note blossoms into a gathering place. |
+| Autumn Grove | autumn-woods | 3 | A russet grove of leaf-strewn paths and warm reading lamps. |
+| Lakeside Landing | lakeside | 6 | A quiet wooden landing beside the water for slow afternoon study. |
+| Frostpeak Terrace | snowfield | 10 | A bright stone terrace on the snowy ridge above the campus. |
+
+The overworld HUD shows a small `unlocked/total` pip and the next district line (e.g. *"Next district: Autumn Grove — 2 more knowledge pieces"*). The thresholds live in `src-tauri/src/world.rs` (`DISTRICTS`) and are mirrored in `src/lib/districts.ts` for the HUD — keep both in sync.
 
 ## Interiors (28 × 20 tiles)
 
@@ -73,7 +89,7 @@ Region display name = `<Folder name> <suffix>` (e.g. "Mathematics Observatory").
 | noticeboard | `open_noticeboard` | noticeboard panel, duplicates, virtual collections |
 | computer | `open_search` | search palette |
 | decoration | `inspect` | flavour text, `linkedEntryId: null` |
-| npc | `open_assistant` | the Archivist |
+| npc | `open_assistant` | the Archivist, **Janitor Juniper** (`variant: "janitor"`) and **Clerk Quill** (`variant: "clerk"`). The Janitor and Clerk are injected client-side on free plaza tiles by `src/lib/villageCharacters.ts`; they are tinted and labelled in-world |
 | cabinet_virtual | `open_collection` | `collectionId` set |
 | study_desk | `open_study_desk` | one per region and in the overworld |
 

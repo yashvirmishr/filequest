@@ -24,6 +24,7 @@ import { QuestMasterDialogue } from "./QuestMasterDialogue";
 import { ShopPanel } from "./ShopPanel";
 import { withVillageDecor } from "../lib/villageDecor";
 import { characterKindForObject, withVillageCharacters } from "../lib/villageCharacters";
+import { districtProgress } from "../lib/districts";
 import { SearchPalette } from "./SearchPalette";
 import { ThemeBadge } from "./ThemeBadge";
 import { type Notify } from "./Toasts";
@@ -691,6 +692,9 @@ export function WorldScreen({
     ? "Explore the campus. Step into a building to enter a region, or use the search terminal."
     : detail.region.description;
 
+  // What the next knowledge-gated district needs, shown only on the overworld.
+  const district = districtProgress(foundCount);
+
   const promptPrimary = () => {
     if (!activeObject) return null;
     const character = characterKindForObject(activeObject);
@@ -901,6 +905,21 @@ export function WorldScreen({
             <ThemeBadge theme={detail.region.theme} />
           </div>
           <div className="mt-1.5 text-[19px] leading-tight text-parchment/80">{objective}</div>
+          {detail.region.isOverworld && (
+            <div
+              className="district-hint mt-2 flex items-center gap-2 border-t border-parchment/15 pt-2 text-[18px] leading-tight text-parchment/85"
+              data-testid="district-hint"
+              title={district.next?.blurb ?? "All districts are built."}
+            >
+              <span
+                className="district-pip shrink-0 font-pixel text-[8px] uppercase tracking-wider text-amber"
+                aria-hidden="true"
+              >
+                {district.next ? `${district.unlocked}/${district.total}` : "DONE"}
+              </span>
+              <span className="min-w-0 truncate">{district.hint}</span>
+            </div>
+          )}
         </div>
         {travelling && (
           <div className="hud-chip blink-slow w-fit px-2.5 py-1 font-pixel text-[8px] uppercase text-amber">
@@ -928,11 +947,13 @@ export function WorldScreen({
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
                 <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/75">
-                  {characterKindForObject(activeObject) === "janitor"
-                    ? "Janitor"
-                    : characterKindForObject(activeObject) === "clerk"
-                    ? "Clerk"
-                    : activeObject.interactionType === "open_file"
+                  {activeObject.variant === "derelict"
+                    ? "Closed"
+                    : characterKindForObject(activeObject) === "janitor"
+                      ? "Janitor"
+                      : characterKindForObject(activeObject) === "clerk"
+                      ? "Clerk"
+                      : activeObject.interactionType === "open_file"
                     ? "Book"
                     : activeObject.interactionType === "open_folder"
                       ? "Shelf"
@@ -969,11 +990,12 @@ export function WorldScreen({
             {(promptPrimary() != null || activeObject.interactionType === "inspect") && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {promptPrimary()}
-                {activeObject.interactionType === "inspect" && (
-                  <span className="text-[18px] leading-tight text-ink/75">
-                    Just a quiet detail of the world.
-                  </span>
-                )}
+                {activeObject.interactionType === "inspect" &&
+                  activeObject.variant !== "derelict" && (
+                    <span className="text-[18px] leading-tight text-ink/75">
+                      Just a quiet detail of the world.
+                    </span>
+                  )}
               </div>
             )}
           </div>

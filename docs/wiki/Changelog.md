@@ -2,7 +2,28 @@
 
 Notable changes by version. The full history is in the repository commit log.
 
-## v0.3.0 — in development (study workflow + world polish)
+## v0.5.0 — in development (a village that grows with you)
+
+**World**
+- Overworld biomes: meadow, autumn woods, lakeside and snowfield, seeded so a root always yields the same layout.
+- Four **knowledge-gated districts** (Meadow Commons, Autumn Grove, Lakeside Landing, Frostpeak Terrace) that start as locked overgrown plots and develop as you find knowledge pieces. The overworld HUD shows `unlocked/total` and what the next district needs.
+- Interiors v2: 34 × 24 rooms with new sprites, tiles and non-interactive decor.
+- Equipped shop outfits tint the player sprite and update live.
+- Village decor: equipped lanterns, flowerbeds and the fountain appear in the overworld.
+
+**Characters**
+- **Questmaster**: Undertale-style dialogue, pre-made quests, typed requests, live progress, completion credits and an active quest tracker.
+- **Questmaster check-ins**: periodic reminders about your quests and study list, generated deterministically — no AI provider needed.
+- **Janitor Juniper**: a read-only tidy-up plan — duplicates, old notes, huge files and empty folders, with handled state remembered. He never deletes, moves or renames anything.
+- **Clerk Quill**: suggests what to study next from your quests, study list, topic collections and recents, and can add the pick to your study list.
+
+**Onboarding**
+- Setup wizard: tools → AI setup → build your village (folder + Inbox name).
+- First-run Archivist tutorial, replayable from the pause menu.
+- Shop: outfits and decor bought with Questmaster credits; village level every 5 knowledge pieces.
+- In-app reader (`FileReader`) with a single-Menu HUD.
+
+## v0.3.0 — study workflow + world polish
 
 **Study list (new)**
 - Add any file from its preview to the study list: *To study → Studying → Done* with a short note.
