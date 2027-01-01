@@ -32,7 +32,7 @@ Turn FileQuest (Tauri 2 + Rust + React 19 + TS + Vite 7 + Phaser 3.90 + Tailwind
 |---|---|---|
 | `main` | Promote v0.5.0 release | Only when the dev milestone is complete: merge `dev` → `main`, bump version off `-dev`, build installers, tag. No feature work on `main`. |
 | `dev` | Clippy sweep | 23 pre-existing warnings left (complex types, collapsible-if, a few in `extract.rs` / `ai/`). |
-| `dev` | ~~Remove mock data and mock API~~ | Done: `mockApi.ts` deleted, desktop-only browser gate, mock tests ported to Rust, browser e2e retired → `docs/E2E.md` (manual checklist + desktop harness follow-up). |
+| `dev` | ~~Remove mock data and mock API~~ | Done: `mockApi.ts` deleted, desktop-only browser gate, mock tests ported to Rust, and a **real desktop e2e harness** (`npm run test:e2e`, Tauri + WebView2 CDP, `docs/E2E.md`) landed + CI job. |
 | `experimental` | Google Drive / Google Classroom linking | Explicitly out of scope for v0.5.0; separate spike. |
 | `experimental` | AI-backed Questmaster quest parsing (optional) | Deterministic parser already ships; AI version is optional risk work. |
 

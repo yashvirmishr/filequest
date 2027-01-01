@@ -1,11 +1,36 @@
-# End-to-end testing (manual, desktop app)
+# End-to-end testing
 
-FileQuest is now a desktop-only Tauri app that reads real folders through the
-Rust backend. The old browser Playwright specs drove a **mock API** (fake
-"School" folder, fake world) and were removed together with the mock — keeping
-them would have tested nothing real.
+FileQuest is a desktop-only Tauri app that reads real folders through the Rust
+backend. The browser mock (fake API) is gone, and so are the old browser
+Playwright specs that drove it.
 
-Automated coverage today:
+## Automated desktop e2e (`npm run test:e2e`)
+
+`e2e/desktop.e2e.ts` drives the **real app** — Rust backend, a real fixture
+folder on disk, real WebView2 — over the Chrome DevTools Protocol:
+
+1. Creates a temporary fixture folder (`School/Biology/plant_notes.txt`,
+   `School/Physics/mechanics.md`) and a temporary `FILEQUEST_DB_PATH`.
+2. Starts `npm run tauri dev -- --config src-tauri/tauri.e2e.conf.json`.
+   That config adds `--remote-debugging-port=9222` to WebView2 (and a separate
+   `dataDirectory`), which is what makes CDP possible. The normal config stays
+   untouched — no debug port in the shipped app.
+3. Waits for `http://127.0.0.1:9222`, connects Playwright with
+   `chromium.connectOverCDP`, then calls the app's own `scan_directory` command
+   on the fixture (bypassing the native folder picker) and reloads.
+4. Tests: the scanned folder becomes a playable village ("Continue"), search
+   finds a real note from the scanned folder, and the pause menu hub (Journal)
+   opens.
+5. `afterAll` closes the browser, kills the dev process tree and deletes the
+   fixture + temp database.
+
+No Playwright browser binary is needed (CDP attaches to the app's own
+WebView2). The harness is wired into CI as the `desktop-e2e` job.
+
+Requirements: Windows with WebView2 runtime (the GitHub `windows-latest`
+runner has it), Rust toolchain, Node 24.
+
+## Other automated coverage
 
 - `cargo test` — the real backend: scanner, worldgen, content extraction/FTS,
   knowledge loop, recall evidence, assistant turns, study list, worldgen
@@ -13,26 +38,6 @@ Automated coverage today:
 - `npm test` — pure TypeScript logic: learning/mastery, quests, curriculum
   detection, review scheduling, districts, tutor placement, world theme …
 - `npx tsc --noEmit`, `cargo fmt --check`, `cargo clippy --all-targets`
-
-## Desktop e2e follow-up (planned)
-
-A real-app harness was spiked but not landed:
-
-1. Build the debug app (`npm run tauri dev` / `cargo build`) with a **fixture
-   folder** on disk (e.g. `%TEMP%\filequest-e2e\...`) — the app scans that
-   real folder; the fixture is deleted afterwards.
-2. Connect an automation driver to the WebView2 instance. Two options:
-   - WebView2 remote debugging: pass
-     `--remote-debugging-port=9222` via Tauri's per-window
-     `additionalBrowserArgs` in a **dev-only config** (the env variable
-     `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` was not forwarded by Tauri 2 and
-     WebView2 did not open the port), then
-     `chromium.connectOverCDP("http://127.0.0.1:9222")`.
-   - `tauri-driver` + matching `msedgedriver` (WebDriver protocol).
-3. Drive the real flows: pick fixture folder → scan → build village → enter →
-   search → preview → quiz/recall → tutor lesson.
-4. Re-add `npm run test:e2e` and a CI step once the harness is reliable on
-   `windows-latest`.
 
 ## Manual smoke checklist (run before a release)
 
