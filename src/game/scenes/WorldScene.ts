@@ -673,6 +673,7 @@ export class WorldScene extends Phaser.Scene {
 
     for (const obj of detail.objects) {
       if (obj.objectType === "building") {
+        const derelict = obj.variant === "derelict";
         const frame = this.safeFrame(ASSET_KEYS.buildings, this.buildingFrame(obj, detail.region.theme));
         // positionX/positionY is the entrance tile (bottom-centre of the 3x3).
         const x = (obj.positionX + 0.5) * TILE_SIZE;
@@ -683,16 +684,18 @@ export class WorldScene extends Phaser.Scene {
           .sprite(x, y, ASSET_KEYS.buildings, frame)
           .setOrigin(0.5, 1)
           .setDepth((obj.positionY + 1) * TILE_SIZE - 2);
+        // A retired folder keeps its house as a cold, boarded-up shell.
+        if (derelict) sprite.setTint(0x8f8794);
         this.objectSprites.push(sprite);
 
         // Name plaque above the roof on the overworld map.
         const labelName = obj.name.length > 24 ? `${obj.name.slice(0, 23)}…` : obj.name;
         const res = Math.max(2, Math.ceil((window.devicePixelRatio || 1) * CAMERA_ZOOM));
         const label = this.add
-          .text(x, y - 50, labelName, {
+          .text(x, y - 50, derelict ? `† ${labelName}` : labelName, {
             fontFamily: "VT323, monospace",
             fontSize: "9px",
-            color: "#fff6df",
+            color: derelict ? "#b8acb6" : "#fff6df",
             backgroundColor: "#2b1d2ae6",
             padding: { x: 2, y: 1 },
           })

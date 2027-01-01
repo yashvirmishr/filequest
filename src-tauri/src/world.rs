@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use crate::db::{self, Db};
 use crate::models::{FsEntry, RegionDetail, WorldObject, WorldRegion, WorldState};
@@ -59,6 +60,18 @@ const WORLD_LAYOUT_VERSION: &str = "6";
 /// Key under which the current district unlock signature is stored so the
 /// overworld only repaints districts when the unlocked set actually changes.
 const DISTRICT_SIGNATURE_KEY: &str = "world_district_signature";
+
+/// Buildings whose folder vanished are remembered here so the overworld can
+/// keep a derelict shell instead of silently erasing the house.
+const RETIRED_BUILDINGS_KEY: &str = "retired_buildings.v1";
+const MAX_RETIRED_BUILDINGS: usize = 4;
+
+/// One building left behind by a folder that is no longer on disk.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+struct RetiredBuilding {
+    name: String,
+    theme: String,
+}
 
 // Plaza bounds (inclusive).
 const PLAZA_MIN_X: i32 = 15;
@@ -257,6 +270,94 @@ pub fn district_signature(knowledge_pieces: u32) -> String {
         })
         .collect()
 }
+// ----------------------------------------------------------- retired buildings
+
+fn parse_retired_buildings(raw: Option<String>) -> Vec<RetiredBuilding> {
+    let Some(text) = raw else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<RetiredBuilding>>(&text).unwrap_or_default()
+}
+
+fn load_retired_buildings_conn(conn: &Connection) -> Vec<RetiredBuilding> {
+    parse_retired_buildings(db::get_state_conn(conn, RETIRED_BUILDINGS_KEY).ok().flatten())
+}
+
+fn save_retired_buildings_conn(
+    conn: &Connection,
+    list: &[RetiredBuilding],
+) -> Result<(), String> {
+    let json = serde_json::to_string(list)
+        .map_err(|e| format!("Could not store retired buildings: {}", e))?;
+    db::set_state_conn(conn, RETIRED_BUILDINGS_KEY, &json)
+}
+
+/// Remember the buildings of regions that no longer exist, and forget the ones
+/// whose folder came back. Returns the list the overworld should draw.
+fn retire_vanished_buildings_conn(
+    conn: &Connection,
+    kept_region_ids: &[i64],
+) -> Result<Vec<RetiredBuilding>, String> {
+    let kept: HashSet<i64> = kept_region_ids.iter().copied().collect();
+    let mut vanished: Vec<RetiredBuilding> = Vec::new();
+    {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, theme FROM world_regions WHERE is_overworld = 0 ORDER BY id ASC",
+            )
+            .map_err(|e| format!("Could not read regions for retirement: {}", e))?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            })
+            .map_err(|e| format!("Could not read regions for retirement: {}", e))?;
+        for row in rows {
+            let (id, name, theme) = row.map_err(|e| format!("Could not read region row: {}", e))?;
+            if !kept.contains(&id) {
+                vanished.push(RetiredBuilding { name, theme });
+            }
+        }
+    }
+
+    // Names that exist again (the folder came back) are not derelict any more.
+    let mut current_names: HashSet<String> = HashSet::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT id, name FROM world_regions WHERE is_overworld = 0")
+            .map_err(|e| format!("Could not list region names: {}", e))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+            .map_err(|e| format!("Could not list region names: {}", e))?;
+        for row in rows {
+            let (id, name) = row.map_err(|e| format!("Could not read region name: {}", e))?;
+            // Only regions that survived this build count as "the folder is back".
+            if kept.contains(&id) {
+                current_names.insert(name);
+            }
+        }
+    }
+
+    let mut list: Vec<RetiredBuilding> = load_retired_buildings_conn(conn)
+        .into_iter()
+        .filter(|b| !current_names.contains(&b.name))
+        .collect();
+    for building in vanished {
+        if current_names.contains(&building.name) {
+            continue;
+        }
+        // Newest first, and one entry per building name.
+        list.retain(|b| b.name != building.name);
+        list.insert(0, building);
+    }
+    list.truncate(MAX_RETIRED_BUILDINGS);
+    save_retired_buildings_conn(conn, &list)?;
+    Ok(list)
+}
+
 // ------------------------------------------------------------------ RNG / hash
 
 /// FNV-1a 64-bit hash.
@@ -894,6 +995,7 @@ fn generate_overworld(
     root_name: &str,
     regions: &[RegionPlan],
     knowledge_pieces: u32,
+    retired: &[RetiredBuilding],
 ) -> (Vec<u8>, Vec<ObjectSpec>) {
     let w = OVERWORLD_WIDTH;
     let h = OVERWORLD_HEIGHT;
@@ -939,8 +1041,15 @@ fn generate_overworld(
 
     // 3. Paths: L-shaped roads from every building entrance to the plaza centre.
     let building_count = regions.len().min(MAX_BUILDINGS);
+    // Derelict shells take the next free building slots, so a retired folder
+    // keeps its place on the map instead of vanishing.
+    let derelict_count = retired
+        .len()
+        .min(MAX_RETIRED_BUILDINGS)
+        .min(MAX_BUILDINGS - building_count);
+    let derelict_slots = &BUILDING_SLOTS[building_count..building_count + derelict_count];
     let center = PLAZA_CENTER;
-    for i in 0..building_count {
+    for i in 0..(building_count + derelict_count) {
         let (bx, by) = BUILDING_SLOTS[i];
         // Vertical segment from the entrance to the plaza row.
         let (y0, y1) = if by < center.1 {
@@ -988,14 +1097,14 @@ fn generate_overworld(
     occupied.insert(PLAYER_SPAWN);
 
     // 5. Building entrances must be path tiles.
-    for i in 0..building_count {
+    for i in 0..(building_count + derelict_count) {
         let (bx, by) = BUILDING_SLOTS[i];
         if in_bounds(bx, by, w, h) {
             tiles[idx(bx, by, w)] = TILE_PATH;
             occupied.insert((bx, by));
         }
     }
-    for (x, y) in &BUILDING_SLOTS[..building_count] {
+    for (x, y) in &BUILDING_SLOTS[..(building_count + derelict_count)] {
         for dx in -1..=1 {
             for dy in -2..=0 {
                 occupied.insert((x + dx, y + dy));
@@ -1049,6 +1158,24 @@ fn generate_overworld(
             interaction_type: "enter_region",
             subtitle: Some(region.theme.to_string()),
             variant: Some(region.theme.to_string()),
+        });
+    }
+
+    // Derelict buildings: folders that were removed keep an empty shell.
+    for (i, building) in retired.iter().take(derelict_count).enumerate() {
+        let (bx, by) = derelict_slots[i];
+        objects.push(ObjectSpec {
+            linked_entry_id: None,
+            target_region_id: None,
+            object_type: "building",
+            name: building.name.clone(),
+            position_x: bx,
+            position_y: by,
+            interaction_type: "inspect",
+            subtitle: Some(
+                "This folder is no longer on disk. The building stands empty.".to_string(),
+            ),
+            variant: Some("derelict".to_string()),
         });
     }
 
@@ -2048,9 +2175,12 @@ fn generate_world_internal(
         });
     }
 
-    // Overworld map + objects (districts derive from current knowledge count).
+    // Overworld map + objects (districts derive from current knowledge count;
+    // buildings whose folder vanished come back as derelict shells).
     let knowledge_pieces = count_knowledge_pieces_conn(conn)?;
-    let (ow_tiles, ow_objects) = generate_overworld(seed_u, root_name, &plans, knowledge_pieces);
+    let retired = retire_vanished_buildings_conn(conn, &used_region_ids)?;
+    let (ow_tiles, ow_objects) =
+        generate_overworld(seed_u, root_name, &plans, knowledge_pieces, &retired);
     db::insert_map_conn(
         conn,
         overworld_region_id,
@@ -2888,8 +3018,8 @@ mod tests {
         let seed = 42_u64;
         let w = OVERWORLD_WIDTH;
         let h = OVERWORLD_HEIGHT;
-        let (locked_tiles, locked_objects) = generate_overworld(seed, "Campus", &[], 0);
-        let (open_tiles, open_objects) = generate_overworld(seed, "Campus", &[], 10);
+        let (locked_tiles, locked_objects) = generate_overworld(seed, "Campus", &[], 0, &[]);
+        let (open_tiles, open_objects) = generate_overworld(seed, "Campus", &[], 10, &[]);
 
         let locked_names = district_object_names(&locked_objects);
         let open_names = district_object_names(&open_objects);
@@ -2924,7 +3054,7 @@ mod tests {
         assert_ne!(locked_tiles, open_tiles, "plots should repaint on unlock");
 
         // Deterministic layout for a given seed + knowledge count.
-        let (again_tiles, again_objects) = generate_overworld(seed, "Campus", &[], 10);
+        let (again_tiles, again_objects) = generate_overworld(seed, "Campus", &[], 10, &[]);
         assert_eq!(open_tiles, again_tiles);
         assert_eq!(open_objects.len(), again_objects.len());
 
@@ -2957,7 +3087,7 @@ mod tests {
 
         let result: Result<(), String> = db.with_connection_mut(|conn| {
             let seed = 77_i64;
-            let (tiles, objects) = generate_overworld(seed as u64, "Campus", &[], 0);
+            let (tiles, objects) = generate_overworld(seed as u64, "Campus", &[], 0, &[]);
             let ow_id = db::insert_region_conn(conn, "World", None, "overworld", "desc", true, 0)?;
             db::insert_map_conn(conn, ow_id, OVERWORLD_WIDTH, OVERWORLD_HEIGHT, &tiles, seed)?;
             for obj in &objects {
@@ -3076,6 +3206,7 @@ mod tests {
                 "Campus",
                 &[],
                 count_knowledge_pieces_conn(conn)?,
+                &[],
             );
             assert_eq!(map.tile_data, expected_tiles);
             Ok(())

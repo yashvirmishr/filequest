@@ -1053,3 +1053,79 @@ fn study_list_roundtrip_validation_and_clear() {
         .unwrap()
         .is_empty());
 }
+
+#[test]
+fn removed_folder_leaves_a_derelict_building() {
+    let fixture = make_fixture();
+    let db_dir = TempDir::new("db_derelict");
+    let db = Db::open(db_dir.path().join("derelict.db")).unwrap();
+    let status = Arc::new(Mutex::new(ScanStatus::default()));
+    let cancel = Arc::new(AtomicBool::new(false));
+    let root_str = fixture.path().to_string_lossy().to_string();
+
+    scanner::perform_scan(&db, &root_str, &status, &cancel).unwrap();
+
+    let state = world::load_world_state(&db).unwrap().unwrap();
+    let overworld_id = state.overworld.region.id;
+    let before = world::load_region(&db, overworld_id).unwrap();
+    assert!(
+        before
+            .objects
+            .iter()
+            .all(|o| o.variant.as_deref() != Some("derelict")),
+        "a fresh world has no derelict buildings"
+    );
+    assert!(before
+        .objects
+        .iter()
+        .any(|o| o.object_type == "building" && o.name.starts_with("Math")));
+
+    // The whole Math folder leaves the disk.
+    fs::remove_dir_all(fixture.path().join("Math")).unwrap();
+    scanner::perform_incremental_scan(&db, &status, &cancel).unwrap();
+
+    // Its region is gone...
+    let state = world::load_world_state(&db).unwrap().unwrap();
+    assert!(!state.regions.iter().any(|r| r.name.starts_with("Math")));
+    // ...but the house stays, boarded up and no longer enterable.
+    let after = world::load_region(&db, overworld_id).unwrap();
+    let ruins = after
+        .objects
+        .iter()
+        .find(|o| o.object_type == "building" && o.name.starts_with("Math"))
+        .expect("the removed folder keeps a derelict shell");
+    assert_eq!(ruins.variant.as_deref(), Some("derelict"));
+    assert_eq!(ruins.interaction_type, "inspect");
+    assert!(ruins.target_region_id.is_none());
+    assert!(ruins.linked_entry_id.is_none());
+    assert!(ruins
+        .subtitle
+        .as_deref()
+        .unwrap_or_default()
+        .contains("no longer on disk"));
+
+    // Rescanning again never stacks duplicate shells.
+    scanner::perform_incremental_scan(&db, &status, &cancel).unwrap();
+    let again = world::load_region(&db, overworld_id).unwrap();
+    assert_eq!(
+        again
+            .objects
+            .iter()
+            .filter(|o| o.variant.as_deref() == Some("derelict"))
+            .count(),
+        1
+    );
+
+    // When the folder comes back the shell is swept away.
+    fs::create_dir_all(fixture.path().join("Math")).unwrap();
+    fs::write(fixture.path().join("Math").join("back.md"), "# back").unwrap();
+    scanner::perform_incremental_scan(&db, &status, &cancel).unwrap();
+    let restored = world::load_region(&db, overworld_id).unwrap();
+    assert!(
+        restored
+            .objects
+            .iter()
+            .all(|o| o.variant.as_deref() != Some("derelict")),
+        "a returning folder is not a ruin any more"
+    );
+}
