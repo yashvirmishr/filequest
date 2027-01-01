@@ -47,7 +47,7 @@ Version: **0.5.0-dev** · Stack: Tauri 2 · Rust · React 19 · TypeScript · Vi
 - All file access is validated in Rust and confined to the chosen root.
 - The app never moves, renames or deletes files (read-only by design, except opening the file in its OS app).
 - No network requests at all unless you explicitly enable an AI provider; cloud providers require explicit consent and show what is sent.
-- "Delete all AI data" wipes every AI-derived table and restores the v0.1 world layout.
+- **Your data** (pause menu) shows what is stored locally, exports a JSON copy, and can delete AI-generated data (summaries, topics, embeddings, assistant history, AI settings, API key) or forget local settings. The app never uploads anything unless you turn AI on.
 
 ---
 

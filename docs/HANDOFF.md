@@ -38,7 +38,16 @@ Turn FileQuest (Tauri 2 + Rust + React 19 + TS + Vite 7 + Phaser 3.90 + Tailwind
 Done: outfits visible on the player sprite (`705d13e`, tint + `filequest:outfit` event).
 
 ## Key files
-`src-tauri/src/world.rs`, `src/App.tsx`, `src/components/{SetupScreen,ArchivistTutorial,ShopPanel,PauseMenu,WorldScreen,QuestMasterDialogue,FileReader}.tsx`, `src/lib/{shop,villageDecor,questmaster}.ts`, `tests/`, `e2e/smoke.e2e.ts`, `docs/V0.5.0_SCOPE.md`.
+
+Project skills for agents live in `.agents/skills/` (index: `.agents/skills/README.md`);
+evidence briefs in `docs/research/` (start with `00-SYNTHESIS.md` and `CLAIMS_LEDGER.md`).`src-tauri/src/world.rs`, `src/App.tsx`, `src/components/{SetupScreen,ArchivistTutorial,ShopPanel,PauseMenu,WorldScreen,QuestMasterDialogue,FileReader}.tsx`, `src/lib/{shop,villageDecor,questmaster}.ts`, `tests/`, `e2e/smoke.e2e.ts`, `docs/V0.5.0_SCOPE.md`.
 
 ## Concurrency / environment
 Git Bash on Windows; use `node` for scripts (no python). Other agent processes may linger — check `git status` before edits. Prefer small logical commits.
+
+## Research pass & P0 fixes (this session)
+
+- Added `docs/research/` (14 evidence briefs + `00-SYNTHESIS.md` + `CLAIMS_LEDGER.md`), `docs/RESEARCH_MAP.md`, and project skills in `.agents/skills/`.
+- P0 fixes landed: quest baselines + claim-once-per-day + cap; midnight carry for in-flight quests; `recall_events` schema v6 + mastery ladder; districts gate on recalled notes; transactional migrations + `clear_all` preserves player progress; legacy `ask_assistant` removed; hybrid RRF fused on chunk ids; honest privacy copy + Your data panel; a11y/reader fixes; curriculum detection fixes; interior reachability test.
+- Gates: `tsc` clean; vitest 194; cargo test 59 lib + 17 + 4 + 7; `cargo fmt --check` clean; smoke e2e passes.
+- Known: `e2e/tutor.e2e.ts` fails — concurrent tutor feature work in progress by another agent.
