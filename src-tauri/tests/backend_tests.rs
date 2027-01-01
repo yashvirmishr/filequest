@@ -171,7 +171,7 @@ fn search_returns_matches_and_escapes_wildcards() {
     assert_eq!(hits[0].entry_type, "file");
     assert_eq!(hits[1].name, "Math");
     assert_eq!(hits[1].entry_type, "folder");
-    assert_eq!(hits[1].id != outcome.root_entry_id, true);
+    assert!(hits[1].id != outcome.root_entry_id);
 
     // limit == 0 returns an empty list.
     let hits = db.search("a", 0).unwrap();
@@ -398,8 +398,9 @@ fn rescan_same_db_is_deterministic() {
     assert_eq!(first.regions, 2);
     let state1 = world::load_world_state(&db).unwrap().unwrap();
 
+    type RegionSnapshot = (String, Vec<u8>, Vec<(String, i32, i32)>);
     let snapshot = |state: &filequest_lib::models::WorldState, db: &Db| {
-        let mut regions: Vec<(String, Vec<u8>, Vec<(String, i32, i32)>)> = Vec::new();
+        let mut regions: Vec<RegionSnapshot> = Vec::new();
         for region in &state.regions {
             let detail = world::load_region(db, region.id).unwrap();
             let coords: Vec<(String, i32, i32)> = detail

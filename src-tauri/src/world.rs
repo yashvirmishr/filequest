@@ -480,16 +480,18 @@ fn content_theme(
     note_files: usize,
     data_files: usize,
 ) -> &'static str {
+    let lower_name = folder_name.to_lowercase();
+    let admin_name = ADMIN_NAME_KEYWORDS
+        .iter()
+        .any(|keyword| lower_name.contains(keyword));
+
     if total_files > 0 && code_files * 2 >= total_files {
         "laboratory"
     } else if total_files > 0 && note_files * 2 >= total_files {
         "archive"
     } else if total_files > 0 && data_files * 10 >= total_files * 4 {
         "observatory"
-    } else if {
-        let lower = folder_name.to_lowercase();
-        ADMIN_NAME_KEYWORDS.iter().any(|k| lower.contains(k))
-    } {
+    } else if admin_name {
         "district"
     } else if total_files < 3 {
         "garden"
@@ -575,7 +577,6 @@ struct RegionPlan {
     display_name: String,
     theme: &'static str,
     description: String,
-    hue: i64,
 }
 
 fn idx(x: i32, y: i32, width: i32) -> usize {
@@ -2224,10 +2225,8 @@ fn generate_world_internal(
 
     // Populated folders first (stable, so alphabetical order is preserved
     // within each group); empty folders remain as regions afterwards.
-    let mut candidates: Vec<(FsEntry, usize)> = selected_folders
-        .into_iter()
-        .zip(selected_counts.into_iter())
-        .collect();
+    let mut candidates: Vec<(FsEntry, usize)> =
+        selected_folders.into_iter().zip(selected_counts).collect();
     candidates.sort_by_key(|(_, count)| *count == 0);
 
     // Reuse ids from the previous world so existing region ids and the saved
@@ -2314,7 +2313,6 @@ fn generate_world_internal(
             display_name,
             theme,
             description,
-            hue,
         });
     }
 
@@ -2431,10 +2429,7 @@ fn generate_world_internal(
         &district_signature(knowledge_pieces),
     )?;
 
-    let _ = (
-        &plans.iter().map(|p| (&p.description, p.hue)).count(),
-        PLAYER_SPAWN,
-    );
+    let _ = (plans.len(), PLAYER_SPAWN);
 
     Ok(plans.len() as u32)
 }
@@ -3558,7 +3553,6 @@ mod tests {
                     display_name: "Bio".to_string(),
                     theme,
                     description: "Test region".to_string(),
-                    hue: 30,
                 };
                 let books: Vec<FsEntry> = (0..8)
                     .map(|n| {

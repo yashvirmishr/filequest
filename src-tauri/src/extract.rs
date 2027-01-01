@@ -274,10 +274,8 @@ fn extract_pdf_with_ocr(
             }
             Err(ocr_err) => {
                 if text.trim().is_empty() {
-                    if let Err(native_err) = native {
-                        // Malformed PDF: keep the parser error, not an OCR hint.
-                        return Err(native_err);
-                    }
+                    // Malformed PDF: keep the parser error, not an OCR hint.
+                    native?;
                     return Err(format!(
                         "This PDF has no text layer (probably scanned). {}",
                         ocr_err
@@ -540,10 +538,8 @@ fn collect_page_image_streams(doc: &lopdf::Document) -> Vec<&lopdf::Stream> {
                             }
                         }
                     }
-                    lopdf::Object::Stream(stream) => {
-                        if is_image(stream) {
-                            streams.push(stream);
-                        }
+                    lopdf::Object::Stream(stream) if is_image(stream) => {
+                        streams.push(stream);
                     }
                     _ => {}
                 }
@@ -710,7 +706,7 @@ fn prepare_ocr_image(doc: &lopdf::Document, stream: &lopdf::Stream) -> Option<Pr
     let h = height as usize;
 
     if bpc == 1 {
-        let row_bytes = (w + 7) / 8;
+        let row_bytes = w.div_ceil(8);
         let needed = row_bytes.saturating_mul(h);
         if raw.len() < needed {
             return None;
@@ -838,7 +834,7 @@ mod tests {
     /// Build a minimal, structurally valid single-page PDF showing `text`.
     fn build_pdf(text: &str) -> Vec<u8> {
         let content = format!("BT /F1 12 Tf 20 100 Td ({}) Tj ET", text);
-        let objects = vec![
+        let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
             "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R \
@@ -1064,9 +1060,7 @@ mod tests {
         let path = dir.join("scan.pdf");
         fs::write(&path, build_image_only_pdf(32, 32)).unwrap();
         let err = ocr_pdf_text_with_runner(&path, |_img, _base, _timeout| {
-            Err(format!(
-                "Could not start Tesseract OCR (missing): not found"
-            ))
+            Err("Could not start Tesseract OCR (missing): not found".to_string())
         })
         .unwrap_err();
         assert!(err.contains("Tesseract"), "unexpected error: {}", err);

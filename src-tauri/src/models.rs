@@ -290,24 +290,13 @@ pub struct AssistantAnswer {
     pub used_ai: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct PlayerState {
     pub region_id: Option<i64>,
     pub tile_x: Option<i32>,
     pub tile_y: Option<i32>,
     pub discovered_region_ids: Vec<i64>,
-}
-
-impl Default for PlayerState {
-    fn default() -> Self {
-        PlayerState {
-            region_id: None,
-            tile_x: None,
-            tile_y: None,
-            discovered_region_ids: Vec::new(),
-        }
-    }
 }
 
 /* ------------------------------------------------------------------ */

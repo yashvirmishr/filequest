@@ -59,8 +59,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let db_path = db::resolve_db_path(app.handle());
-            let db = Db::open(&db_path)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+            let db = Db::open(&db_path).map_err(std::io::Error::other)?;
             app.manage(AppState::new(db));
 
             // v0.2.0: for worlds indexed before content intelligence existed, resume the
@@ -116,24 +115,23 @@ pub fn run() {
                 // that clutter. It runs incrementally: entry ids, region ids
                 // and the saved player state stay intact, and only vanished
                 // entries are removed. Runs in the background, never the UI.
-                if cleanup_done.as_deref() != Some("1") {
-                    if !state
+                if cleanup_done.as_deref() != Some("1")
+                    && !state
                         .scan_running
                         .swap(true, std::sync::atomic::Ordering::SeqCst)
-                    {
-                        let db = state.db.clone();
-                        let status = state.scan_status.clone();
-                        let cancel = state.cancel_flag.clone();
-                        let ok = scanner::perform_incremental_scan(&db, &status, &cancel).is_ok();
-                        state
-                            .scan_running
-                            .store(false, std::sync::atomic::Ordering::SeqCst);
-                        if ok {
-                            let _ = db.set_state("scanner_cleanup_version", "1");
-                        }
-                        commands::spawn_content_index(&state);
-                        return;
+                {
+                    let db = state.db.clone();
+                    let status = state.scan_status.clone();
+                    let cancel = state.cancel_flag.clone();
+                    let ok = scanner::perform_incremental_scan(&db, &status, &cancel).is_ok();
+                    state
+                        .scan_running
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                    if ok {
+                        let _ = db.set_state("scanner_cleanup_version", "1");
                     }
+                    commands::spawn_content_index(&state);
+                    return;
                 }
 
                 let stale_algorithm = content_ver != Some(content::CONTENT_INDEX_VERSION);

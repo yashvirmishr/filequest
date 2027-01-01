@@ -276,12 +276,8 @@ fn insert_evidence(map: &mut HashMap<i64, Evidence>, entry: FsEntry, snippet: St
         }
         let existing_empty = existing.snippet.trim().is_empty();
         let new_non_empty = !snippet.trim().is_empty();
-        if existing_empty && new_non_empty {
-            existing.snippet = snippet;
-        } else if new_non_empty
-            && snippet.chars().count() > existing.snippet.chars().count()
-            && score >= existing.score
-        {
+        let longer = snippet.chars().count() > existing.snippet.chars().count();
+        if new_non_empty && (existing_empty || (longer && score >= existing.score)) {
             existing.snippet = snippet;
         }
         return;

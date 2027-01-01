@@ -558,7 +558,7 @@ fn build_knowledge_display_conn(
         }
     }
 
-    slots.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+    slots.sort_by_key(|slot| slot.title.to_lowercase());
     Ok(KnowledgeDisplay {
         region_id: region.id,
         region_name: region.name.clone(),

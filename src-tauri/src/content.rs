@@ -402,7 +402,7 @@ fn compute_topic_model(conn: &Connection) -> Result<TopicModel, String> {
     let n_docs = docs.len();
     let max_df = ((n_docs as f64) * TOPIC_DF_MAX_FRACTION).floor() as usize;
     let mut scores: HashMap<i64, Vec<(String, f64)>> = HashMap::new();
-    if n_docs >= TOPIC_DF_MIN + 1 && max_df >= TOPIC_DF_MIN {
+    if n_docs > TOPIC_DF_MIN && max_df >= TOPIC_DF_MIN {
         let n_f = n_docs as f64;
         for (entry_id, counts) in docs {
             let mut terms: Vec<(String, f64)> = Vec::new();

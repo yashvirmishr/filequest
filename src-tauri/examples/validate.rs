@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use filequest_lib::ai;
-use filequest_lib::ai::provider::AiProvider;
 use filequest_lib::db::Db;
 use filequest_lib::models::{AiConfig, ContentStatus, EmbeddingStatus};
 
@@ -21,7 +20,7 @@ fn main() {
     }
     let db_path = &args[1];
     let cmd = args[2].as_str();
-    let db = match Db::open(db_path.to_string()) {
+    let db = match Db::open(db_path) {
         Ok(d) => d,
         Err(e) => {
             eprintln!("open db failed: {}", e);
