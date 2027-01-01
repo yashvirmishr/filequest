@@ -18,9 +18,12 @@ import { NoticeboardPanel } from "./NoticeboardPanel";
 import { ModalShell } from "./PanelFrame";
 import { PauseMenu } from "./PauseMenu";
 import { ArchivistTutorial, tutorialSeen } from "./ArchivistTutorial";
+import { ClerkDialogue } from "./ClerkDialogue";
+import { JanitorDialogue } from "./JanitorDialogue";
 import { QuestMasterDialogue } from "./QuestMasterDialogue";
 import { ShopPanel } from "./ShopPanel";
 import { withVillageDecor } from "../lib/villageDecor";
+import { characterKindForObject, withVillageCharacters } from "../lib/villageCharacters";
 import { SearchPalette } from "./SearchPalette";
 import { ThemeBadge } from "./ThemeBadge";
 import { type Notify } from "./Toasts";
@@ -31,6 +34,11 @@ type ChildOverlay =
   | { kind: "file"; entryId: number }
   | { kind: "folder"; parentId: number | null; folderName: string };
 
+/** Add village decor plus the in-world Janitor and Clerk NPCs. */
+function prepareOverworld(detail: RegionDetail): RegionDetail {
+  return withVillageCharacters(withVillageDecor(detail));
+}
+
 type Overlay =
   | { kind: "search"; child: ChildOverlay | null }
   | { kind: "map" }
@@ -38,6 +46,8 @@ type Overlay =
   | { kind: "ai" }
   | { kind: "assistant" }
   | { kind: "questmaster" }
+  | { kind: "janitor" }
+  | { kind: "clerk" }
   | { kind: "shop" }
   | { kind: "collection"; collectionId: number | null }
   | { kind: "study_desk" }
@@ -53,18 +63,21 @@ type Overlay =
 
 export function WorldScreen({
   world,
+  onWorldChange,
   onClearIndex,
   onRescan,
   notify,
 }: {
   world: WorldState;
+  /** Push a refreshed world in place when new knowledge unlocks map changes. */
+  onWorldChange?: (world: WorldState) => void;
   onClearIndex: () => Promise<void>;
   onRescan: () => Promise<ScanSummary>;
   notify: Notify;
 }) {
   const controllerRef = useRef<GameController | null>(null);
 
-  const [detail, setDetail] = useState<RegionDetail>(world.overworld);
+  const [detail, setDetail] = useState<RegionDetail>(() => prepareOverworld(world.overworld));
   const [zone, setZone] = useState<ZoneRef>({
     kind: "overworld",
     regionId: world.overworld.region.id,
@@ -162,11 +175,22 @@ export function WorldScreen({
         setFoundCount(journal.totalFound);
         // A new piece can light up a slot on the current building's display.
         loadKnowledgeDisplay();
+        // ...and can unlock an overworld district, so pull the fresh world map.
+        if (onWorldChange) {
+          api
+            .get_world_state()
+            .then((ws) => {
+              if (ws) onWorldChange(ws);
+            })
+            .catch(() => {
+              /* keeping the current map is fine if the refresh fails */
+            });
+        }
       })
       .catch(() => {
         // The journal is optional; a failure just hides the counter.
       });
-  }, [loadKnowledgeDisplay]);
+  }, [loadKnowledgeDisplay, onWorldChange]);
 
   useEffect(() => {
     refreshKnowledge();
@@ -236,7 +260,7 @@ export function WorldScreen({
   }, [saveStateNow]);
 
   const applyOverworld = useCallback(async (keepOverlay = false) => {
-    const overworld = withVillageDecor(world.overworld);
+    const overworld = prepareOverworld(world.overworld);
     const target: ZoneRef = { kind: "overworld", regionId: overworld.region.id };
     if (!keepOverlay) {
       setActiveObject(null);
@@ -407,6 +431,15 @@ export function WorldScreen({
         setActiveObject(obj);
         // `open_study_desk` is a v0.2.0 interaction; cast so this switch keeps
         // working even when the shared contracts types lag behind the backend.
+        const character = characterKindForObject(obj);
+        if (character === "janitor") {
+          setOverlay({ kind: "janitor" });
+          break;
+        }
+        if (character === "clerk") {
+          setOverlay({ kind: "clerk" });
+          break;
+        }
         const interaction = obj.interactionType as string;
         switch (interaction) {
           case "open_file":
@@ -471,7 +504,7 @@ export function WorldScreen({
         }
         zoneRef.current = ev.zone;
         if (ev.zone.kind === "overworld") {
-          const nextOverworld = withVillageDecor(world.overworld);
+          const nextOverworld = prepareOverworld(world.overworld);
           detailRef.current = nextOverworld;
           setDetail(nextOverworld);
         } else {
@@ -550,7 +583,7 @@ export function WorldScreen({
     lastWorldRef.current = world;
     const current = zoneRef.current;
     if (current.kind === "overworld") {
-      const nextOverworld = withVillageDecor(world.overworld);
+      const nextOverworld = prepareOverworld(world.overworld);
       detailRef.current = nextOverworld;
       controllerRef.current?.loadDetail(nextOverworld);
       setDetail(nextOverworld);
@@ -660,6 +693,29 @@ export function WorldScreen({
 
   const promptPrimary = () => {
     if (!activeObject) return null;
+    const character = characterKindForObject(activeObject);
+    if (character === "janitor") {
+      return (
+        <button
+          type="button"
+          className="px-btn px-btn-sm px-btn-primary"
+          onClick={() => setOverlay({ kind: "janitor" })}
+        >
+          Talk to {activeObject.name}
+        </button>
+      );
+    }
+    if (character === "clerk") {
+      return (
+        <button
+          type="button"
+          className="px-btn px-btn-sm px-btn-primary"
+          onClick={() => setOverlay({ kind: "clerk" })}
+        >
+          Talk to {activeObject.name}
+        </button>
+      );
+    }
     const interaction = activeObject.interactionType as string;
     switch (interaction) {
       case "open_file":
@@ -808,7 +864,7 @@ export function WorldScreen({
           prop only seeds the initial map. */}
       <div className="absolute inset-0">
         <PhaserGame
-          detail={world.overworld}
+          detail={prepareOverworld(world.overworld)}
           onEvent={onEvent}
           controllerRef={controllerRef}
           inputEnabled={overlay == null && !travelling}
@@ -872,7 +928,11 @@ export function WorldScreen({
             <div className="flex items-start gap-3">
               <div className="min-w-0 flex-1">
                 <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/75">
-                  {activeObject.interactionType === "open_file"
+                  {characterKindForObject(activeObject) === "janitor"
+                    ? "Janitor"
+                    : characterKindForObject(activeObject) === "clerk"
+                    ? "Clerk"
+                    : activeObject.interactionType === "open_file"
                     ? "Book"
                     : activeObject.interactionType === "open_folder"
                       ? "Shelf"
@@ -1118,6 +1178,26 @@ export function WorldScreen({
         <QuestMasterDialogue
           onClose={closeOverlay}
           onOpenAssistant={() => setOverlay({ kind: "assistant" })}
+        />
+      )}
+
+      {overlay?.kind === "janitor" && (
+        <JanitorDialogue
+          world={world}
+          onClose={closeOverlay}
+          notify={notify}
+          onPreviewEntry={(entryId) => setOverlay({ kind: "file", entryId })}
+        />
+      )}
+
+      {overlay?.kind === "clerk" && (
+        <ClerkDialogue
+          world={world}
+          onClose={closeOverlay}
+          notify={notify}
+          onPreviewEntry={(entryId) => setOverlay({ kind: "file", entryId })}
+          onOpenSearch={() => setOverlay({ kind: "search", child: null })}
+          onStudyChanged={refreshStudy}
         />
       )}
 

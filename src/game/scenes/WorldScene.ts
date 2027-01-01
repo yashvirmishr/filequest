@@ -26,6 +26,7 @@ import {
 import type { KnowledgeDisplay, RegionDetail, WorldObject } from "../../contracts/types";
 import type { GameBridge } from "../createGame";
 import { equippedOutfit } from "../../lib/shop";
+import { characterKindForObject } from "../../lib/villageCharacters";
 import {
   INTERACT_RANGE_TILES,
   NON_WALKABLE_TILE_IDS,
@@ -713,6 +714,27 @@ export class WorldScene extends Phaser.Scene {
 
         // Cheap ambient motion for the new interactive object types.
         if (obj.objectType === "npc") {
+          const character = characterKindForObject(obj);
+          if (character === "janitor") {
+            sprite.setTint(0xa8e6a1);
+          } else if (character === "clerk") {
+            sprite.setTint(0x9cc7ff);
+          }
+          if (character) {
+            const res = Math.max(2, Math.ceil((window.devicePixelRatio || 1) * CAMERA_ZOOM));
+            const label = this.add
+              .text(x, y - 18, character === "janitor" ? "Janitor" : "Clerk", {
+                fontFamily: "VT323, monospace",
+                fontSize: "8px",
+                color: character === "janitor" ? "#c9f5c4" : "#c7dcff",
+                backgroundColor: "#2b1d2ae6",
+                padding: { x: 2, y: 1 },
+              })
+              .setOrigin(0.5, 1)
+              .setDepth(999_990)
+              .setResolution(res);
+            this.buildingLabels.push(label);
+          }
           this.ambientTweens.push(
             this.tweens.add({
               targets: sprite,

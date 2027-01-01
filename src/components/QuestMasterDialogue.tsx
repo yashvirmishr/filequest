@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "../lib/api";
 import { QUESTS_EVENT } from "../lib/quests";
 import {
+  applyCheckIn,
+  isCheckInDue,
   isQuestDone,
   loadQuestmasterState,
   parsePlayerQuest,
   preMadeQuests,
   questProgress,
   saveQuestmasterState,
+  selectCheckIn,
+  touchLastTalk,
+  type CheckInContext,
+  type CheckInSuggestion,
   type QuestmasterQuest,
   type QuestmasterState,
 } from "../lib/questmaster";
@@ -34,6 +41,7 @@ export function QuestMasterDialogue({
   const [followUpPrompt, setFollowUpPrompt] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [lastIssued, setLastIssued] = useState<QuestmasterQuest | null>(null);
+  const [checkIn, setCheckIn] = useState<CheckInSuggestion | null>(null);
 
   const refresh = useCallback(() => {
     setDaily(loadQuestState());
@@ -101,13 +109,72 @@ export function QuestMasterDialogue({
     const done = isQuestDone(quest, daily);
     if (!done) return;
     const next: QuestmasterState = {
+      ...qm,
       credits: qm.credits + quest.reward,
       active: qm.active.filter((q) => q.id !== quest.id),
-      completed: [...qm.completed, quest],
+      completed: [...qm.completed, { ...quest, completedAt: Date.now() }],
     };
     commit(next);
     setMessage(`Quest complete! +${quest.reward} credits earned.`);
   };
+
+  // On opening: gather optional context (study list, knowledge journal) and
+  // deliver a contextual check-in if one is due. Never requires AI.
+  useEffect(() => {
+    let cancelled = false;
+    const run = async () => {
+      const [studyResult, journalResult] = await Promise.allSettled([
+        api.list_study_items(),
+        api.get_knowledge_journal(),
+      ]);
+      if (cancelled) return;
+
+      const latestPiece = journalResult.status === "fulfilled"
+        ? journalResult.value.topics
+            .flatMap((topic) => topic.pieces)
+            .reduce<(typeof journalResult.value.topics)[number]["pieces"][number] | null>(
+              (latest, piece) => (!latest || piece.foundAt > latest.foundAt ? piece : latest),
+              null,
+            )
+        : null;
+
+      const context: CheckInContext = {
+        daily: loadQuestState(),
+        studyItems:
+          studyResult.status === "fulfilled"
+            ? studyResult.value.map((item) => ({
+                title: item.entry?.name ?? "",
+                status: item.status,
+                note: item.note,
+              }))
+            : undefined,
+        knowledge:
+          journalResult.status === "fulfilled"
+            ? {
+                totalFound: journalResult.value.totalFound,
+                latestTopic: latestPiece?.topic ?? null,
+              }
+            : undefined,
+      };
+
+      const current = loadQuestmasterState();
+      if (isCheckInDue(current, context)) {
+        const suggestion = selectCheckIn(current, context);
+        const next = applyCheckIn(current, suggestion, context);
+        setQm(next);
+        saveQuestmasterState(next);
+        setCheckIn(suggestion);
+      } else {
+        const next = touchLastTalk(current);
+        setQm(next);
+        saveQuestmasterState(next);
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <div
@@ -134,47 +201,84 @@ export function QuestMasterDialogue({
 
             {phase === "talk" && !followUpPrompt && (
               <>
-                <p className="qm-text mt-2">
-                  * Ah, traveller. Your notes are waiting, and today's pages are blank. What
-                  shall we do?
-                </p>
-                <div className="qm-choices mt-3">
-                  {preMade.map((quest, i) => {
-                    const taken = qm.active.some((q) => q.id === quest.id);
-                    return (
+                {checkIn ? (
+                  <>
+                    <p className="qm-text mt-2">* {checkIn.text}</p>
+                    <div className="qm-choices mt-3">
                       <button
-                        key={quest.id}
                         type="button"
                         className="qm-choice"
-                        disabled={taken}
-                        onClick={() => accept(quest)}
+                        onClick={() => {
+                          setCheckIn(null);
+                          setMessage(null);
+                        }}
                       >
                         <span className="qm-heart">♥</span>
-                        <span>
-                          <span className="font-pixel text-[9px] uppercase">
-                            {i + 1}. {quest.title}
-                          </span>
-                          <span className="block text-[18px] leading-tight text-[#d8d0e0]">
-                            {quest.description} · reward {quest.reward} ✦
-                          </span>
+                        <span className="font-pixel text-[9px] uppercase">
+                          Give me a new quest
                         </span>
                       </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    className="qm-choice"
-                    onClick={() => {
-                      setPhase("typing");
-                      setMessage(null);
-                    }}
-                  >
-                    <span className="qm-heart">*</span>
-                    <span className="font-pixel text-[9px] uppercase">
-                      3. I want to do something else
-                    </span>
-                  </button>
-                </div>
+                      <button
+                        type="button"
+                        className="qm-choice"
+                        onClick={() => {
+                          setCheckIn(null);
+                          setPhase("typing");
+                          setMessage(null);
+                        }}
+                      >
+                        <span className="qm-heart">*</span>
+                        <span className="font-pixel text-[9px] uppercase">
+                          I want to do something else
+                        </span>
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="qm-text mt-2">
+                      * Ah, traveller. Your notes are waiting, and today's pages are blank. What
+                      shall we do?
+                    </p>
+                    <div className="qm-choices mt-3">
+                      {preMade.map((quest, i) => {
+                        const taken = qm.active.some((q) => q.id === quest.id);
+                        return (
+                          <button
+                            key={quest.id}
+                            type="button"
+                            className="qm-choice"
+                            disabled={taken}
+                            onClick={() => accept(quest)}
+                          >
+                            <span className="qm-heart">♥</span>
+                            <span>
+                              <span className="font-pixel text-[9px] uppercase">
+                                {i + 1}. {quest.title}
+                              </span>
+                              <span className="block text-[18px] leading-tight text-[#d8d0e0]">
+                                {quest.description} · reward {quest.reward} ✦
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                      <button
+                        type="button"
+                        className="qm-choice"
+                        onClick={() => {
+                          setPhase("typing");
+                          setMessage(null);
+                        }}
+                      >
+                        <span className="qm-heart">*</span>
+                        <span className="font-pixel text-[9px] uppercase">
+                          3. I want to do something else
+                        </span>
+                      </button>
+                    </div>
+                  </>
+                )}
               </>
             )}
 

@@ -142,6 +142,12 @@ export default function App() {
 
   // Incremental rescan: pick up added/changed/removed files and refresh the
   // world view in place.
+  // A world state refresh that keeps the current screen/zone (no remount).
+  const applyWorldInPlace = useCallback((ws: WorldState) => {
+    setWorld(ws);
+    setPersistedWorld(ws);
+  }, []);
+
   const rescanWorld = useCallback(async () => {
     const summary = await api.rescan_directory();
     const ws = await api.get_world_state();
@@ -313,6 +319,7 @@ export default function App() {
         <WorldScreen
           key={`${world.rootPath}:${world.seed}`}
           world={world}
+          onWorldChange={applyWorldInPlace}
           onClearIndex={clearIndex}
           onRescan={rescanWorld}
           notify={notify}
