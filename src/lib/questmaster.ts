@@ -1,7 +1,10 @@
-import { loadQuestState, type DailyQuestState } from "./quests";
+import { dayKey, loadQuestState, type DailyQuestState } from "./quests";
 import { safeGet, safeSet } from "./storage";
 
 export const QUESTMASTER_KEY = "filequest.questmaster.v1";
+
+/** At most this many quests can be tracked at once (economy guard). */
+export const MAX_ACTIVE_QUESTS = 3;
 
 export type QuestKind = "review" | "study" | "search";
 
@@ -14,6 +17,15 @@ export interface QuestmasterQuest {
   reward: number;
   createdAt: number;
   issuedBy: "questmaster" | "player";
+  /**
+   * The daily counter value when the quest was accepted. Progress is counted
+   * from here (research: docs/research/D08, `filequest-game-economy`), so a
+   * quest can never complete from actions that happened before it existed.
+   * Absent on legacy saves — treated as 0.
+   */
+  baseline?: number;
+  /** Local day key the baseline belongs to (`startQuest` sets it). */
+  baselineDay?: string;
   /** Unix epoch ms when the player announced completion (absent on legacy saves). */
   completedAt?: number;
 }
@@ -32,6 +44,8 @@ export interface QuestmasterState {
   lastCheckInProgress?: string | null;
   /** Number of check-ins delivered so far, used for deterministic rotation. */
   checkInCount?: number;
+  /** Quest id → local day key it was last paid on, so a quest pays once per day. */
+  claimed?: Record<string, string>;
 }
 
 export function emptyQuestmasterState(): QuestmasterState {
@@ -44,15 +58,16 @@ export function emptyQuestmasterState(): QuestmasterState {
     lastCheckInId: null,
     lastCheckInProgress: null,
     checkInCount: 0,
+    claimed: {},
   };
 }
 
-export function loadQuestmasterState(): QuestmasterState {
+export function loadQuestmasterState(now = Date.now()): QuestmasterState {
   const raw = safeGet(QUESTMASTER_KEY);
   if (!raw) return emptyQuestmasterState();
   try {
     const parsed = JSON.parse(raw) as Partial<QuestmasterState>;
-    return {
+    const state: QuestmasterState = {
       credits: typeof parsed.credits === "number" ? parsed.credits : 0,
       active: Array.isArray(parsed.active) ? parsed.active : [],
       completed: Array.isArray(parsed.completed) ? parsed.completed : [],
@@ -62,7 +77,13 @@ export function loadQuestmasterState(): QuestmasterState {
       lastCheckInProgress:
         typeof parsed.lastCheckInProgress === "string" ? parsed.lastCheckInProgress : null,
       checkInCount: typeof parsed.checkInCount === "number" ? parsed.checkInCount : 0,
+      claimed: parseClaimed(parsed.claimed),
     };
+    // Carry an in-flight quest across midnight instead of silently resetting it
+    // (research: docs/research/D02, goal-gradient reset — Kivetz et al. 2006).
+    const rebased = rebaseQuestsForDay(state, loadQuestState(now));
+    if (rebased !== state) saveQuestmasterState(rebased);
+    return rebased;
   } catch {
     return emptyQuestmasterState();
   }
@@ -72,15 +93,109 @@ export function saveQuestmasterState(state: QuestmasterState): void {
   safeSet(QUESTMASTER_KEY, JSON.stringify(state));
 }
 
-/** Today's progress number for a quest kind, straight from the daily state. */
-export function questProgress(kind: QuestKind, daily: DailyQuestState): number {
+/** Only well-formed string→string pairs survive a storage round-trip. */
+function parseClaimed(value: unknown): Record<string, string> {
+  if (typeof value !== "object" || value === null) return {};
+  const out: Record<string, string> = {};
+  for (const [id, day] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof day === "string" && day.length > 0) out[id] = day;
+  }
+  return out;
+}
+
+/**
+ * Today's ABSOLUTE counter for a quest kind. This is only the raw source number;
+ * quests compare it against their own baseline so one action never completes
+ * several quests at once.
+ */
+export function questCounter(kind: QuestKind, daily: DailyQuestState): number {
   if (kind === "review") return daily.reviewedFiles.length;
   if (kind === "study") return daily.studyDone.length;
   return daily.searches;
 }
 
+/**
+ * Progress for a quest = counter − baseline captured at accept time.
+ *
+ * RESEARCH NOTE (docs/research/D08,D02): the old absolute progress let every
+ * quest of a kind complete from the same actions and paid repeatedly
+ * (≈20✦ per three clicks). Baseline + per-day claim record close that loop.
+ * Credits should track learning events (recall), not clicks.
+ */
+export function questProgress(quest: QuestmasterQuest, daily: DailyQuestState): number {
+  // Baseline may be negative: `rebaseQuestsForDay` stores carried progress as a
+  // negative baseline so a quest keeps its progress across midnight.
+  const raw = quest.baseline;
+  const baseline = typeof raw === "number" && Number.isFinite(raw) ? Math.floor(raw) : 0;
+  return Math.max(0, questCounter(quest.kind, daily) - baseline);
+}
+
 export function isQuestDone(quest: QuestmasterQuest, daily: DailyQuestState): boolean {
-  return questProgress(quest.kind, daily) >= quest.target;
+  return questProgress(quest, daily) >= quest.target;
+}
+
+/**
+ * Prepare a quest for the active list: stamp it and capture today's counter so
+ * progress only counts actions taken after this moment.
+ */
+export function startQuest(
+  quest: QuestmasterQuest,
+  daily: DailyQuestState,
+  now = Date.now(),
+): QuestmasterQuest {
+  return {
+    ...quest,
+    createdAt: now,
+    baseline: questCounter(quest.kind, daily),
+    baselineDay: daily.day,
+  };
+}
+
+/**
+ * Re-anchor active quests to today's counters. If a quest was accepted on an
+ * earlier day, its progress since then is carried forward (baseline becomes
+ * negative) so an in-flight quest never restarts at 0/5 after midnight.
+ * Pure and idempotent for the current day.
+ */
+export function rebaseQuestsForDay(
+  state: QuestmasterState,
+  daily: DailyQuestState,
+): QuestmasterState {
+  let changed = false;
+  const active = (state.active ?? []).map((quest) => {
+    if (quest.baselineDay === daily.day) return quest;
+    changed = true;
+    const baseline = Math.max(0, Math.floor(quest.baseline ?? 0));
+    const prior = daily.previousCounts;
+    const carried =
+      quest.baselineDay && prior
+        ? Math.max(0, (prior[quest.kind] ?? 0) - baseline)
+        : 0;
+    return {
+      ...quest,
+      baseline: carried > 0 ? -carried : 0,
+      baselineDay: daily.day,
+    };
+  });
+  return changed ? { ...state, active } : state;
+}
+
+/** True when this quest id has already been paid today (day key is local date). */
+export function isClaimedToday(
+  state: QuestmasterState,
+  questId: string,
+  now = Date.now(),
+): boolean {
+  return (state.claimed ?? {})[questId] === dayKey(now);
+}
+
+/** Record that a quest was paid today, so `announce` can never pay twice. */
+export function markClaimed(
+  state: QuestmasterState,
+  questId: string,
+  now = Date.now(),
+): QuestmasterState {
+  return { ...state, claimed: { ...(state.claimed ?? {}), [questId]: dayKey(now) } };
 }
 
 /**
@@ -90,14 +205,16 @@ export function isQuestDone(quest: QuestmasterQuest, daily: DailyQuestState): bo
 export function preMadeQuests(daily: DailyQuestState): QuestmasterQuest[] {
   const seed = Number(daily.day.replaceAll("-", "")) || 0;
   const reviewed = daily.reviewedFiles.length;
-  const studied = daily.studyDone.length;
 
+  // Targets are always "this many from now" — the baseline captured by
+  // startQuest makes the description honest. Never `studied + 1`-style targets,
+  // which made a fresh quest complete immediately.
   const first: QuestmasterQuest =
     reviewed < 3
       ? {
           id: "qm-read-3",
           title: "Turn three pages",
-          description: "Open and read three different notes today.",
+          description: "From now on, open and read three different notes.",
           kind: "review",
           target: 3,
           reward: 15,
@@ -107,7 +224,7 @@ export function preMadeQuests(daily: DailyQuestState): QuestmasterQuest[] {
       : {
           id: "qm-read-5",
           title: "Deep reading",
-          description: "Open five different notes today.",
+          description: "From now on, open and read five different notes.",
           kind: "review",
           target: 5,
           reward: 20,
@@ -120,9 +237,9 @@ export function preMadeQuests(daily: DailyQuestState): QuestmasterQuest[] {
       ? {
           id: "qm-study-2",
           title: "Seal two notes",
-          description: studied === 0 ? "Finish two notes on your study list." : "Finish another note on your study list.",
+          description: "Finish two notes on your study list.",
           kind: "study",
-          target: studied + 1,
+          target: 2,
           reward: 20,
           createdAt: 0,
           issuedBy: "questmaster",
@@ -132,7 +249,7 @@ export function preMadeQuests(daily: DailyQuestState): QuestmasterQuest[] {
           title: "Ask the library",
           description: "Search your notes for something you want to remember.",
           kind: "search",
-          target: daily.searches + 1,
+          target: 1,
           reward: 10,
           createdAt: 0,
           issuedBy: "questmaster",
@@ -254,10 +371,13 @@ export interface CheckInContext {
   now?: number;
   studyItems?: readonly StudyListSnapshotItem[];
   knowledge?: KnowledgeSnapshot;
+  /** Review cards due now (from src/lib/review.ts). Omit when unknown. */
+  dueReviews?: number;
 }
 
 export type CheckInKind =
   | "active"
+  | "review"
   | "completed"
   | "study"
   | "knowledge"
@@ -298,7 +418,7 @@ export function checkInCandidates(
   const out: CheckInSuggestion[] = [];
 
   for (const quest of state.active ?? []) {
-    const progress = Math.min(questProgress(quest.kind, daily), quest.target);
+    const progress = Math.min(questProgress(quest, daily), quest.target);
     if (progress >= quest.target) {
       out.push({
         id: `done:${quest.id}`,
@@ -318,6 +438,18 @@ export function checkInCandidates(
         text: `"${quest.title}" is still waiting for its first step. ${quest.description}`,
       });
     }
+  }
+
+  // Due spaced-review cards come before everything except a nearly finished
+  // quest (research: docs/research/D06 §3.6 — surface due reviews through
+  // Questmaster check-ins).
+  const dueReviews = Math.max(0, Math.floor(context.dueReviews ?? 0));
+  if (dueReviews > 0) {
+    out.push({
+      id: "review:due",
+      kind: "review",
+      text: `You have ${pluralize(dueReviews, "review card")} due right now. Shall we clear them before they pile up?`,
+    });
   }
 
   const lastDone = latestCompleted(state);
@@ -428,7 +560,7 @@ export function checkInProgressSignature(
   const { daily, studyItems, knowledge } = context;
   const active = (state.active ?? [])
     .map((quest) => {
-      const progress = Math.min(questProgress(quest.kind, daily), quest.target);
+      const progress = Math.min(questProgress(quest, daily), quest.target);
       return `${quest.id}:${progress}/${quest.target}`;
     })
     .join(",");
@@ -440,6 +572,10 @@ export function checkInProgressSignature(
   const knowledgeTotal = knowledge
     ? Math.max(0, Math.floor(knowledge.totalFound || 0))
     : -1;
+  const dueReviews =
+    context.dueReviews === undefined
+      ? -1
+      : Math.max(0, Math.floor(context.dueReviews));
   return [
     daily.day,
     `r${daily.reviewedFiles.length}`,
@@ -449,6 +585,7 @@ export function checkInProgressSignature(
     `c${state.completed.length}:${lastDone?.id ?? ""}`,
     `st${studyPending}/${studyTotal}`,
     `k${knowledgeTotal}`,
+    `rv${dueReviews}`,
   ].join("|");
 }
 

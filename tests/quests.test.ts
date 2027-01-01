@@ -48,17 +48,26 @@ describe("daily quests", () => {
     expect(countCompletedQuests(state)).toBe(3);
   });
 
-  it("resets progress when the day changes", () => {
+  it("resets today's counters on a day change but remembers yesterday's totals", () => {
     const done: DailyQuestState = {
       day: dayKey(DAY1),
       reviewedFiles: [1, 2, 3],
       studyDone: [4, 5],
       searches: 2,
     };
-    expect(normalizeQuestState(done, DAY2)).toEqual(empty(DAY2));
+    const dayTwo = normalizeQuestState(done, DAY2);
+    expect(dayTwo.day).toBe(dayKey(DAY2));
+    expect(dayTwo.reviewedFiles).toEqual([]);
+    expect(dayTwo.studyDone).toEqual([]);
+    expect(dayTwo.searches).toBe(0);
+    // Yesterday's final counters travel with the state for one day so in-flight
+    // quests can carry progress instead of resetting to 0/5 at midnight.
+    expect(dayTwo.previousCounts).toEqual({ review: 3, study: 2, search: 2 });
+
     const next = applyQuestEvent(done, { type: "search" }, DAY2);
     expect(next.searches).toBe(1);
     expect(next.reviewedFiles).toEqual([]);
+    expect(next.previousCounts).toEqual({ review: 3, study: 2, search: 2 });
   });
 
   it("ignores malformed stored data", () => {
@@ -74,6 +83,18 @@ describe("daily quests", () => {
       studyDone: [],
       searches: 0,
     });
+  });
+
+  it("drops the remembered totals once a new day has its own state", () => {
+    const dayTwo: DailyQuestState = {
+      day: dayKey(DAY2),
+      reviewedFiles: [8],
+      studyDone: [],
+      searches: 0,
+      previousCounts: { review: 3, study: 2, search: 2 },
+    };
+    const dayThree = normalizeQuestState(dayTwo, new Date(2026, 11, 30, 9).getTime());
+    expect(dayThree.previousCounts).toEqual({ review: 1, study: 0, search: 0 });
   });
 
   it("persists today's progress and notifies open panels", () => {

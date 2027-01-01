@@ -10,12 +10,25 @@ export type QuestEvent =
 
 export type QuestId = "review" | "study" | "search";
 
-/** Daily goal progress. Everything resets when the local date changes. */
+/**
+ * Final counters from the previous local day. Kept for one day so in-flight
+ * Questmaster quests can carry their progress across midnight (see
+ * `questmaster.ts::rebaseQuestsForDay`).
+ */
+export interface QuestCounts {
+  review: number;
+  study: number;
+  search: number;
+}
+
+/** Daily goal progress. Today's counters reset when the local date changes. */
 export interface DailyQuestState {
   day: string;
   reviewedFiles: number[];
   studyDone: number[];
   searches: number;
+  /** Yesterday's final counters — present only on the day after a rollover. */
+  previousCounts?: QuestCounts;
 }
 
 export interface QuestDefinition {
@@ -72,20 +85,50 @@ function uniqueIds(value: unknown): number[] {
   return out;
 }
 
-/** Accept stored data only for today; anything else starts fresh. */
+function parsePreviousCounts(value: unknown): QuestCounts | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const raw = value as Record<string, unknown>;
+  const num = (v: unknown) =>
+    typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  return { review: num(raw.review), study: num(raw.study), search: num(raw.search) };
+}
+
+/**
+ * Accept stored data for today. When the local day has changed, today's counters
+ * start fresh but yesterday's final totals are remembered in `previousCounts`
+ * so in-flight quests can be re-based instead of silently reset (goal-gradient
+ * reset: Kivetz et al. 2006; research: docs/research/D02).
+ */
 export function normalizeQuestState(value: unknown, now = Date.now()): DailyQuestState {
   if (typeof value !== "object" || value === null) return createEmptyQuestState(now);
   const raw = value as Record<string, unknown>;
-  if (raw.day !== dayKey(now)) return createEmptyQuestState(now);
+  const reviewedFiles = uniqueIds(raw.reviewedFiles);
+  const studyDone = uniqueIds(raw.studyDone);
   const searches =
     typeof raw.searches === "number" && Number.isFinite(raw.searches)
       ? Math.max(0, Math.floor(raw.searches))
       : 0;
+  const today = dayKey(now);
+  if (raw.day !== today) {
+    return {
+      day: today,
+      reviewedFiles: [],
+      studyDone: [],
+      searches: 0,
+      previousCounts: {
+        review: reviewedFiles.length,
+        study: studyDone.length,
+        search: searches,
+      },
+    };
+  }
+  const previous = parsePreviousCounts(raw.previousCounts);
   return {
-    day: raw.day,
-    reviewedFiles: uniqueIds(raw.reviewedFiles),
-    studyDone: uniqueIds(raw.studyDone),
+    day: today,
+    reviewedFiles,
+    studyDone,
     searches,
+    ...(previous ? { previousCounts: previous } : {}),
   };
 }
 

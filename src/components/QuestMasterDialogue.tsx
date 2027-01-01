@@ -2,15 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { api } from "../lib/api";
 import { QUESTS_EVENT } from "../lib/quests";
 import {
+  MAX_ACTIVE_QUESTS,
   applyCheckIn,
   isCheckInDue,
+  isClaimedToday,
   isQuestDone,
   loadQuestmasterState,
+  markClaimed,
   parsePlayerQuest,
   preMadeQuests,
   questProgress,
   saveQuestmasterState,
   selectCheckIn,
+  startQuest,
   touchLastTalk,
   type CheckInContext,
   type CheckInSuggestion,
@@ -18,6 +22,7 @@ import {
   type QuestmasterState,
 } from "../lib/questmaster";
 import { loadQuestState } from "../lib/quests";
+import { countDue } from "../lib/review";
 
 /**
  * Undertale-style Questmaster conversation.
@@ -29,9 +34,12 @@ import { loadQuestState } from "../lib/quests";
 export function QuestMasterDialogue({
   onClose,
   onOpenAssistant,
+  onOpenReview,
 }: {
   onClose: () => void;
   onOpenAssistant: () => void;
+  /** Open the Review cards panel from a due-review check-in. */
+  onOpenReview?: () => void;
 }) {
   const [qm, setQm] = useState<QuestmasterState>(() => loadQuestmasterState());
   const [daily, setDaily] = useState(() => loadQuestState());
@@ -74,7 +82,12 @@ export function QuestMasterDialogue({
   const accept = (quest: QuestmasterQuest) => {
     const exists = qm.active.some((q) => q.id === quest.id);
     if (!exists) {
-      commit({ ...qm, active: [...qm.active, { ...quest, createdAt: Date.now() }] });
+      if (qm.active.length >= MAX_ACTIVE_QUESTS) {
+        setMessage("I can only watch three quests at once - finish one, then we'll take another.");
+        return;
+      }
+      // Baseline = today's counter now, so only actions after this count.
+      commit({ ...qm, active: [...qm.active, startQuest(quest, daily)] });
     }
     setLastIssued(quest);
     setPhase("issued");
@@ -108,12 +121,20 @@ export function QuestMasterDialogue({
   const announce = (quest: QuestmasterQuest) => {
     const done = isQuestDone(quest, daily);
     if (!done) return;
-    const next: QuestmasterState = {
-      ...qm,
-      credits: qm.credits + quest.reward,
-      active: qm.active.filter((q) => q.id !== quest.id),
-      completed: [...qm.completed, { ...quest, completedAt: Date.now() }],
-    };
+    if (isClaimedToday(qm, quest.id)) {
+      // A quest pays at most once per day, even if the same object is re-announced.
+      setMessage("That one is already sealed today. Tomorrow's pages are fresh.");
+      return;
+    }
+    const next: QuestmasterState = markClaimed(
+      {
+        ...qm,
+        credits: qm.credits + quest.reward,
+        active: qm.active.filter((q) => q.id !== quest.id),
+        completed: [...qm.completed, { ...quest, completedAt: Date.now() }],
+      },
+      quest.id,
+    );
     commit(next);
     setMessage(`Quest complete! +${quest.reward} credits earned.`);
   };
@@ -140,6 +161,7 @@ export function QuestMasterDialogue({
 
       const context: CheckInContext = {
         daily: loadQuestState(),
+        dueReviews: countDue(),
         studyItems:
           studyResult.status === "fulfilled"
             ? studyResult.value.map((item) => ({
@@ -205,6 +227,21 @@ export function QuestMasterDialogue({
                   <>
                     <p className="qm-text mt-2">* {checkIn.text}</p>
                     <div className="qm-choices mt-3">
+                      {checkIn.kind === "review" && onOpenReview && (
+                        <button
+                          type="button"
+                          className="qm-choice"
+                          onClick={() => {
+                            setCheckIn(null);
+                            onOpenReview();
+                          }}
+                        >
+                          <span className="qm-heart">♥</span>
+                          <span className="font-pixel text-[9px] uppercase">
+                            Clear my due cards
+                          </span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="qm-choice"
@@ -377,7 +414,7 @@ export function QuestMasterDialogue({
             </div>
             <div className="mt-1.5 space-y-1.5">
               {qm.active.map((quest) => {
-                const prog = Math.min(questProgress(quest.kind, daily), quest.target);
+                const prog = Math.min(questProgress(quest, daily), quest.target);
                 const done = prog >= quest.target;
                 return (
                   <div
