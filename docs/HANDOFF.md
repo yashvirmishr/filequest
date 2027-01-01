@@ -19,18 +19,19 @@ Turn FileQuest (Tauri 2 + Rust + React 19 + TS + Vite 7 + Phaser 3.90 + Tailwind
 - `e608c99` Village decor: `src/lib/villageDecor.ts` injects equipped lanterns/flowerbeds/fountain into overworld detail (non-mutating; skipped by interactions).
 - `cf1dcbf` Vast world: seeded biomes (meadow / autumn woods / lakeside / snowfield) + 4 knowledge-gated district plots (thresholds 1/3/6/10) that start locked and develop in place; `WORLD_LAYOUT_VERSION="6"`.
 - `29c5880` Janitor Juniper + Clerk Quill NPCs (`src/lib/{janitor,clerk,villageCharacters,catalog}.ts`, `{Janitor,Clerk}Dialogue.tsx`) and Questmaster periodic check-ins (`checkInCandidates`/`isCheckInDue`/`selectCheckIn`, no AI provider needed). New knowledge pulls a fresh world state so unlocked districts repaint in place.
+- `803f172` Overworld HUD district hint (`src/lib/districts.ts` mirrors the Rust `DISTRICTS` table), `loadAllEntries` Set dedupe, wiki for v0.5.0 (biomes, districts, NPCs, changelog).
+- `72e3af6` Derelict buildings: a removed folder keeps a tinted, unenterable shell (`variant: "derelict"`, `interaction: "inspect"`) on the next free building slot; remembered in `app_state` `retired_buildings.v1`, deduped, swept when the folder returns.
+- `fe12cee` Nested folders become rooms: one `door` per direct subfolder with a `Room · N notes` sign (new `door` object type, wardrobe sprite). `cargo fmt` clean; clippy warnings in touched code cleared.
 
 ## Verification
-`npx tsc --noEmit` OK; `npm test` 15 files / 124 tests; `npm run test:e2e` OK (35s); `cargo test` all suites OK (backend 15, v2 4, v4 6 …).
+`npx tsc --noEmit` OK; `npm test` 16 files / 129 tests; `npm run test:e2e` OK (26s); `cargo test` all suites OK (lib 50, backend 16, v2 4, v4 6); `cargo fmt --check` clean; `cargo clippy --all-targets` 23 pre-existing warnings (mostly `extract.rs`, `ai/`). Observed on screen: overworld HUD reads `0/4 Next district: Meadow Commons — 1 more knowledge piece`.
 
 ## Remaining backlog (by branch)
 
 | Branch | Item | Notes |
 |---|---|---|
 | `main` | Promote v0.5.0 release | Only when the dev milestone is complete: merge `dev` → `main`, bump version off `-dev`, build installers, tag. No feature work on `main`. |
-| `dev` | Closed/broken-down building when a folder is removed | Rescan already deletes vanished entries; keep the building as a derelict sprite instead. |
-| `dev` | Nested folders → rooms/doors in interiors | Lighter slice is acceptable per scope §4. |
-| `dev` | Final verification + polish pass | tsc, vitest, e2e, cargo test, clippy, fmt; screenshots/docs. |
+| `dev` | Clippy sweep | 23 pre-existing warnings left (complex types, collapsible-if, a few in `extract.rs` / `ai/`). |
 | `experimental` | Google Drive / Google Classroom linking | Explicitly out of scope for v0.5.0; separate spike. |
 | `experimental` | AI-backed Questmaster quest parsing (optional) | Deterministic parser already ships; AI version is optional risk work. |
 
