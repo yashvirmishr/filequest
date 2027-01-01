@@ -68,9 +68,10 @@ CREATE INDEX IF NOT EXISTS idx_obj_entry ON world_objects(linked_entry_id);
 CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 "#;
 
+/// The `ALTER TABLE ... ADD COLUMN collection_id` that used to open this batch
+/// is applied separately (guarded by `has_column`) so the migration is
+/// idempotent. Research: docs/research/D14.
 const SCHEMA_V2: &str = r#"
-ALTER TABLE world_objects ADD COLUMN collection_id INTEGER;
-
 CREATE TABLE IF NOT EXISTS document_content (
   entry_id INTEGER PRIMARY KEY REFERENCES filesystem_entries(id) ON DELETE CASCADE,
   content_hash TEXT,
@@ -207,7 +208,8 @@ impl Db {
             .map_err(|_| "Database connection is unavailable.".to_string())
     }
 
-    /// Delete every indexed entry, world object, region and app state value.
+    /// Delete every indexed entry plus the derived app_state keys. Player
+    /// progress and AI settings are preserved (see `clear_all_conn`).
     pub fn clear_all(&self) -> Result<(), String> {
         let mut conn = self.lock()?;
         let tx = conn
@@ -494,9 +496,57 @@ CREATE TABLE IF NOT EXISTS knowledge_pieces (
 CREATE INDEX IF NOT EXISTS idx_knowledge_pieces_topic ON knowledge_pieces(topic);
 "#;
 
+/// v0.6.0 recall evidence: opening a note is only "seen"; correct practice
+/// answers are stored here so the mastery ladder and district progress count
+/// recalled knowledge, not clicks (research: docs/research/D01, D06).
+const SCHEMA_V6: &str = r#"
+CREATE TABLE IF NOT EXISTS recall_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entry_id INTEGER NOT NULL REFERENCES filesystem_entries(id) ON DELETE CASCADE,
+    correct INTEGER NOT NULL,
+    at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_recall_events_entry ON recall_events(entry_id);
+"#;
+
 /// Public wrapper so background jobs can migrate a connection they opened themselves.
 pub fn ensure_schema(conn: &Connection) -> Result<(), String> {
     migrate(conn)
+}
+
+/// True when `table` already has `column`. Used to keep the (otherwise
+/// non-idempotent) `ALTER TABLE ... ADD COLUMN` in v2 safe to retry.
+fn has_column(conn: &Connection, table: &str, column: &str) -> Result<bool, String> {
+    let mut stmt = conn
+        .prepare(&format!("PRAGMA table_info({})", table))
+        .map_err(|e| format!("Could not inspect table {}: {}", table, e))?;
+    let rows = stmt
+        .query_map([], |row| row.get::<_, String>(1))
+        .map_err(|e| format!("Could not inspect table {}: {}", table, e))?;
+    for row in rows {
+        let name = row.map_err(|e| format!("Could not read column info: {}", e))?;
+        if name.eq_ignore_ascii_case(column) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Run one migration batch in its own transaction and record the schema
+/// version. A crash mid-step rolls back both the DDL and the version, so the
+/// next open retries cleanly instead of hitting `duplicate column name`
+/// (research: docs/research/D14).
+fn apply_migration(conn: &Connection, version: i64, sql: &str) -> Result<(), String> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| format!("Could not start schema migration {}: {}", version, e))?;
+    tx.execute_batch(sql)
+        .map_err(|e| format!("Could not create v{} schema: {}", version, e))?;
+    tx.pragma_update(None, "user_version", version)
+        .map_err(|e| format!("Could not record schema version {}: {}", version, e))?;
+    tx.commit()
+        .map_err(|e| format!("Could not commit schema migration {}: {}", version, e))?;
+    Ok(())
 }
 
 fn migrate(conn: &Connection) -> Result<(), String> {
@@ -504,34 +554,36 @@ fn migrate(conn: &Connection) -> Result<(), String> {
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(|e| format!("Could not read schema version: {}", e))?;
     if version < 1 {
-        conn.execute_batch(SCHEMA_V1)
-            .map_err(|e| format!("Could not create schema: {}", e))?;
-        conn.pragma_update(None, "user_version", 1)
-            .map_err(|e| format!("Could not record schema version: {}", e))?;
+        apply_migration(conn, 1, SCHEMA_V1)?;
     }
     if version < 2 {
-        conn.execute_batch(SCHEMA_V2)
+        // The v2 ALTER is guarded so a database left half-migrated by an older
+        // build (column present, user_version still 1) can still open.
+        let tx = conn
+            .unchecked_transaction()
+            .map_err(|e| format!("Could not start schema migration 2: {}", e))?;
+        if !has_column(&tx, "world_objects", "collection_id")? {
+            tx.execute_batch("ALTER TABLE world_objects ADD COLUMN collection_id INTEGER;")
+                .map_err(|e| format!("Could not add world_objects.collection_id: {}", e))?;
+        }
+        tx.execute_batch(SCHEMA_V2)
             .map_err(|e| format!("Could not create v2 schema: {}", e))?;
-        conn.pragma_update(None, "user_version", 2)
-            .map_err(|e| format!("Could not record schema version: {}", e))?;
+        tx.pragma_update(None, "user_version", 2)
+            .map_err(|e| format!("Could not record schema version 2: {}", e))?;
+        tx.commit()
+            .map_err(|e| format!("Could not commit schema migration 2: {}", e))?;
     }
     if version < 3 {
-        conn.execute_batch(SCHEMA_V3)
-            .map_err(|e| format!("Could not create v3 schema: {}", e))?;
-        conn.pragma_update(None, "user_version", 3)
-            .map_err(|e| format!("Could not record schema version: {}", e))?;
+        apply_migration(conn, 3, SCHEMA_V3)?;
     }
     if version < 4 {
-        conn.execute_batch(SCHEMA_V4)
-            .map_err(|e| format!("Could not create v4 schema: {}", e))?;
-        conn.pragma_update(None, "user_version", 4)
-            .map_err(|e| format!("Could not record schema version: {}", e))?;
+        apply_migration(conn, 4, SCHEMA_V4)?;
     }
     if version < 5 {
-        conn.execute_batch(SCHEMA_V5)
-            .map_err(|e| format!("Could not create v5 schema: {}", e))?;
-        conn.pragma_update(None, "user_version", 5)
-            .map_err(|e| format!("Could not record schema version: {}", e))?;
+        apply_migration(conn, 5, SCHEMA_V5)?;
+    }
+    if version < 6 {
+        apply_migration(conn, 6, SCHEMA_V6)?;
     }
     Ok(())
 }
@@ -553,20 +605,41 @@ pub fn resolve_db_path(app: &tauri::AppHandle) -> PathBuf {
 
 // ------------------------------------------------------------------ conn helpers
 
-/// Delete all indexed rows using an existing connection/transaction.
+/// app_state keys that belong to the index / world generation (derived data).
+/// Clearing the index removes only these. Player progress, derelict history
+/// and AI settings are deliberately left alone (research: docs/research/D14).
+const DERIVED_APP_STATE_KEYS: &[&str] = &[
+    "root_path",
+    "root_entry_id",
+    "world_seed",
+    "world_layout_version",
+    "world_district_signature",
+    "content_index_version",
+    "content_index_truncated",
+    "scanner_cleanup_version",
+];
+
+/// Delete every indexed row and the derived app_state keys using an existing
+/// connection/transaction. Player progress (`player_*`, `discovered_regions`,
+/// `retired_buildings.v1`) and AI settings survive: the old blanket
+/// `DELETE FROM app_state` destroyed a student's village.
 pub fn clear_all_conn(conn: &Connection) -> Result<(), String> {
     conn.execute_batch(
         "DELETE FROM study_items;
          DELETE FROM knowledge_pieces;
+         DELETE FROM recall_events;
          DELETE FROM world_objects;
          DELETE FROM world_maps;
          DELETE FROM world_regions;
          DELETE FROM document_classifications;
          DELETE FROM virtual_collections;
-         DELETE FROM filesystem_entries;
-         DELETE FROM app_state;",
+         DELETE FROM filesystem_entries;",
     )
     .map_err(|e| format!("Could not clear index: {}", e))?;
+    for key in DERIVED_APP_STATE_KEYS {
+        conn.execute("DELETE FROM app_state WHERE key = ?1", params![*key])
+            .map_err(|e| format!("Could not clear derived state {}: {}", key, e))?;
+    }
     Ok(())
 }
 
@@ -1278,4 +1351,137 @@ pub fn escape_like(input: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db_path(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "filequest_db_{}_{}_{}",
+            label,
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        dir.join("filequest.db")
+    }
+
+    fn schema_version(conn: &Connection) -> i64 {
+        conn.query_row("PRAGMA user_version", [], |row| row.get(0))
+            .expect("read schema version")
+    }
+
+    fn table_exists(conn: &Connection, table: &str) -> bool {
+        conn.query_row(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+            params![table],
+            |_| Ok(()),
+        )
+        .optional()
+        .map(|value| value.is_some())
+        .unwrap_or(false)
+    }
+
+    #[test]
+    fn migrates_from_v1_to_current_and_reopens_cleanly() {
+        let path = temp_db_path("v1");
+        {
+            let conn = Connection::open(&path).expect("open v1 db");
+            conn.execute_batch(SCHEMA_V1).expect("v1 schema");
+            conn.pragma_update(None, "user_version", 1)
+                .expect("v1 version");
+        }
+        let db = Db::open(path.clone()).expect("v1 migrates to current");
+        db.with_connection_mut(|conn| {
+            assert_eq!(schema_version(conn), 6);
+            for table in [
+                "world_objects",
+                "document_content",
+                "knowledge_pieces",
+                "recall_events",
+            ] {
+                assert!(table_exists(conn, table), "missing table {}", table);
+            }
+            Ok(())
+        })
+        .expect("inspect migrated db");
+        drop(db);
+        // Re-opening an already-migrated database must be a no-op.
+        let db = Db::open(path).expect("reopen migrated db");
+        db.with_connection_mut(|conn| {
+            assert_eq!(schema_version(conn), 6);
+            Ok(())
+        })
+        .expect("inspect reopened db");
+    }
+
+    #[test]
+    fn migrations_survive_a_half_applied_v2_alter() {
+        let path = temp_db_path("v2half");
+        {
+            let conn = Connection::open(&path).expect("open db");
+            conn.execute_batch(SCHEMA_V1).expect("v1 schema");
+            conn.execute_batch("ALTER TABLE world_objects ADD COLUMN collection_id INTEGER;")
+                .expect("simulate half-applied v2");
+            conn.pragma_update(None, "user_version", 1)
+                .expect("stale version");
+        }
+        // Previously this failed forever with "duplicate column name".
+        let db = Db::open(path).expect("half-applied v2 must still open");
+        db.with_connection_mut(|conn| {
+            assert_eq!(schema_version(conn), 6);
+            assert!(has_column(conn, "world_objects", "collection_id")?);
+            Ok(())
+        })
+        .expect("inspect db");
+    }
+
+    #[test]
+    fn clear_all_keeps_player_progress_and_ai_settings() {
+        let path = temp_db_path("clear");
+        let db = Db::open(path).expect("open db");
+        for (key, value) in [
+            ("player_region", "3"),
+            ("discovered_regions", "[1,2]"),
+            ("retired_buildings.v1", "[{\"slot\":2}]"),
+            ("ai_provider", "local"),
+            ("ai_enabled", "1"),
+            ("root_path", "C:/School"),
+            ("world_seed", "42"),
+            ("world_layout_version", "7"),
+        ] {
+            db.set_state(key, value).expect("seed state");
+        }
+
+        db.clear_all().expect("clear index");
+
+        for (key, value) in [
+            ("player_region", "3"),
+            ("discovered_regions", "[1,2]"),
+            ("retired_buildings.v1", "[{\"slot\":2}]"),
+            ("ai_provider", "local"),
+            ("ai_enabled", "1"),
+        ] {
+            assert_eq!(
+                db.get_state(key).expect("read state").as_deref(),
+                Some(value),
+                "{} must survive clear_all",
+                key
+            );
+        }
+        for key in ["root_path", "world_seed", "world_layout_version"] {
+            assert_eq!(
+                db.get_state(key).expect("read state"),
+                None,
+                "{} must be cleared with the index",
+                key
+            );
+        }
+    }
 }
