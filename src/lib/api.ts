@@ -30,8 +30,6 @@ import type {
   VirtualCollection,
   WorldState,
 } from "../contracts/types";
-import { mockApi } from "./mockApi";
-
 /** True when running inside the Tauri webview; false in a plain browser tab. */
 export const isTauri: boolean =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -242,7 +240,8 @@ const tauriApi: FileQuestApiFull = {
 };
 
 /**
- * The single API entry point used by the UI. In Tauri this invokes the Rust
- * backend; in a plain browser it delegates to the deterministic mock.
+ * The single API entry point used by the UI. FileQuest is a desktop app: this
+ * always talks to the Rust backend. A plain browser tab shows the
+ * "desktop app required" screen in `main.tsx` and never boots the UI.
  */
-export const api: FileQuestApiFull = isTauri ? tauriApi : mockApi;
+export const api: FileQuestApiFull = tauriApi;

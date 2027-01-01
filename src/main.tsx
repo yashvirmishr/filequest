@@ -5,6 +5,7 @@ import "./styles.css";
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { isTauri } from "./lib/api";
 
 interface ErrorBoundaryState {
   error: Error | null;
@@ -61,8 +62,30 @@ if (!container) {
   throw new Error("Root element #root was not found in index.html");
 }
 
+/** Shown when the UI is opened in a plain browser tab: FileQuest is a desktop app. */
+function DesktopOnly() {
+  return (
+    <div className="screen-bg scanlines vignette flex h-full w-full items-center justify-center overflow-hidden p-6">
+      <div className="fade-up pixel-frame w-full max-w-xl p-6 text-center">
+        <div className="font-pixel text-[8px] uppercase tracking-wider text-deep/80">
+          FileQuest
+        </div>
+        <h1 className="mt-2 font-pixel text-[18px] uppercase leading-relaxed text-ink">
+          Desktop app required
+        </h1>
+        <p className="mt-3 text-[22px] leading-tight text-ink/80">
+          FileQuest reads your real school folders, so it runs as a desktop app with its
+          Rust backend — not in a browser tab.
+        </p>
+        <p className="mt-3 text-[20px] leading-tight text-ink/70">
+          Start it with <span className="keycap">npm run tauri dev</span> from the project
+          folder, or install the built Windows app.
+        </p>
+      </div>
+    </div>
+  );
+}
+
 createRoot(container).render(
-  <ErrorBoundary>
-    <App />
-  </ErrorBoundary>,
+  <ErrorBoundary>{isTauri ? <App /> : <DesktopOnly />}</ErrorBoundary>,
 );
