@@ -9,6 +9,7 @@ import { useDailyQuests } from "../lib/useDailyQuests";
 import { flavourForObject } from "../lib/worldTheme";
 import { PhaserGame } from "../game/PhaserGame";
 import { AiSettingsPanel } from "./AiSettingsPanel";
+import { GoogleLinkPanel } from "./GoogleLinkPanel";
 import { AssistantPanel } from "./AssistantPanel";
 import { FilePreviewPanel } from "./FilePreviewPanel";
 import { FolderBrowserPanel } from "./FolderBrowserPanel";
@@ -69,6 +70,7 @@ type Overlay =
   | { kind: "pause" }
   | { kind: "data" }
   | { kind: "ai" }
+  | { kind: "google" }
   | { kind: "assistant" }
   | { kind: "questmaster" }
   | { kind: "janitor" }
@@ -1367,6 +1369,7 @@ export function WorldScreen({
             onClear={onClearIndex}
             onRescan={onRescan}
             onOpenAi={() => setOverlay({ kind: "ai" })}
+            onOpenGoogle={() => setOverlay({ kind: "google" })}
             onOpenSearch={() => setOverlay({ kind: "search", child: null })}
             onOpenMap={() => setOverlay({ kind: "map" })}
             onOpenFiles={() =>
@@ -1406,6 +1409,22 @@ export function WorldScreen({
       {overlay?.kind === "data" && (
         <ModalShell label="Your data" onBackdrop={closeOverlay} onEscape={closeOverlay}>
           <YourDataPanel onClose={closeOverlay} />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "google" && (
+        <ModalShell label="Google (experiment)" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <GoogleLinkPanel
+            onClose={closeOverlay}
+            notify={notify}
+            onImported={() => {
+              void (async () => {
+                await onRescan().catch(() => null);
+                const ws = await api.get_world_state().catch(() => null);
+                if (ws) onWorldChange?.(ws);
+              })();
+            }}
+          />
         </ModalShell>
       )}
 
