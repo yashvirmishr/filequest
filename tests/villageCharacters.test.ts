@@ -46,7 +46,7 @@ function overworld(objects: WorldObject[] = []): RegionDetail {
       isOverworld: true,
       accentHue: 30,
     },
-    map: map(40, 28),
+    map: map(72, 52),
     objects,
     subfolders: [],
     files: [],
@@ -86,8 +86,8 @@ describe("village characters", () => {
     const next = withVillageCharacters(overworld());
     const janitor = next.objects.find((o) => o.variant === "janitor")!;
     const clerk = next.objects.find((o) => o.variant === "clerk")!;
-    expect([janitor.positionX, janitor.positionY]).toEqual([18, 15]);
-    expect([clerk.positionX, clerk.positionY]).toEqual([21, 12]);
+    expect([janitor.positionX, janitor.positionY]).toEqual([33, 29]);
+    expect([clerk.positionX, clerk.positionY]).toEqual([40, 25]);
   });
 
   it("is idempotent and leaves interior regions alone", () => {

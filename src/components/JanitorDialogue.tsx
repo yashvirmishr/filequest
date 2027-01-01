@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import type { WorldState } from "../contracts/types";
+import {
+  claimTask,
+  formatRemaining,
+  loadTasks,
+  startTask,
+  taskDef,
+  tasksForNpc,
+  viewTasks,
+  type NpcTask,
+} from "../lib/npcTasks";
 import { api } from "../lib/api";
 import { loadAllEntries } from "../lib/catalog";
 import { errorMessage, formatBytes } from "../lib/format";
@@ -26,14 +36,18 @@ export function JanitorDialogue({
   onClose,
   onPreviewEntry,
   notify,
+  onTasksChanged,
 }: {
   world: WorldState;
   onClose: () => void;
   onPreviewEntry: (entryId: number) => void;
   notify: Notify;
+  onTasksChanged?: () => void;
 }) {
   const [items, setItems] = useState<ClutterItem[]>([]);
   const [handled, setHandled] = useState<HandledMap>(() => loadJanitorHandled());
+  const [tasks, setTasks] = useState<NpcTask[]>(() => loadTasks());
+  const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -51,6 +65,28 @@ export function JanitorDialogue({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const janitorTasks = viewTasks(tasks, now).filter((task) => task.npc === "janitor");
+  const readyTask = janitorTasks.find((task) => task.status === "ready") ?? null;
+  const workingTask = janitorTasks.find((task) => task.status === "working") ?? null;
+
+  const sendToWork = (defId: string, units: number) => {
+    const next = startTask(tasks, defId, units, Date.now());
+    setTasks(next);
+    onTasksChanged?.();
+    notify("info", `Juniper is off to work: ${taskDef(defId)?.title ?? defId}`);
+  };
+
+  const takeReport = (defId: string) => {
+    const next = claimTask(tasks, defId);
+    setTasks(next);
+    onTasksChanged?.();
+  };
 
   useEffect(() => {
     let alive = true;
@@ -195,6 +231,24 @@ export function JanitorDialogue({
               </div>
             )}
 
+            {!loading && !error && phase === "talk" && readyTask && (
+              <div className="mt-2 border-2 border-[#9ee37d55] px-3 py-2">
+                <div className="font-pixel text-[8px] uppercase tracking-wider text-[#9ee37d]">
+                  Report ready
+                </div>
+                <p className="qm-text">{taskDef(readyTask.id)?.done}</p>
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    className="qm-btn qm-btn-primary"
+                    onClick={() => takeReport(readyTask.id)}
+                  >
+                    Got it
+                  </button>
+                </div>
+              </div>
+            )}
+
             {!loading && !error && phase === "talk" && (
               <>
                 <p className="qm-text mt-2">{typedGreeting}</p>
@@ -248,6 +302,26 @@ export function JanitorDialogue({
                     <span>· Old notes: {summary.staleCount}</span>
                     <span>· Huge files: {summary.hugeCount}</span>
                     <span>· Empty folders: {summary.emptyCount}</span>
+                  </div>
+                )}
+
+                {workingTask ? (
+                  <p className="mt-3 font-pixel text-[9px] uppercase text-[#ffe066]">
+                    ⚒ Working: {taskDef(workingTask.id)?.title} ·{" "}
+                    {formatRemaining(workingTask.remainingMs)}
+                  </p>
+                ) : (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {tasksForNpc("janitor").map((def) => (
+                      <button
+                        key={def.id}
+                        type="button"
+                        className="qm-btn"
+                        onClick={() => sendToWork(def.id, summary.total)}
+                      >
+                        ⚒ Hand Juniper the job: {def.title.toLowerCase()}
+                      </button>
+                    ))}
                   </div>
                 )}
               </>

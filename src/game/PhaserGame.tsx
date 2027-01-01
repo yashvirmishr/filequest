@@ -98,6 +98,9 @@ export function PhaserGame({
       setKnowledgeDisplay: (display) => {
         withScene((scene) => scene.setKnowledgeDisplay(display));
       },
+      setNpcActivity: (activity) => {
+        withScene((scene) => scene.setNpcActivity(activity));
+      },
       setInputEnabled: (enabled: boolean) => {
         inputEnabledRef.current = enabled;
         holder.scene?.setInputEnabled(enabled);

@@ -32,6 +32,7 @@ Turn FileQuest (Tauri 2 + Rust + React 19 + TS + Vite 7 + Phaser 3.90 + Tailwind
 |---|---|---|
 | `main` | Promote v0.5.0 release | Only when the dev milestone is complete: merge `dev` → `main`, bump version off `-dev`, build installers, tag. No feature work on `main`. |
 | `dev` | Clippy sweep | 23 pre-existing warnings left (complex types, collapsible-if, a few in `extract.rs` / `ai/`). |
+| `dev` | Remove mock data and mock API | Plan and inventory: `docs/MOCK_REMOVAL_PLAN.md` (delete `mockApi.ts`, move tests to Rust, desktop e2e). |
 | `experimental` | Google Drive / Google Classroom linking | Explicitly out of scope for v0.5.0; separate spike. |
 | `experimental` | AI-backed Questmaster quest parsing (optional) | Deterministic parser already ships; AI version is optional risk work. |
 
@@ -50,4 +51,4 @@ Git Bash on Windows; use `node` for scripts (no python). Other agent processes m
 - Added `docs/research/` (14 evidence briefs + `00-SYNTHESIS.md` + `CLAIMS_LEDGER.md`), `docs/RESEARCH_MAP.md`, and project skills in `.agents/skills/`.
 - P0 fixes landed: quest baselines + claim-once-per-day + cap; midnight carry for in-flight quests; `recall_events` schema v6 + mastery ladder; districts gate on recalled notes; transactional migrations + `clear_all` preserves player progress; legacy `ask_assistant` removed; hybrid RRF fused on chunk ids; honest privacy copy + Your data panel; a11y/reader fixes; curriculum detection fixes; interior reachability test.
 - Gates: `tsc` clean; vitest 194; cargo test 59 lib + 17 + 4 + 7; `cargo fmt --check` clean; smoke e2e passes.
-- Known: `e2e/tutor.e2e.ts` fails — concurrent tutor feature work in progress by another agent.
+- Tutor slice landed (`41bd85d` review/note-deck/trial modules, `37699c5` tutors): every building has a themed tutor NPC that opens an 8-bit menu (quiz / fill the blanks / flashcards) or the high-resolution study screen (note left, question right, real source sentence as the explanation, 1–4 + Enter). `e2e/tutor.e2e.ts` now passes; `tsc` clean, vitest 23 files / 194 tests.

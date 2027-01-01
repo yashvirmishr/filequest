@@ -10,6 +10,7 @@ import type {
   StudyStatus,
 } from "../contracts/types";
 import { api } from "../lib/api";
+import { learnFromNote } from "../lib/learnerProfile";
 import { recordQuestEvent } from "../lib/quests";
 import {
   displayExtension,
@@ -82,6 +83,22 @@ export function FilePreviewPanel({
 
   // --- Clean in-app reader overlay (v0.5.0) ---
   const [readerOpen, setReaderOpen] = useState(false);
+
+  // The local learner engine learns about the learner from every opened note.
+  const learnedForRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!preview || preview.kind === "error" || learnedForRef.current === activeId) return;
+    learnedForRef.current = activeId;
+    const result = learnFromNote({
+      name: meta?.entry.name ?? "",
+      relativePath: meta?.entry.relativePath ?? "",
+      text: preview.text,
+    });
+    if (result.learned.length > 0) {
+      notify("info", `Learner profile updated: ${result.learned.slice(0, 2).join(", ")}`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preview, meta, activeId]);
   const onKnowledgeFoundRef = useRef(onKnowledgeFound);
   useEffect(() => {
     onKnowledgeFoundRef.current = onKnowledgeFound;

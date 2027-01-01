@@ -25,14 +25,14 @@ export const VILLAGE_CHARACTERS: readonly CharacterSpec[] = [
     id: -9001,
     name: "Janitor Juniper",
     subtitle: "Keeps your library tidy — read-only, always",
-    preferred: { x: 18, y: 15 },
+    preferred: { x: 33, y: 29 },
   },
   {
     kind: "clerk",
     id: -9002,
     name: "Clerk Quill",
     subtitle: "Knows what to study next",
-    preferred: { x: 21, y: 12 },
+    preferred: { x: 40, y: 25 },
   },
 ];
 

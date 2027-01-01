@@ -815,6 +815,12 @@ export function WorldScreen({
     ? "Explore the campus. Step into a building to enter a region, or use the search terminal."
     : detail.region.description;
 
+  // Every building has a resident tutor; the HUD names them so nobody misses one.
+  const tutorObject = detail.region.isOverworld
+    ? null
+    : (detail.objects.find((o) => o.interactionType === "open_tutor") ?? null);
+  const tutorName = tutorObject?.name ?? null;
+
   // What the next knowledge-gated district needs, shown only on the overworld.
   const district = districtProgress(recalledCount);
   const trialStep = trialProgress(trial);
@@ -1039,6 +1045,23 @@ export function WorldScreen({
             <ThemeBadge theme={detail.region.theme} />
           </div>
           <div className="mt-1.5 text-[19px] leading-tight text-parchment/80">{objective}</div>
+          {tutorName && (
+            <div
+              className="tutor-hint mt-2 flex items-center gap-2 border-t border-parchment/15 pt-2 text-[18px] leading-tight text-parchment/85"
+              data-testid="tutor-hint"
+              title={`${tutorName} teaches from the notes in this building.`}
+            >
+              <span
+                className="shrink-0 font-pixel text-[8px] uppercase tracking-wider text-amber"
+                aria-hidden="true"
+              >
+                TUTOR
+              </span>
+              <span className="min-w-0 truncate">
+                {tutorName} — walk up and press E for a lesson
+              </span>
+            </div>
+          )}
           {detail.region.isOverworld && (
             <div
               className="district-hint mt-2 flex items-center gap-2 border-t border-parchment/15 pt-2 text-[18px] leading-tight text-parchment/85"

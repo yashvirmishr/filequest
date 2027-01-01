@@ -33,29 +33,29 @@ export function withVillageDecor(detail: RegionDetail): RegionDetail {
 
   if (decorEquipped("decor-lanterns")) {
     for (const [x, y] of [
-      [16, 12],
-      [24, 12],
-      [16, 16],
-      [24, 16],
-      [20, 18],
+      [31, 25],
+      [41, 25],
+      [31, 29],
+      [41, 29],
+      [36, 32],
     ] as const) {
       add("lantern", x, y, "Plaza Lantern");
     }
   }
   if (decorEquipped("decor-flowers")) {
     for (const [x, y] of [
-      [17, 12],
-      [23, 12],
-      [17, 16],
-      [23, 16],
-      [14, 14],
-      [26, 14],
+      [32, 26],
+      [40, 26],
+      [32, 28],
+      [40, 28],
+      [27, 27],
+      [44, 27],
     ] as const) {
       add("flower", x, y, "Window Flower");
     }
   }
   if (decorEquipped("decor-fountain")) {
-    add("fountain", 20, 12, "Singing Fountain");
+    add("fountain", 36, 25, "Singing Fountain");
   }
 
   if (extra.length === 0) return detail;
