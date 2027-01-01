@@ -278,6 +278,10 @@ Source packs (CC0, Kenney): `assets_raw/kenney/{tiny-town,tiny-dungeon,roguelike
 - `collision`: `{ shape: "none" | "box", width, height, offsetX, offsetY }` in source pixels.
 - `source` = `"Kenney CC0 pack: <pack> (<tile ids>); composed by tools/process_assets.mjs"`,
   `licence` = `"CC0-1.0"`. Never invent a licence.
+- The World Gen 2.0 plan (`docs/WORLD_GEN_2.0_PLAN.md` §3.2.1) extends the manifest with
+  `tileset`, `biomes` and `animation`, and widens the licence enum to `CC-BY-4.0` (requires
+  `attribution` + in-app credits) and `Original-CC0` (disclosed AI/programmatic originals).
+  That lands in the PR adding the first non-Kenney asset; until then the line above stands.
 - Also write `src-tauri/icons/{32x32.png,128x128.png,icon.png,icon.ico}` (simple FileQuest emblem).
 - Raw packs stay untouched in `assets_raw/`.
 
