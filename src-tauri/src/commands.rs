@@ -664,7 +664,10 @@ pub fn mark_file_found(
     state: State<'_, AppState>,
     entry_id: i64,
 ) -> Result<MarkFileFoundResult, String> {
-    crate::knowledge::mark_file_found(&state.db, entry_id)
+    let result = crate::knowledge::mark_file_found(&state.db, entry_id)?;
+    // New knowledge can unlock a district plot; keep the overworld in sync.
+    let _ = crate::world::sync_district_plots_db(&state.db);
+    Ok(result)
 }
 
 #[tauri::command]

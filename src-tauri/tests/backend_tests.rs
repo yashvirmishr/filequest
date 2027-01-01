@@ -683,7 +683,7 @@ fn layout_upgrade_keeps_region_ids_and_saved_player_region() {
     let upgraded = world::load_world_state(&db).unwrap().unwrap();
     assert_eq!(
         db.get_state("world_layout_version").unwrap().as_deref(),
-        Some("5")
+        Some("6")
     );
     assert_eq!(upgraded.overworld.region.id, 900, "overworld id kept");
     assert_eq!(upgraded.regions.len(), 3, "subject regions after upgrade");

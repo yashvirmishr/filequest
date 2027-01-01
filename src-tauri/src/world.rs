@@ -54,7 +54,11 @@ pub const MAX_BOOK_SUBFOLDERS: usize = 3;
 
 /// Bump when the generated map layout should replace worlds built by older
 /// versions (existing region ids and player state stay valid).
-const WORLD_LAYOUT_VERSION: &str = "5";
+const WORLD_LAYOUT_VERSION: &str = "6";
+
+/// Key under which the current district unlock signature is stored so the
+/// overworld only repaints districts when the unlocked set actually changes.
+const DISTRICT_SIGNATURE_KEY: &str = "world_district_signature";
 
 // Plaza bounds (inclusive).
 const PLAZA_MIN_X: i32 = 15;
@@ -96,6 +100,163 @@ const BOOKSHELF_SLOTS: [(i32, i32); MAX_BOOKSHELVES] = [
     (26, 14),
 ];
 
+// ------------------------------------------------------------------ biomes
+
+/// The four terrain bands/zones of the overworld. The zones are derived from
+/// the world seed so the same root always yields the same biome layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Biome {
+    Meadow,
+    AutumnWoods,
+    Snowfield,
+    Lakeside,
+}
+
+impl Biome {
+    pub fn key(self) -> &'static str {
+        match self {
+            Biome::Meadow => "meadow",
+            Biome::AutumnWoods => "autumn",
+            Biome::Snowfield => "snowfield",
+            Biome::Lakeside => "lakeside",
+        }
+    }
+}
+
+const NORTH_BAND_MAX_Y: i32 = 8;
+const LAKESIDE_MAX_Y: i32 = 23;
+const LAKESIDE_SPLIT_BASE: i32 = 15;
+
+fn seeded_wobble(seed: u64, tag: &str, row: i32, range: i32) -> i32 {
+    if range <= 0 {
+        return 0;
+    }
+    let span = (range * 2 + 1) as u64;
+    (fnv1a(&format!("{}:{}:{}", tag, seed, row)) % span) as i32 - range
+}
+
+/// Which biome a map tile belongs to. The north band is split into autumn
+/// woods (west) and snowfield (east) along a seeded wavy line; lakeside covers
+/// the west/south-west around the pond; everything else is meadow.
+pub fn biome_for_tile(x: i32, y: i32, seed: u64) -> Biome {
+    if y <= NORTH_BAND_MAX_Y {
+        let split = 20 + seeded_wobble(seed, "north-split", y, 2);
+        if x < split {
+            Biome::AutumnWoods
+        } else {
+            Biome::Snowfield
+        }
+    } else if x >= 28 && y <= 12 {
+        Biome::Snowfield
+    } else if y <= LAKESIDE_MAX_Y {
+        let split = LAKESIDE_SPLIT_BASE + seeded_wobble(seed, "lakeside-split", y, 1);
+        if x <= split {
+            Biome::Lakeside
+        } else {
+            Biome::Meadow
+        }
+    } else {
+        Biome::Meadow
+    }
+}
+
+// ------------------------------------------------------------------ districts
+
+/// Side length of a square district plot (4x4 tiles).
+pub const DISTRICT_PLOT_SIZE: i32 = 4;
+
+/// A knowledge-gated district plot. Every plot starts as a locked, overgrown
+/// patch with a readable sign and becomes a small themed district once the
+/// player has found `threshold` knowledge pieces.
+#[derive(Debug, Clone, Copy)]
+pub struct DistrictDef {
+    pub key: &'static str,
+    pub name: &'static str,
+    pub biome: Biome,
+    pub threshold: u32,
+    pub plot_x: i32,
+    pub plot_y: i32,
+    pub plot_w: i32,
+    pub plot_h: i32,
+    pub blurb: &'static str,
+}
+
+/// Progressive districts in threshold order. Plots are reserved at generation
+/// time so buildings, ponds and decorations never overlap them.
+pub const DISTRICTS: [DistrictDef; 4] = [
+    DistrictDef {
+        key: "meadow-commons",
+        name: "Meadow Commons",
+        biome: Biome::Meadow,
+        threshold: 1,
+        plot_x: 26,
+        plot_y: 20,
+        plot_w: DISTRICT_PLOT_SIZE,
+        plot_h: DISTRICT_PLOT_SIZE,
+        blurb: "A sunny commons where the first note blossoms into a gathering place.",
+    },
+    DistrictDef {
+        key: "autumn-grove",
+        name: "Autumn Grove",
+        biome: Biome::AutumnWoods,
+        threshold: 3,
+        plot_x: 3,
+        plot_y: 3,
+        plot_w: DISTRICT_PLOT_SIZE,
+        plot_h: DISTRICT_PLOT_SIZE,
+        blurb: "A russet grove of leaf-strewn paths and warm reading lamps.",
+    },
+    DistrictDef {
+        key: "lakeside-landing",
+        name: "Lakeside Landing",
+        biome: Biome::Lakeside,
+        threshold: 6,
+        plot_x: 12,
+        plot_y: 20,
+        plot_w: DISTRICT_PLOT_SIZE,
+        plot_h: DISTRICT_PLOT_SIZE,
+        blurb: "A quiet wooden landing beside the water for slow afternoon study.",
+    },
+    DistrictDef {
+        key: "frostpeak-terrace",
+        name: "Frostpeak Terrace",
+        biome: Biome::Snowfield,
+        threshold: 10,
+        plot_x: 32,
+        plot_y: 3,
+        plot_w: DISTRICT_PLOT_SIZE,
+        plot_h: DISTRICT_PLOT_SIZE,
+        blurb: "A bright stone terrace on the snowy ridge above the campus.",
+    },
+];
+
+/// True when enough knowledge pieces have been found to unlock a district.
+pub fn district_unlocked(index: usize, knowledge_pieces: u32) -> bool {
+    DISTRICTS
+        .get(index)
+        .is_some_and(|district| knowledge_pieces >= district.threshold)
+}
+
+pub fn unlocked_district_count(knowledge_pieces: u32) -> usize {
+    (0..DISTRICTS.len())
+        .filter(|&i| district_unlocked(i, knowledge_pieces))
+        .count()
+}
+
+/// Deterministic one-character-per-district signature of unlock state.
+pub fn district_signature(knowledge_pieces: u32) -> String {
+    DISTRICTS
+        .iter()
+        .enumerate()
+        .map(|(i, _)| {
+            if district_unlocked(i, knowledge_pieces) {
+                '1'
+            } else {
+                '0'
+            }
+        })
+        .collect()
+}
 // ------------------------------------------------------------------ RNG / hash
 
 /// FNV-1a 64-bit hash.
@@ -311,10 +472,21 @@ fn in_bounds(x: i32, y: i32, w: i32, h: i32) -> bool {
     x >= 0 && y >= 0 && x < w && y < h
 }
 
-fn is_grass(t: u8) -> bool {
+/// Ground tiles that natural decorations may sit on (all biomes, excluding
+/// water, roads, plaza and interior surfaces). Path variants are included
+/// because autumn woods use them as leaf-litter ground; actual roads are
+/// protected through the occupancy set.
+fn is_open_ground(t: u8) -> bool {
     matches!(
         t,
-        TILE_GRASS | TILE_GRASS_ALT | TILE_GRASS_TUFTS | TILE_GRASS_PEBBLES
+        TILE_GRASS
+            | TILE_GRASS_ALT
+            | TILE_GRASS_TUFTS
+            | TILE_GRASS_PEBBLES
+            | TILE_PATH_ALT
+            | TILE_PATH_ALT2
+            | TILE_SAND
+            | TILE_STONE
     )
 }
 
@@ -329,35 +501,416 @@ fn path_tile(rng: &mut Rng) -> u8 {
     }
 }
 
+/// Biome-themed ground tile sourced from the existing terrain frame ids.
+fn biome_ground_tile(biome: Biome, rng: &mut Rng) -> u8 {
+    let roll = rng.below(100);
+    match biome {
+        Biome::Meadow => {
+            if roll < 18 {
+                TILE_GRASS_ALT
+            } else if roll < 26 {
+                TILE_GRASS_TUFTS
+            } else if roll < 32 {
+                TILE_GRASS_PEBBLES
+            } else {
+                TILE_GRASS
+            }
+        }
+        Biome::AutumnWoods => {
+            if roll < 34 {
+                TILE_GRASS_ALT
+            } else if roll < 56 {
+                TILE_GRASS_TUFTS
+            } else if roll < 78 {
+                TILE_PATH_ALT
+            } else if roll < 92 {
+                TILE_PATH_ALT2
+            } else {
+                TILE_GRASS
+            }
+        }
+        Biome::Snowfield => {
+            if roll < 62 {
+                TILE_STONE
+            } else if roll < 92 {
+                TILE_SAND
+            } else {
+                TILE_GRASS_PEBBLES
+            }
+        }
+        Biome::Lakeside => {
+            if roll < 22 {
+                TILE_GRASS
+            } else if roll < 46 {
+                TILE_GRASS_ALT
+            } else if roll < 68 {
+                TILE_GRASS_TUFTS
+            } else if roll < 80 {
+                TILE_GRASS_PEBBLES
+            } else {
+                TILE_SAND
+            }
+        }
+    }
+}
+
+fn locked_district_tile(rng: &mut Rng) -> u8 {
+    let roll = rng.below(100);
+    if roll < 45 {
+        TILE_GRASS_TUFTS
+    } else if roll < 75 {
+        TILE_GRASS_PEBBLES
+    } else {
+        TILE_GRASS_ALT
+    }
+}
+
+fn developed_district_tile(def: &DistrictDef, dx: i32, dy: i32, rng: &mut Rng) -> u8 {
+    let border = dx == 0 || dy == 0 || dx == def.plot_w - 1 || dy == def.plot_h - 1;
+    if border {
+        match def.biome {
+            Biome::Meadow => path_tile(rng),
+            Biome::AutumnWoods => {
+                if rng.chance(40) {
+                    TILE_PATH_ALT2
+                } else {
+                    TILE_PLANK_ALT
+                }
+            }
+            Biome::Lakeside => {
+                if rng.chance(40) {
+                    TILE_PLANK
+                } else {
+                    TILE_PATH_ALT
+                }
+            }
+            Biome::Snowfield => {
+                if rng.chance(35) {
+                    TILE_SAND
+                } else {
+                    TILE_STONE
+                }
+            }
+        }
+    } else {
+        match def.biome {
+            Biome::Meadow => {
+                if rng.chance(45) {
+                    TILE_GRASS_TUFTS
+                } else {
+                    TILE_GRASS_ALT
+                }
+            }
+            Biome::AutumnWoods => {
+                if rng.chance(40) {
+                    TILE_PATH_ALT2
+                } else {
+                    TILE_PATH_ALT
+                }
+            }
+            Biome::Lakeside => {
+                if rng.chance(40) {
+                    TILE_PLANK
+                } else {
+                    TILE_SAND
+                }
+            }
+            Biome::Snowfield => {
+                if rng.chance(35) {
+                    TILE_SAND
+                } else {
+                    TILE_STONE
+                }
+            }
+        }
+    }
+}
+
+fn district_object(
+    variant: &str,
+    object_type: &'static str,
+    name: String,
+    x: i32,
+    y: i32,
+    interaction_type: &'static str,
+    subtitle: Option<String>,
+) -> ObjectSpec {
+    ObjectSpec {
+        linked_entry_id: None,
+        target_region_id: None,
+        object_type,
+        name,
+        position_x: x,
+        position_y: y,
+        interaction_type,
+        subtitle,
+        variant: Some(variant.to_string()),
+    }
+}
+
+/// Paint one district plot and append its objects. Locked plots are dormant
+/// overgrown patches with a readable sign; unlocked plots become a developed
+/// themed mini-district with a shrine, lantern, bench, flowers and sign.
+#[allow(clippy::too_many_arguments)]
+fn apply_district_plot(
+    tiles: &mut [u8],
+    w: i32,
+    h: i32,
+    objects: &mut Vec<ObjectSpec>,
+    def: &DistrictDef,
+    unlocked: bool,
+    knowledge_pieces: u32,
+    seed: u64,
+) {
+    let x0 = def.plot_x;
+    let y0 = def.plot_y;
+    let mut rng = Rng::new(derive_seed(seed, &format!("district:{}", def.key)));
+    for dy in 0..def.plot_h {
+        for dx in 0..def.plot_w {
+            let x = x0 + dx;
+            let y = y0 + dy;
+            if !in_bounds(x, y, w, h) {
+                continue;
+            }
+            let tile = if unlocked {
+                developed_district_tile(def, dx, dy, &mut rng)
+            } else {
+                locked_district_tile(&mut rng)
+            };
+            tiles[idx(x, y, w)] = tile;
+        }
+    }
+
+    let variant = format!("district:{}", def.key);
+    if unlocked {
+        objects.push(district_object(
+            &variant,
+            "shrine",
+            format!("{} Shrine", def.name),
+            x0 + 1,
+            y0 + 1,
+            "inspect",
+            Some(def.blurb.to_string()),
+        ));
+        objects.push(district_object(
+            &variant,
+            "lantern",
+            format!("{} Lantern", def.name),
+            x0 + 2,
+            y0 + 2,
+            "inspect",
+            Some("A warm light for the district.".to_string()),
+        ));
+        objects.push(district_object(
+            &variant,
+            "bench",
+            "Bench".to_string(),
+            x0,
+            y0 + 2,
+            "inspect",
+            Some(format!("A quiet seat in {}.", def.name)),
+        ));
+        objects.push(district_object(
+            &variant,
+            "flower",
+            "District Flower".to_string(),
+            x0 + 3,
+            y0 + 1,
+            "inspect",
+            Some(format!("Blooms in {}.", def.name)),
+        ));
+        objects.push(district_object(
+            &variant,
+            "flower",
+            "District Flower".to_string(),
+            x0 + 2,
+            y0 + 3,
+            "inspect",
+            Some(format!("Blooms in {}.", def.name)),
+        ));
+        objects.push(district_object(
+            &variant,
+            "bush",
+            "District Shrub".to_string(),
+            x0,
+            y0,
+            "inspect",
+            Some(format!("A tidy shrub in {}.", def.name)),
+        ));
+        objects.push(district_object(
+            &variant,
+            "sign",
+            format!("District Sign: {}", def.name),
+            x0 + 1,
+            y0 + 3,
+            "inspect",
+            Some(format!(
+                "{} — unlocked at {} knowledge pieces. {}",
+                def.name, def.threshold, def.blurb
+            )),
+        ));
+    } else {
+        objects.push(district_object(
+            &variant,
+            "tree",
+            "Overgrown Tree".to_string(),
+            x0,
+            y0,
+            "inspect",
+            Some(format!("Thickets cover the dormant {}.", def.name)),
+        ));
+        objects.push(district_object(
+            &variant,
+            "rock",
+            "Ruin Stone".to_string(),
+            x0 + 2,
+            y0 + 1,
+            "inspect",
+            Some(format!("An old stone waits for {} to awaken.", def.name)),
+        ));
+        objects.push(district_object(
+            &variant,
+            "bush",
+            "Thicket".to_string(),
+            x0 + 1,
+            y0 + 2,
+            "inspect",
+            Some("Dormant ground covered in weeds.".to_string()),
+        ));
+        let remaining = def.threshold.saturating_sub(knowledge_pieces);
+        objects.push(district_object(
+            &variant,
+            "sign",
+            format!("Locked Plot: {}", def.name),
+            x0 + 1,
+            y0 + 3,
+            "inspect",
+            Some(format!(
+                "Dormant and overgrown. Find {} knowledge pieces to unlock ({} more needed).",
+                def.threshold, remaining
+            )),
+        ));
+    }
+}
+
+fn apply_district_plots(
+    tiles: &mut [u8],
+    w: i32,
+    h: i32,
+    objects: &mut Vec<ObjectSpec>,
+    seed: u64,
+    knowledge_pieces: u32,
+) {
+    for (i, def) in DISTRICTS.iter().enumerate() {
+        apply_district_plot(
+            tiles,
+            w,
+            h,
+            objects,
+            def,
+            district_unlocked(i, knowledge_pieces),
+            knowledge_pieces,
+            seed,
+        );
+    }
+}
+
+/// Non-blocking biome-themed scatter decoration (flower/bush only, so walking
+/// routes through the open interior can never be sealed off).
+fn biome_scatter_kind(biome: Biome, rng: &mut Rng) -> (&'static str, &'static str, &'static str) {
+    let kinds: &[(&'static str, &'static str, &'static str)] = match biome {
+        Biome::Meadow => &[
+            ("flower", "Wildflower", "A bright wildflower."),
+            ("bush", "Berry Bush", "A tidy little shrub."),
+            ("flower", "Daisy Patch", "Smells faintly of spring."),
+        ],
+        Biome::AutumnWoods => &[
+            ("bush", "Leafy Shrub", "Rustles in the autumn breeze."),
+            ("flower", "Amber Bloom", "Warm as falling leaves."),
+            ("bush", "Thicket", "A soft russet bush."),
+        ],
+        Biome::Snowfield => &[
+            ("bush", "Frosted Shrub", "Dusted with morning frost."),
+            ("flower", "Snowdrop", "Blooms through the cold."),
+            ("bush", "Pine Sapling", "A sturdy little evergreen."),
+        ],
+        Biome::Lakeside => &[
+            ("flower", "Water Lily", "Drifts near the shore."),
+            ("bush", "Reed Clump", "Swaying by the water."),
+            ("flower", "Bluebell", "Cool as the lake breeze."),
+        ],
+    };
+    kinds[rng.below(kinds.len() as u32) as usize]
+}
+
+/// Edge-ring tree/bush/rock decoration. Blocking kinds only ever go on the
+/// outermost walkable ring, where they cannot cut off the interior.
+fn biome_edge_kind(biome: Biome, rng: &mut Rng) -> (&'static str, &'static str, &'static str) {
+    let roll = rng.below(100);
+    match biome {
+        Biome::Snowfield => {
+            if roll < 55 {
+                ("tree", "Snowy Pine", "A pine dusted with snow.")
+            } else if roll < 75 {
+                ("rock", "Frosted Boulder", "Cold stone rimed with ice.")
+            } else {
+                ("bush", "Frosted Shrub", "A hardy mountain shrub.")
+            }
+        }
+        Biome::AutumnWoods => {
+            if roll < 55 {
+                ("tree", "Maple Tree", "Leaves glow amber and rust.")
+            } else if roll < 80 {
+                ("bush", "Leafy Hedge", "A thick autumn hedge.")
+            } else {
+                ("rock", "Mossy Stone", "A mossy old stone.")
+            }
+        }
+        Biome::Lakeside => {
+            if roll < 45 {
+                ("tree", "Willow Tree", "Branches trail toward the lake.")
+            } else if roll < 75 {
+                ("bush", "Reed Clump", "Swaying by the water.")
+            } else {
+                ("rock", "Shore Stone", "A smooth lakeside stone.")
+            }
+        }
+        Biome::Meadow => {
+            if roll < 55 {
+                ("tree", "Old Tree", "Rustles softly in the breeze.")
+            } else if roll < 80 {
+                ("bush", "Hedge", "A tidy green hedge.")
+            } else {
+                ("rock", "Meadow Rock", "A mossy old stone.")
+            }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ overworld
 
 fn generate_overworld(
     seed: u64,
     root_name: &str,
     regions: &[RegionPlan],
+    knowledge_pieces: u32,
 ) -> (Vec<u8>, Vec<ObjectSpec>) {
     let w = OVERWORLD_WIDTH;
     let h = OVERWORLD_HEIGHT;
     let mut tiles = vec![TILE_GRASS; (w * h) as usize];
     let mut rng = Rng::new(derive_seed(seed, "overworld"));
+    let mut biome_rng = Rng::new(derive_seed(seed, "biome-ground"));
+    let mut occupied: HashSet<(i32, i32)> = HashSet::new();
 
-    // 1. Grass field with deterministic variation. Outer 2-tile water border.
+    // 1. Biome bands with deterministic, seeded variation. Outer 2-tile water border.
     for y in 0..h {
         for x in 0..w {
             let border = x < 2 || y < 2 || x >= w - 2 || y >= h - 2;
             if border {
                 tiles[idx(x, y, w)] = TILE_WATER;
             } else {
-                let roll = rng.below(100);
-                tiles[idx(x, y, w)] = if roll < 18 {
-                    TILE_GRASS_ALT
-                } else if roll < 24 {
-                    TILE_GRASS_TUFTS
-                } else if roll < 29 {
-                    TILE_GRASS_PEBBLES
-                } else {
-                    TILE_GRASS
-                };
+                let biome = biome_for_tile(x, y, seed);
+                tiles[idx(x, y, w)] = biome_ground_tile(biome, &mut biome_rng);
             }
         }
     }
@@ -370,6 +923,8 @@ fn generate_overworld(
                 if !in_bounds(x, y, w, h) || x < 2 || y < 2 || x >= w - 2 || y >= h - 2 {
                     continue;
                 }
+                // Keep decoration off the whole pond/shore footprint.
+                occupied.insert((x, y));
                 let dx = (x - cx) as f32 / (rx as f32 + 0.6);
                 let dy = (y - cy) as f32 / (ry as f32 + 0.6);
                 let d = dx * dx + dy * dy;
@@ -396,6 +951,7 @@ fn generate_overworld(
         for y in y0..=y1 {
             if in_bounds(bx, y, w, h) && y >= 2 && y < h - 2 {
                 tiles[idx(bx, y, w)] = path_tile(&mut rng);
+                occupied.insert((bx, y));
             }
         }
         // Horizontal segment along the plaza row to the centre.
@@ -407,6 +963,7 @@ fn generate_overworld(
         for x in x0..=x1 {
             if in_bounds(x, center.1, w, h) && x >= 2 && x < w - 2 {
                 tiles[idx(x, center.1, w)] = path_tile(&mut rng);
+                occupied.insert((x, center.1));
             }
         }
     }
@@ -420,23 +977,24 @@ fn generate_overworld(
                 } else {
                     TILE_PATH_ALT
                 };
+                occupied.insert((x, y));
             }
         }
     }
     // Ensure the plaza centre and spawn are walkable.
     tiles[idx(center.0, center.1, w)] = TILE_PATH;
     tiles[idx(PLAYER_SPAWN.0, PLAYER_SPAWN.1, w)] = TILE_PATH;
+    occupied.insert(center);
+    occupied.insert(PLAYER_SPAWN);
 
     // 5. Building entrances must be path tiles.
     for i in 0..building_count {
         let (bx, by) = BUILDING_SLOTS[i];
         if in_bounds(bx, by, w, h) {
             tiles[idx(bx, by, w)] = TILE_PATH;
+            occupied.insert((bx, by));
         }
     }
-
-    // Occupancy set to keep decorations off roads, plaza, pond and buildings.
-    let mut occupied: HashSet<(i32, i32)> = HashSet::new();
     for (x, y) in &BUILDING_SLOTS[..building_count] {
         for dx in -1..=1 {
             for dy in -2..=0 {
@@ -444,15 +1002,38 @@ fn generate_overworld(
             }
         }
     }
+
+    // 6. District plots are painted and reserved before any dressing so they
+    // stay deterministic and never collide with buildings or decorations.
+    let mut district_objects: Vec<ObjectSpec> = Vec::new();
+    apply_district_plots(
+        &mut tiles,
+        w,
+        h,
+        &mut district_objects,
+        seed,
+        knowledge_pieces,
+    );
+    for def in &DISTRICTS {
+        for dy in 0..def.plot_h {
+            for dx in 0..def.plot_w {
+                let x = def.plot_x + dx;
+                let y = def.plot_y + dy;
+                if in_bounds(x, y, w, h) {
+                    occupied.insert((x, y));
+                }
+            }
+        }
+    }
     for y in 0..h {
         for x in 0..w {
-            if !is_grass(tiles[idx(x, y, w)]) {
+            if !is_open_ground(tiles[idx(x, y, w)]) {
                 occupied.insert((x, y));
             }
         }
     }
 
-    // 6. Objects.
+    // 7. Objects.
     let mut objects: Vec<ObjectSpec> = Vec::new();
 
     // Buildings.
@@ -545,28 +1126,27 @@ fn generate_overworld(
         });
     }
 
-    let is_free_grass = |occupied: &HashSet<(i32, i32)>, x: i32, y: i32| -> bool {
+    objects.extend(district_objects);
+
+    let is_free_ground = |occupied: &HashSet<(i32, i32)>, x: i32, y: i32| -> bool {
         if !in_bounds(x, y, w, h) || occupied.contains(&(x, y)) {
             return false;
         }
-        is_grass(tiles[idx(x, y, w)]) && x >= 3 && y >= 3 && x <= w - 4 && y <= h - 4
+        is_open_ground(tiles[idx(x, y, w)]) && x >= 2 && y >= 2 && x <= w - 3 && y <= h - 3
     };
 
-    // Lush forest edge just inside the water border (non-blocking bushes and
-    // trees placed only where the border rows are not on a road).
+    // Biome-themed forest edge just inside the water border. Blocking trees and
+    // rocks only live on this outermost ring, keeping the interior connected.
     for y in 2..=(h - 3) {
         for x in 2..=(w - 3) {
             let on_edge = x == 2 || x == w - 3 || y == 2 || y == h - 3;
-            if !on_edge || !is_free_grass(&occupied, x, y) {
+            if !on_edge || !is_free_ground(&occupied, x, y) {
                 continue;
             }
-            if rng.chance(22) {
+            if rng.chance(24) {
                 occupied.insert((x, y));
-                let (kind, name) = if rng.chance(60) {
-                    ("tree", "Old Tree")
-                } else {
-                    ("bush", "Hedge")
-                };
+                let biome = biome_for_tile(x, y, seed);
+                let (kind, name, subtitle) = biome_edge_kind(biome, &mut rng);
                 objects.push(ObjectSpec {
                     linked_entry_id: None,
                     target_region_id: None,
@@ -575,8 +1155,8 @@ fn generate_overworld(
                     position_x: x,
                     position_y: y,
                     interaction_type: "inspect",
-                    subtitle: Some("Part of the campus green.".to_string()),
-                    variant: None,
+                    subtitle: Some(subtitle.to_string()),
+                    variant: Some(format!("biome:{}", biome.key())),
                 });
             }
         }
@@ -605,7 +1185,7 @@ fn generate_overworld(
             if placed_theme >= themed.len() {
                 break;
             }
-            if !is_free_grass(&occupied, ox, oy) {
+            if !is_free_ground(&occupied, ox, oy) {
                 continue;
             }
             let (kind, name) = themed[placed_theme];
@@ -629,7 +1209,7 @@ fn generate_overworld(
             (bx + 2, by - 1),
             (bx - 2, by - 1),
         ] {
-            if !is_free_grass(&occupied, sx, sy) {
+            if !is_free_ground(&occupied, sx, sy) {
                 continue;
             }
             occupied.insert((sx, sy));
@@ -648,39 +1228,29 @@ fn generate_overworld(
         }
     }
 
-    // Scattered decorations (deterministic).
-    let decor_kinds: [(&str, &str, &str); 8] = [
-        ("tree", "Tree", "Rustles softly in the breeze."),
-        ("bush", "Bush", "A tidy little shrub."),
-        ("rock", "Rock", "A mossy old stone."),
-        ("flower", "Flower", "A bright wildflower."),
-        ("tree", "Tree", "Shades the path."),
-        ("flower", "Flower", "Smells faintly of spring."),
-        ("bush", "Bush", "A soft green bush."),
-        ("flower", "Flower", "A cluster of wildflowers."),
-    ];
+    // Scattered biome-themed decorations (non-blocking, deterministic).
     let mut decor_placed = 0usize;
     let mut attempts = 0usize;
-    while decor_placed < 52 && attempts < 900 {
+    while decor_placed < 52 && attempts < 1200 {
         attempts += 1;
         let x = rng.range(3, w - 4);
         let y = rng.range(3, h - 4);
-        if !is_free_grass(&occupied, x, y) {
+        if !is_free_ground(&occupied, x, y) {
             continue;
         }
-        // Pick a kind with the RNG so clusters vary between scans/roots.
-        let kind = decor_kinds[rng.below(decor_kinds.len() as u32) as usize];
+        let biome = biome_for_tile(x, y, seed);
+        let (kind, name, subtitle) = biome_scatter_kind(biome, &mut rng);
         occupied.insert((x, y));
         objects.push(ObjectSpec {
             linked_entry_id: None,
             target_region_id: None,
-            object_type: kind.0,
-            name: kind.1.to_string(),
+            object_type: kind,
+            name: name.to_string(),
             position_x: x,
             position_y: y,
             interaction_type: "inspect",
-            subtitle: Some(kind.2.to_string()),
-            variant: None,
+            subtitle: Some(subtitle.to_string()),
+            variant: Some(format!("biome:{}", biome.key())),
         });
         decor_placed += 1;
     }
@@ -1085,6 +1655,14 @@ fn count_all_files_conn(conn: &Connection) -> Result<usize, String> {
     .map_err(|e| format!("Could not count files: {}", e))
 }
 
+fn count_knowledge_pieces_conn(conn: &Connection) -> Result<u32, String> {
+    conn.query_row("SELECT COUNT(*) FROM knowledge_pieces", [], |row| {
+        row.get::<_, i64>(0)
+    })
+    .map(|count| count.max(0) as u32)
+    .map_err(|e| format!("Could not count knowledge pieces: {}", e))
+}
+
 fn count_files_under_path_conn(conn: &Connection, relative_path: &str) -> Result<usize, String> {
     let prefix = if relative_path.is_empty() {
         String::new()
@@ -1470,8 +2048,9 @@ fn generate_world_internal(
         });
     }
 
-    // Overworld map + objects.
-    let (ow_tiles, ow_objects) = generate_overworld(seed_u, root_name, &plans);
+    // Overworld map + objects (districts derive from current knowledge count).
+    let knowledge_pieces = count_knowledge_pieces_conn(conn)?;
+    let (ow_tiles, ow_objects) = generate_overworld(seed_u, root_name, &plans, knowledge_pieces);
     db::insert_map_conn(
         conn,
         overworld_region_id,
@@ -1567,6 +2146,11 @@ fn generate_world_internal(
     db::set_state_conn(conn, "root_entry_id", &root_entry_id.to_string())?;
     db::set_state_conn(conn, "world_seed", &seed.to_string())?;
     db::set_state_conn(conn, "world_layout_version", WORLD_LAYOUT_VERSION)?;
+    db::set_state_conn(
+        conn,
+        DISTRICT_SIGNATURE_KEY,
+        &district_signature(knowledge_pieces),
+    )?;
 
     let _ = (
         &plans.iter().map(|p| (&p.description, p.hue)).count(),
@@ -1920,6 +2504,81 @@ pub fn sync_overlay_db(db: &Db) -> Result<(), String> {
     db.with_connection_mut(|conn| sync_overlay_conn(conn))
 }
 
+/// Repaint overworld district plots from the current knowledge-piece count.
+/// Returns true when the unlocked set changed and the map/objects were
+/// rewritten. Idempotent: repeated calls with the same knowledge count are a
+/// fast no-op, and the result is deterministically derived from the stored
+/// overworld seed.
+pub fn sync_district_plots_conn(conn: &Connection) -> Result<bool, String> {
+    let knowledge_pieces = count_knowledge_pieces_conn(conn)?;
+    let signature = district_signature(knowledge_pieces);
+    if db::get_state_conn(conn, DISTRICT_SIGNATURE_KEY)?.as_deref() == Some(signature.as_str()) {
+        return Ok(false);
+    }
+
+    let overworld = conn
+        .query_row(
+            "SELECT id, map_id FROM world_regions WHERE is_overworld = 1 ORDER BY id ASC LIMIT 1",
+            [],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .map_err(|e| format!("Could not load overworld: {}", e))?;
+    let Some((overworld_id, map_id)) = overworld else {
+        return Ok(false);
+    };
+    let Some(map) = db::get_map_conn(conn, map_id)? else {
+        return Ok(false);
+    };
+
+    let seed = map.seed as u64;
+    let mut tiles = map.tile_data.clone();
+    let mut district_objects: Vec<ObjectSpec> = Vec::new();
+    apply_district_plots(
+        &mut tiles,
+        map.width,
+        map.height,
+        &mut district_objects,
+        seed,
+        knowledge_pieces,
+    );
+
+    let tile_json = serde_json::to_string(&tiles)
+        .map_err(|e| format!("Could not serialize overworld tiles: {}", e))?;
+    conn.execute(
+        "UPDATE world_maps SET tile_data = ?1 WHERE id = ?2",
+        rusqlite::params![tile_json, map_id],
+    )
+    .map_err(|e| format!("Could not update overworld map: {}", e))?;
+    conn.execute(
+        "DELETE FROM world_objects WHERE region_id = ?1 AND variant LIKE 'district:%'",
+        rusqlite::params![overworld_id],
+    )
+    .map_err(|e| format!("Could not clear old district objects: {}", e))?;
+    for obj in &district_objects {
+        db::insert_object_conn(
+            conn,
+            overworld_id,
+            obj.linked_entry_id,
+            obj.target_region_id,
+            obj.object_type,
+            &obj.name,
+            obj.position_x,
+            obj.position_y,
+            obj.interaction_type,
+            obj.subtitle.as_deref(),
+            obj.variant.as_deref(),
+        )?;
+    }
+    db::set_state_conn(conn, DISTRICT_SIGNATURE_KEY, &signature)?;
+    Ok(true)
+}
+
+/// Sync district plots using the shared DB handle.
+pub fn sync_district_plots_db(db: &Db) -> Result<bool, String> {
+    db.with_connection_mut(|conn| sync_district_plots_conn(conn))
+}
+
 /// Load the persisted world from SQLite. Returns `None` when no root is indexed.
 pub fn load_world_state(db: &Db) -> Result<Option<WorldState>, String> {
     let root_path = match db.get_state("root_path")? {
@@ -1951,6 +2610,7 @@ pub fn load_world_state(db: &Db) -> Result<Option<WorldState>, String> {
         })?;
     }
 
+    let _ = sync_district_plots_db(db);
     let _ = sync_overlay_db(db);
     let overworld_row = match db.get_overworld_region()? {
         Some(r) => r,
@@ -2142,5 +2802,286 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         result.expect("overlay sync");
+    }
+
+    #[test]
+    fn biomes_are_deterministic_and_cover_all_zones() {
+        let seed = 0x5eed_1234_u64;
+        // North band: west is autumn woods, east is snowfield.
+        assert_eq!(biome_for_tile(5, 4, seed), Biome::AutumnWoods);
+        assert_eq!(biome_for_tile(33, 4, seed), Biome::Snowfield);
+        // The lake sits in the west/south-west band.
+        assert_eq!(biome_for_tile(10, 20, seed), Biome::Lakeside);
+        // The rest is meadow.
+        assert_eq!(biome_for_tile(25, 25, seed), Biome::Meadow);
+        // Deterministic: repeated calls give the same biome at every tile.
+        for y in 0..OVERWORLD_HEIGHT {
+            for x in 0..OVERWORLD_WIDTH {
+                assert_eq!(biome_for_tile(x, y, seed), biome_for_tile(x, y, seed));
+            }
+        }
+        assert_eq!(Biome::Meadow.key(), "meadow");
+        assert_eq!(Biome::AutumnWoods.key(), "autumn");
+        assert_eq!(Biome::Snowfield.key(), "snowfield");
+        assert_eq!(Biome::Lakeside.key(), "lakeside");
+    }
+
+    #[test]
+    fn district_unlock_thresholds_and_signature() {
+        assert_eq!(unlocked_district_count(0), 0);
+        assert_eq!(district_signature(0), "0000");
+        assert_eq!(unlocked_district_count(1), 1);
+        assert_eq!(district_signature(1), "1000");
+        assert_eq!(unlocked_district_count(3), 2);
+        assert_eq!(district_signature(3), "1100");
+        assert_eq!(unlocked_district_count(6), 3);
+        assert_eq!(district_signature(6), "1110");
+        assert_eq!(unlocked_district_count(10), DISTRICTS.len());
+        assert_eq!(district_signature(10), "1111");
+        assert_eq!(district_signature(999), "1111");
+        assert!(!district_unlocked(DISTRICTS.len(), 999));
+    }
+
+    fn district_object_names(objects: &[ObjectSpec]) -> Vec<&str> {
+        objects
+            .iter()
+            .filter(|o| {
+                o.variant
+                    .as_deref()
+                    .is_some_and(|v| v.starts_with("district:"))
+            })
+            .map(|o| o.name.as_str())
+            .collect()
+    }
+
+    fn walkable_tile(id: u8) -> bool {
+        !matches!(
+            id,
+            TILE_WATER | TILE_WALL | TILE_WALL_WINDOW | TILE_DOORWAY | TILE_VOID
+        )
+    }
+
+    fn reachable_from_plaza(tiles: &[u8], w: i32, h: i32) -> HashSet<(i32, i32)> {
+        let mut seen = HashSet::new();
+        let mut queue = std::collections::VecDeque::new();
+        let start = PLAZA_CENTER;
+        seen.insert(start);
+        queue.push_back(start);
+        while let Some((x, y)) = queue.pop_front() {
+            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                let (nx, ny) = (x + dx, y + dy);
+                if !in_bounds(nx, ny, w, h) {
+                    continue;
+                }
+                if seen.contains(&(nx, ny)) || !walkable_tile(tiles[idx(nx, ny, w)]) {
+                    continue;
+                }
+                seen.insert((nx, ny));
+                queue.push_back((nx, ny));
+            }
+        }
+        seen
+    }
+
+    #[test]
+    fn overworld_district_plots_unlock_with_knowledge() {
+        let seed = 42_u64;
+        let w = OVERWORLD_WIDTH;
+        let h = OVERWORLD_HEIGHT;
+        let (locked_tiles, locked_objects) = generate_overworld(seed, "Campus", &[], 0);
+        let (open_tiles, open_objects) = generate_overworld(seed, "Campus", &[], 10);
+
+        let locked_names = district_object_names(&locked_objects);
+        let open_names = district_object_names(&open_objects);
+        for def in &DISTRICTS {
+            assert!(
+                locked_names.contains(&format!("Locked Plot: {}", def.name).as_str()),
+                "locked district {} should have a locked sign",
+                def.name
+            );
+            assert!(
+                open_names.contains(&format!("District Sign: {}", def.name).as_str()),
+                "unlocked district {} should have a district sign",
+                def.name
+            );
+            assert!(
+                open_names.contains(&format!("{} Shrine", def.name).as_str()),
+                "unlocked district {} should have a shrine",
+                def.name
+            );
+        }
+        assert!(
+            locked_objects.iter().all(|o| o.object_type != "shrine"),
+            "no district should be developed at zero knowledge"
+        );
+        assert_eq!(
+            open_objects
+                .iter()
+                .filter(|o| o.object_type == "shrine")
+                .count(),
+            DISTRICTS.len()
+        );
+        assert_ne!(locked_tiles, open_tiles, "plots should repaint on unlock");
+
+        // Deterministic layout for a given seed + knowledge count.
+        let (again_tiles, again_objects) = generate_overworld(seed, "Campus", &[], 10);
+        assert_eq!(open_tiles, again_tiles);
+        assert_eq!(open_objects.len(), again_objects.len());
+
+        // Every district plot stays reachable from the plaza, locked or not.
+        for (tiles, label) in [(&locked_tiles, "locked"), (&open_tiles, "unlocked")] {
+            let reachable = reachable_from_plaza(tiles, w, h);
+            for def in &DISTRICTS {
+                assert!(
+                    reachable.contains(&(def.plot_x + 1, def.plot_y + 3)),
+                    "{} district {} sign tile not reachable",
+                    label,
+                    def.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn sync_district_plots_repaints_once_per_unlock_change() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "filequest_district_sync_test_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let db = Db::open(dir.join("test.db")).expect("open test db");
+
+        let result: Result<(), String> = db.with_connection_mut(|conn| {
+            let seed = 77_i64;
+            let (tiles, objects) = generate_overworld(seed as u64, "Campus", &[], 0);
+            let ow_id = db::insert_region_conn(conn, "World", None, "overworld", "desc", true, 0)?;
+            db::insert_map_conn(conn, ow_id, OVERWORLD_WIDTH, OVERWORLD_HEIGHT, &tiles, seed)?;
+            for obj in &objects {
+                db::insert_object_conn(
+                    conn,
+                    ow_id,
+                    obj.linked_entry_id,
+                    obj.target_region_id,
+                    obj.object_type,
+                    &obj.name,
+                    obj.position_x,
+                    obj.position_y,
+                    obj.interaction_type,
+                    obj.subtitle.as_deref(),
+                    obj.variant.as_deref(),
+                )?;
+            }
+            // A non-district object must survive every district repaint.
+            db::insert_object_conn(
+                conn, ow_id, None, None, "fountain", "Fountain", 20, 14, "inspect", None, None,
+            )?;
+
+            // First sync paints the locked state and stores its signature.
+            assert!(sync_district_plots_conn(conn)?);
+            assert!(!sync_district_plots_conn(conn)?, "second sync is a no-op");
+            let ow_objects = db::get_objects_conn(conn, ow_id)?;
+            assert_eq!(
+                ow_objects
+                    .iter()
+                    .filter(|o| o.object_type == "shrine")
+                    .count(),
+                0
+            );
+
+            // Add one knowledge piece: only Meadow Commons unlocks.
+            let insert_piece = |conn: &Connection, n: usize| -> Result<(), String> {
+                let entry_id = db::insert_entry_conn(
+                    conn,
+                    &db::NewEntry {
+                        parent_id: None,
+                        name: format!("note_{}.md", n),
+                        relative_path: format!("note_{}.md", n),
+                        absolute_path: format!("/tmp/note_{}.md", n),
+                        extension: Some("md".to_string()),
+                        entry_type: "file".to_string(),
+                        file_size: Some(10),
+                        modified_at: None,
+                        last_scanned_at: 1,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+                conn.execute(
+                    "INSERT INTO knowledge_pieces (entry_id, topic, text, kind, found_at)
+                     VALUES (?1, 'Maths', 'x', 'concept', 1)",
+                    rusqlite::params![entry_id],
+                )
+                .map_err(|e| e.to_string())?;
+                Ok(())
+            };
+            insert_piece(conn, 0)?;
+
+            assert!(sync_district_plots_conn(conn)?);
+            assert!(!sync_district_plots_conn(conn)?);
+            let ow_objects = db::get_objects_conn(conn, ow_id)?;
+            let shrines: Vec<&WorldObject> = ow_objects
+                .iter()
+                .filter(|o| o.object_type == "shrine")
+                .collect();
+            assert_eq!(shrines.len(), 1);
+            assert_eq!(shrines[0].name, "Meadow Commons Shrine");
+            assert!(
+                ow_objects.iter().any(|o| o.name == "Fountain"),
+                "non-district objects must be preserved"
+            );
+            assert_eq!(
+                db::get_state_conn(conn, DISTRICT_SIGNATURE_KEY)?.as_deref(),
+                Some("1000")
+            );
+
+            // Push the count past every threshold: all four districts unlock.
+            for n in 1..DISTRICTS.len() * 3 {
+                insert_piece(conn, n)?;
+            }
+            assert!(sync_district_plots_conn(conn)?);
+            assert!(!sync_district_plots_conn(conn)?);
+            let ow_objects = db::get_objects_conn(conn, ow_id)?;
+            assert_eq!(
+                ow_objects
+                    .iter()
+                    .filter(|o| o.object_type == "shrine")
+                    .count(),
+                DISTRICTS.len()
+            );
+            assert!(
+                ow_objects
+                    .iter()
+                    .all(|o| !o.name.starts_with("Locked Plot:")),
+                "no locked signs remain once every district is open"
+            );
+            assert_eq!(
+                db::get_state_conn(conn, DISTRICT_SIGNATURE_KEY)?.as_deref(),
+                Some("1111")
+            );
+
+            // Repainted tiles match a fresh generation at the same knowledge count.
+            let map_id: i64 = conn
+                .query_row(
+                    "SELECT map_id FROM world_regions WHERE id = ?1",
+                    rusqlite::params![ow_id],
+                    |row| row.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            let map = db::get_map_conn(conn, map_id)?.expect("overworld map");
+            let (expected_tiles, _) = generate_overworld(
+                seed as u64,
+                "Campus",
+                &[],
+                count_knowledge_pieces_conn(conn)?,
+            );
+            assert_eq!(map.tile_data, expected_tiles);
+            Ok(())
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+        result.expect("district plot sync");
     }
 }
