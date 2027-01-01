@@ -40,6 +40,7 @@ const FLAVOUR: Record<string, string> = {
   building: "A tall landmark. Its doors are wide open.",
   portal: "A waystone glowing with a gentle invitation.",
   bookshelf: "A sturdy shelf. Its spines lean toward you.",
+  door: "A door into a smaller room of your library.",
   cabinet: "A filing cabinet with neatly labelled drawers.",
   book: "A little volume, waiting to be opened.",
 };
@@ -61,6 +62,7 @@ const INSPECT_LINES: Record<string, string[]> = {
   building: ["The building's doorway glows warmly.", "A sign above the door promises knowledge."],
   portal: ["The waystone hums. Home is a short walk away.", "A faint path back to campus shimmers here."],
   bookshelf: ["Dusty spines lean together like old friends.", "A bookmark pokes out from one of the volumes."],
+  door: ["The door is ajar. A whole room of notes waits inside.", "A little plaque names this room."],
   cabinet: ["One drawer is slightly ajar. You leave it politely.", "The label is written in neat handwriting."],
   book: ["The cover is warm from the lamplight.", "You feel the urge to open it."],
 };
@@ -103,6 +105,8 @@ export function objectGlyph(objectType: string): string {
     case "bookshelf":
     case "cabinet":
       return "DIR";
+    case "door":
+      return "ROOM";
     case "book":
       return "DOC";
     case "noticeboard":

@@ -66,6 +66,8 @@ export const OBJECT_FRAMES: Record<ObjectType, number> = {
   painting: 25,
   shelf_decor: 26,
   stool: 27,
+  // v0.5.0: a subfolder is a room, so it gets a door (wardrobe-style sprite).
+  door: 24,
 };
 
 export type ZoneKind = "overworld" | "region";

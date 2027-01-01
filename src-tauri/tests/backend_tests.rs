@@ -281,15 +281,22 @@ fn worldgen_is_deterministic_and_links_real_entries() {
             .objects
             .iter()
             .any(|o| o.object_type == "portal" && o.interaction_type == "enter_overworld"));
-        let shelves: Vec<_> = detail
+        // Nested folders are rooms: one door per subfolder, labelled with its
+        // note count.
+        let rooms: Vec<_> = detail
             .objects
             .iter()
-            .filter(|o| o.object_type == "bookshelf" || o.object_type == "cabinet")
+            .filter(|o| o.object_type == "door")
             .collect();
-        assert_eq!(shelves.len(), detail.subfolders.len().min(8));
-        for shelf in &shelves {
-            assert!(shelf.linked_entry_id.is_some());
-            assert_eq!(shelf.interaction_type, "open_folder");
+        assert_eq!(rooms.len(), detail.subfolders.len().min(8));
+        for room in &rooms {
+            assert!(room.linked_entry_id.is_some());
+            assert_eq!(room.interaction_type, "open_folder");
+            assert!(room
+                .subtitle
+                .as_deref()
+                .unwrap_or_default()
+                .starts_with("Room ·"));
         }
         let books: Vec<_> = detail
             .objects

@@ -30,7 +30,7 @@ The overworld HUD shows a small `unlocked/total` pip and the next district line 
 ## Interiors (28 × 20 tiles)
 
 - Wall border (with windows), themed floor pattern, a themed rug, a carpet strip at the entrance and a `portal` tile back to the overworld.
-- One `bookshelf` / `cabinet` per direct subfolder (max 8, ordered alphabetically) along the walls.
+- **Nested folders become rooms**: one `door` per direct subfolder (max 8, ordered alphabetically) along the top wall, labelled `Room · N notes` with the note count inside. Opening it (`open_folder`) browses that subfolder.
 - `book` objects for files directly in the region folder or its first subfolders (max 12) — each linked to a real file entry id.
 - Themed wall furniture: star lanterns and meteorites in observatories, herb planters in laboratories, reading lamps in archives, flower beds in gardens.
 - An empty region gets a `sign` saying the folder is empty.
@@ -75,6 +75,7 @@ Region display name = `<Folder name> <suffix>` (e.g. "Mathematics Observatory").
 ## Objects & interactions
 
 `objectType` ∈ `building · portal · bookshelf · book · cabinet · noticeboard · computer · tree · bush · rock · lantern · fountain · sign · flower · bench`
+(plus `door` for interior rooms)
 (plus the v0.2 overlay: `npc`, `cabinet_virtual`, `study_desk`)
 
 `interactionType` ∈ `enter_region · enter_overworld · open_file · open_folder · open_noticeboard · open_search · inspect`

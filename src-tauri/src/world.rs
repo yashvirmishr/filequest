@@ -102,6 +102,7 @@ const POND_CENTER: (i32, i32) = (12, 16);
 const POND_RX: i32 = 2;
 const POND_RY: i32 = 2;
 
+#[allow(dead_code)]
 const BOOKSHELF_SLOTS: [(i32, i32); MAX_BOOKSHELVES] = [
     (1, 5),
     (1, 8),
@@ -280,13 +281,14 @@ fn parse_retired_buildings(raw: Option<String>) -> Vec<RetiredBuilding> {
 }
 
 fn load_retired_buildings_conn(conn: &Connection) -> Vec<RetiredBuilding> {
-    parse_retired_buildings(db::get_state_conn(conn, RETIRED_BUILDINGS_KEY).ok().flatten())
+    parse_retired_buildings(
+        db::get_state_conn(conn, RETIRED_BUILDINGS_KEY)
+            .ok()
+            .flatten(),
+    )
 }
 
-fn save_retired_buildings_conn(
-    conn: &Connection,
-    list: &[RetiredBuilding],
-) -> Result<(), String> {
+fn save_retired_buildings_conn(conn: &Connection, list: &[RetiredBuilding]) -> Result<(), String> {
     let json = serde_json::to_string(list)
         .map_err(|e| format!("Could not store retired buildings: {}", e))?;
     db::set_state_conn(conn, RETIRED_BUILDINGS_KEY, &json)
@@ -330,7 +332,9 @@ fn retire_vanished_buildings_conn(
             .prepare("SELECT id, name FROM world_regions WHERE is_overworld = 0")
             .map_err(|e| format!("Could not list region names: {}", e))?;
         let rows = stmt
-            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)))
+            .query_map([], |row| {
+                Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            })
             .map_err(|e| format!("Could not list region names: {}", e))?;
         for row in rows {
             let (id, name) = row.map_err(|e| format!("Could not read region name: {}", e))?;
@@ -1049,8 +1053,7 @@ fn generate_overworld(
         .min(MAX_BUILDINGS - building_count);
     let derelict_slots = &BUILDING_SLOTS[building_count..building_count + derelict_count];
     let center = PLAZA_CENTER;
-    for i in 0..(building_count + derelict_count) {
-        let (bx, by) = BUILDING_SLOTS[i];
+    for &(bx, by) in &BUILDING_SLOTS[..(building_count + derelict_count)] {
         // Vertical segment from the entrance to the plaza row.
         let (y0, y1) = if by < center.1 {
             (by, center.1)
@@ -1097,8 +1100,7 @@ fn generate_overworld(
     occupied.insert(PLAYER_SPAWN);
 
     // 5. Building entrances must be path tiles.
-    for i in 0..(building_count + derelict_count) {
-        let (bx, by) = BUILDING_SLOTS[i];
+    for &(bx, by) in &BUILDING_SLOTS[..(building_count + derelict_count)] {
         if in_bounds(bx, by, w, h) {
             tiles[idx(bx, by, w)] = TILE_PATH;
             occupied.insert((bx, by));
@@ -1556,12 +1558,12 @@ fn generate_interior_tiles(theme: &str, seed: u64) -> Vec<u8> {
 fn generate_interior(
     seed: u64,
     plan: &RegionPlan,
-    subfolders: &[FsEntry],
+    subfolders: &[(FsEntry, usize)],
     book_files: &[FsEntry],
 ) -> (Vec<u8>, Vec<ObjectSpec>) {
     let w = REGION_WIDTH;
     let h = REGION_HEIGHT;
-    let mut tiles = generate_interior_tiles(plan.theme, seed);
+    let tiles = generate_interior_tiles(plan.theme, seed);
     let _rng = Rng::new(derive_seed(
         seed,
         &format!("region:positions:{}", plan.entry.relative_path),
@@ -1595,21 +1597,26 @@ fn generate_interior(
         },
     );
 
-    // Library wall: shelves/cabinets for direct subfolders (max 8, alphabetical).
+    // Nested folders become rooms: one door per direct subfolder, labelled
+    // "<name> · N notes" like a room sign (max 8, alphabetical).
     let shelf_xs = [3, 5, 7, 9, w - 4, w - 6, w - 8, w - 10];
-    for (i, sub) in subfolders.iter().take(MAX_BOOKSHELVES).enumerate() {
-        let is_cabinet = i % 2 == 1;
+    for (i, (sub, notes)) in subfolders.iter().take(MAX_BOOKSHELVES).enumerate() {
+        let sign = match notes {
+            0 => "Room · empty".to_string(),
+            1 => "Room · 1 note".to_string(),
+            n => format!("Room · {} notes", n),
+        };
         place(
             &mut objects,
             ObjectSpec {
                 linked_entry_id: Some(sub.id),
                 target_region_id: None,
-                object_type: if is_cabinet { "cabinet" } else { "bookshelf" },
+                object_type: "door",
                 name: sub.name.clone(),
                 position_x: shelf_xs[i],
                 position_y: 1,
                 interaction_type: "open_folder",
-                subtitle: Some("Folder".to_string()),
+                subtitle: Some(sign),
                 variant: Some(plan.theme.to_string()),
             },
         );
@@ -2207,7 +2214,12 @@ fn generate_world_internal(
 
     // Interiors (all data preloaded from the same connection/transaction).
     for plan in &plans {
-        let subfolders = db::get_child_folders_conn(conn, plan.entry.id)?;
+        let child_folders = db::get_child_folders_conn(conn, plan.entry.id)?;
+        let mut subfolders: Vec<(FsEntry, usize)> = Vec::with_capacity(child_folders.len());
+        for folder in child_folders {
+            let notes = count_files_under_path_conn(conn, &folder.relative_path)?;
+            subfolders.push((folder, notes));
+        }
         let book_files = db::get_region_book_files_conn(
             conn,
             plan.entry.id,

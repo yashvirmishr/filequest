@@ -75,6 +75,7 @@ export type ObjectType =
   | "building"
   | "portal"
   | "bookshelf"
+  | "door"
   | "book"
   | "cabinet"
   | "noticeboard"
