@@ -8,14 +8,26 @@ import type {
 import { api } from "../lib/api";
 import { loadAllEntries } from "../lib/catalog";
 import { buildClerkSuggestions, type ClerkSuggestion } from "../lib/clerk";
+import { countDue } from "../lib/review";
 import { errorMessage } from "../lib/format";
 import { loadQuestmasterState } from "../lib/questmaster";
 import { loadQuestState } from "../lib/quests";
 import { loadRecents } from "../lib/storage";
+import {
+  claimTask,
+  formatRemaining,
+  loadTasks,
+  startTask,
+  taskDef,
+  tasksForNpc,
+  viewTasks,
+  type NpcTask,
+} from "../lib/npcTasks";
 import { useTypewriter } from "./useTypewriter";
 import { type Notify } from "./Toasts";
 
 const SUGGESTION_KIND_LABEL: Record<ClerkSuggestion["kind"], string> = {
+  review: "DUE REVIEW",
   quest: "QUEST",
   continue: "STUDY LIST",
   collection: "TOPIC",
@@ -35,14 +47,19 @@ export function ClerkDialogue({
   onPreviewEntry,
   onOpenSearch,
   onStudyChanged,
+  onOpenReview,
   notify,
+  onTasksChanged,
 }: {
   world: WorldState;
   onClose: () => void;
   onPreviewEntry: (entryId: number) => void;
   onOpenSearch?: (entry: FsEntry | null) => void;
   onStudyChanged?: () => void;
+  /** Open the Review cards panel from the due-review suggestion. */
+  onOpenReview?: () => void;
   notify: Notify;
+  onTasksChanged?: () => void;
 }) {
   const [studyItems, setStudyItems] = useState<StudyItem[]>([]);
   const [collections, setCollections] = useState<VirtualCollection[]>([]);
@@ -51,6 +68,8 @@ export function ClerkDialogue({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [tasks, setTasks] = useState<NpcTask[]>(() => loadTasks());
+  const [now, setNow] = useState(() => Date.now());
   const [phase, setPhase] = useState<"list" | "detail">("list");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,6 +85,28 @@ export function ClerkDialogue({
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const clerkTasks = viewTasks(tasks, now).filter((task) => task.npc === "clerk");
+  const readyTask = clerkTasks.find((task) => task.status === "ready") ?? null;
+  const workingTask = clerkTasks.find((task) => task.status === "working") ?? null;
+
+  const sendToWork = (defId: string, units: number) => {
+    const next = startTask(tasks, defId, units, Date.now());
+    setTasks(next);
+    onTasksChanged?.();
+    notify("info", `Quill is off to work: ${taskDef(defId)?.title ?? defId}`);
+  };
+
+  const takeReport = (defId: string) => {
+    const next = claimTask(tasks, defId);
+    setTasks(next);
+    onTasksChanged?.();
+  };
 
   useEffect(() => {
     let alive = true;
@@ -108,6 +149,7 @@ export function ClerkDialogue({
         catalog,
         questmaster: loadQuestmasterState(),
         daily: loadQuestState(),
+        dueReviews: countDue(),
         limit: 4,
       }),
     [studyItems, collections, recents, catalog],
@@ -199,6 +241,24 @@ export function ClerkDialogue({
               </div>
             )}
 
+            {!loading && !error && readyTask && (
+              <div className="mt-2 border-2 border-[#9ee37d55] px-3 py-2">
+                <div className="font-pixel text-[8px] uppercase tracking-wider text-[#9ee37d]">
+                  Report ready
+                </div>
+                <p className="qm-text">{taskDef(readyTask.id)?.done}</p>
+                <div className="mt-2">
+                  <button
+                    type="button"
+                    className="qm-btn qm-btn-primary"
+                    onClick={() => takeReport(readyTask.id)}
+                  >
+                    Got it
+                  </button>
+                </div>
+              </div>
+            )}
+
             {!loading && !error && phase === "list" && (
               <>
                 <p className="qm-text mt-2">{typedGreeting}</p>
@@ -226,6 +286,25 @@ export function ClerkDialogue({
                     </button>
                   ))}
                 </div>
+                {workingTask ? (
+                  <p className="mt-3 font-pixel text-[9px] uppercase text-[#ffe066]">
+                    ⚒ Working: {taskDef(workingTask.id)?.title} ·{" "}
+                    {formatRemaining(workingTask.remainingMs)}
+                  </p>
+                ) : (
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {tasksForNpc("clerk").map((def) => (
+                      <button
+                        key={def.id}
+                        type="button"
+                        className="qm-btn"
+                        onClick={() => sendToWork(def.id, openCount)}
+                      >
+                        ⚒ Hand Quill the job: {def.title.toLowerCase()}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </>
             )}
 
@@ -289,7 +368,16 @@ export function ClerkDialogue({
                       </button>
                     </>
                   )}
-                  {!selectedEntry && (
+                  {selected?.action === "review" && onOpenReview && (
+                    <button
+                      type="button"
+                      className="qm-btn qm-btn-primary"
+                      onClick={onOpenReview}
+                    >
+                      Open review cards
+                    </button>
+                  )}
+                  {!selectedEntry && selected?.action !== "review" && (
                     <button
                       type="button"
                       className="qm-btn qm-btn-primary"

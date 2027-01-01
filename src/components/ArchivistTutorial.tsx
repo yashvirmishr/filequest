@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { safeGet, safeSet } from "../lib/storage";
+import { TRIAL_STEPS } from "../lib/trial";
 
 export const TUTORIAL_KEY = "filequest.tutorial.v1";
 
@@ -13,34 +14,31 @@ export function markTutorialSeen(): void {
 
 const STEPS: Array<{ line: string; hints?: string[] }> = [
   {
-    line: "* Ah — a new keeper of notes. Welcome to your village. I am the Archivist, and I will show you around.",
+    line: "* Ah — a new keeper of notes. Welcome to your village. I am Archivist Wren, and this is your first day.",
   },
   {
-    line: "* Every building in this village is one of your folders. Walk into a doorway to step inside.",
-    hints: ["Buildings = folders", "Walk with W A S D or click the ground", "Press E to interact"],
+    line: "* Your school folder became this campus. Every building is one of your folders. Step into a doorway to explore it.",
+    hints: ["Move with W A S D or click the ground", "Press E to interact", "Press Tab to search everything"],
   },
   {
-    line: "* Inside each room, every book is one of your files. Stand near a book and press E to read it.",
-    hints: ["Books = notes and files", "Rugs and lamps mark the cosy corners", "Open in app if you prefer your own reader"],
+    line: "* Inside a building, every book is one of your notes. Open one and it gives you a knowledge piece for your journal.",
+    hints: ["Books = notes and files", "The Journal from the menu tracks every topic"],
   },
   {
-    line: "* Reading a note gives you a knowledge piece. Watch the topic display in the main hall light up as you learn.",
-    hints: ["Open the Journal from the menu", "Each note gives one piece, once"],
+    line: "* Villagers live here too. The Clerk knows what to study next. The Janitor keeps the library tidy. The Questmaster hands out errands for credits.",
+    hints: ["Walk up to a villager and press E to talk", "They walk around the campus on their own"],
   },
   {
-    line: "* When you are ready to study, come find me. I keep the quests, and quests earn credits for your village.",
-    hints: ["Talk to me for quests", "Say what you want to study in your own words"],
-  },
-  {
-    line: "* That is all for now. The pages are yours to turn, traveller. I shall be waiting by the campus.",
+    line: "* I will not keep you long. I have one small trial for you — three simple deeds. Do them and the village will remember your first day.",
   },
 ];
 
-/** Undertale-style first-run Archivist tutorial. */
+/** Undertale-style first-run Archivist tutorial that hands out a trial task. */
 export function ArchivistTutorial({ onFinish }: { onFinish: () => void }) {
   const [index, setIndex] = useState(0);
   const step = STEPS[index];
   const last = index === STEPS.length - 1;
+  const trialIntro = index === STEPS.length - 2;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -70,7 +68,7 @@ export function ArchivistTutorial({ onFinish }: { onFinish: () => void }) {
     >
       <div className="qm-box w-[min(880px,100%)]">
         <div className="flex items-start gap-4">
-          <div className="qm-avatar" aria-hidden="true" />
+          <div className="qm-avatar qm-avatar-archivist" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-3">
               <div className="font-pixel text-[9px] uppercase tracking-[0.2em] text-[#ffe066]">
@@ -91,6 +89,21 @@ export function ArchivistTutorial({ onFinish }: { onFinish: () => void }) {
                 ))}
               </ul>
             )}
+            {trialIntro && (
+              <div className="mt-3 border-2 border-[#ffe06655] px-3 py-2">
+                <div className="font-pixel text-[8px] uppercase tracking-wider text-[#ffe066]">
+                  Trial of the First Note
+                </div>
+                <ul className="mt-1.5 space-y-1">
+                  {TRIAL_STEPS.map((t) => (
+                    <li key={t.id} className="text-[18px] leading-tight text-[#d8d0e0]">
+                      <span className="mr-1 text-[#ffe066]">☐</span>
+                      {t.label}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
               <button type="button" className="qm-btn" onClick={finish}>
                 Skip
@@ -110,7 +123,7 @@ export function ArchivistTutorial({ onFinish }: { onFinish: () => void }) {
                   className="qm-btn qm-btn-primary"
                   onClick={() => (last ? finish() : setIndex((i) => i + 1))}
                 >
-                  {last ? "Begin" : "Next"}
+                  {last ? "Begin the trial" : "Next"}
                 </button>
               </div>
             </div>

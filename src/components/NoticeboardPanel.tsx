@@ -160,7 +160,7 @@ export function NoticeboardPanel({
                 <span
                   aria-hidden="true"
                   className={`shrink-0 font-pixel text-[10px] ${
-                    quest.done ? "text-moss" : "text-ink/45"
+                    quest.done ? "text-moss" : "text-ink/70"
                   }`}
                 >
                   {quest.done ? "✓" : "○"}

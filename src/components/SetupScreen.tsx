@@ -1,4 +1,11 @@
 import { useState } from "react";
+import {
+  CURRICULA,
+  GRADE_OPTIONS,
+  loadProfile,
+  updateProfile,
+  type Curriculum,
+} from "../lib/learnerProfile";
 import { safeGet, safeSet } from "../lib/storage";
 import { AiSettingsPanel } from "./AiSettingsPanel";
 import { ErrorBanner, type Notify } from "./Toasts";
@@ -54,6 +61,16 @@ export function SetupScreen({
   const [step, setStep] = useState(0);
   const [inbox, setInbox] = useState(() => safeGet(INBOX_KEY) ?? "Inbox");
   const [aiOpen, setAiOpen] = useState(false);
+  const [profile, setProfile] = useState(() => loadProfile());
+
+  const chooseCurriculum = (curriculum: Curriculum) => {
+    const grades = GRADE_OPTIONS[curriculum];
+    const grade = grades.includes(profile.grade) ? profile.grade : (grades[0] ?? "");
+    setProfile(updateProfile({ curriculum, grade, chosen: true }));
+  };
+  const chooseGrade = (grade: string) => {
+    setProfile(updateProfile({ grade, chosen: true }));
+  };
 
   const stepTitles = ["Gather your tools", "Set up the Archivist's mind", "Build your village"];
 
@@ -104,6 +121,58 @@ export function SetupScreen({
                     </div>
                   </div>
                 ))}
+              </div>
+
+              <div className="pixel-inset p-3">
+                <div className="font-pixel text-[9px] uppercase tracking-wider text-ink/75">
+                  About you (optional)
+                </div>
+                <p className="mt-1 text-[18px] leading-tight text-ink/75">
+                  This helps FileQuest suggest revision links and grow your village with you.
+                  Notes you open later can also refine your subjects. Change it any time in
+                  the Learner Profile.
+                </p>
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="font-pixel text-[8px] uppercase tracking-wider text-ink/70">
+                      Curriculum / board
+                    </span>
+                    <select
+                      className="pixel-input mt-1 w-full"
+                      aria-label="Curriculum or board"
+                      value={profile.curriculum}
+                      onChange={(e) => chooseCurriculum(e.target.value as Curriculum)}
+                    >
+                      {CURRICULA.map((c) => (
+                        <option key={c} value={c}>
+                          {c === "Other" ? "Other / general" : c}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="font-pixel text-[8px] uppercase tracking-wider text-ink/70">
+                      Grade / year
+                    </span>
+                    <select
+                      className="pixel-input mt-1 w-full"
+                      aria-label="Grade or year"
+                      value={
+                        GRADE_OPTIONS[profile.curriculum].includes(profile.grade)
+                          ? profile.grade
+                          : ""
+                      }
+                      onChange={(e) => chooseGrade(e.target.value)}
+                    >
+                      <option value="">Not set</option>
+                      {GRADE_OPTIONS[profile.curriculum].map((g) => (
+                        <option key={g} value={g}>
+                          {g}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
               </div>
             </>
           )}

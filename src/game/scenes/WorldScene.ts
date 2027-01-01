@@ -863,21 +863,25 @@ export class WorldScene extends Phaser.Scene {
           const stored = this.npcHomeTiles.get(homeKey);
           const home = stored ?? { x: obj.positionX, y: obj.positionY };
           this.npcHomeTiles.set(homeKey, home);
-          this.npcActors.push({
-            key,
-            kind,
-            obj,
-            sprite,
-            label: npcLabel,
-            home,
-            work: character ? this.pickWorkTile(home, character === "janitor" ? 1 : -1) : null,
-            working: false,
-            dust: null,
-            path: [],
-            nextThinkAt: this.time.now + Phaser.Math.Between(800, 2600),
-            labelOffset: 18,
-            speed: 36,
-          });
+          // Tutors hold their post (they are the room's teacher, not a strolling
+          // villager) so "walk up and press E" is always reliable.
+          if (!isTutorObject(obj)) {
+            this.npcActors.push({
+              key,
+              kind,
+              obj,
+              sprite,
+              label: npcLabel,
+              home,
+              work: character ? this.pickWorkTile(home, character === "janitor" ? 1 : -1) : null,
+              working: false,
+              dust: null,
+              path: [],
+              nextThinkAt: this.time.now + Phaser.Math.Between(800, 2600),
+              labelOffset: 18,
+              speed: 36,
+            });
+          }
         } else if (obj.objectType === "cabinet_virtual") {
           if (!this.reduceMotion) {
             this.ambientTweens.push(
@@ -1521,6 +1525,9 @@ export class WorldScene extends Phaser.Scene {
         const dot = (dx / dist) * this.facing.x + (dy / dist) * this.facing.y;
         score -= dot * FACING_BONUS;
       }
+      // The resident tutor is the room's main verb: prefer them whenever in
+      // range so a walk-over book on the player's tile cannot steal the prompt.
+      if (obj.interactionType === "open_tutor") score -= 2;
       if (score < bestScore) {
         bestScore = score;
         best = obj;

@@ -105,5 +105,7 @@ export interface GameController {
   clearHighlight(): void;
   /** Topic slots shown on the current building's knowledge_display (null clears it). */
   setKnowledgeDisplay(display: KnowledgeDisplay | null): void;
+  /** Which village NPCs are out working a task (drives walk + dust). */
+  setNpcActivity(activity: { janitor: boolean; clerk: boolean }): void;
   destroy(): void;
 }
