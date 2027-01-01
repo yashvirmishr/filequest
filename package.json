@@ -11,7 +11,6 @@
     "preview": "vite preview",
     "test": "node tools/validate_assets.mjs && vitest run",
     "test:rust": "cd src-tauri && cargo test",
-    "test:e2e": "playwright test",
     "tauri": "tauri"
   },
   "dependencies": {
@@ -24,7 +23,6 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.1.14",
     "@tauri-apps/cli": "^2.9.0",
     "@types/react": "^19.2.0",

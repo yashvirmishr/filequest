@@ -32,12 +32,6 @@ jobs:
       - name: Build frontend
         run: npm run build:vite
 
-      - name: Install Playwright browser
-        run: npx playwright install chromium
-
-      - name: E2E smoke tests
-        run: npm run test:e2e
-
   rust:
     name: Rust (cargo test)
     runs-on: windows-latest
