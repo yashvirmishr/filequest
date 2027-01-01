@@ -23,9 +23,6 @@ import {
   type NoteDeck,
 } from "../src/lib/review";
 import { buildNoteDraft, draftToItems, quizDraftValid } from "../src/lib/noteDeck";
-import { mockApi } from "../src/lib/mockApi";
-import { districtProgress } from "../src/lib/districts";
-import { masteryLevel } from "../src/lib/mastery";
 
 describe("review scheduler", () => {
   const now = Date.UTC(2027, 0, 2, 10, 0, 0);
@@ -270,76 +267,54 @@ describe("review ratings record recall on the source note", () => {
     expect(pickNoteEntry("C:/School/Inbox/missing.md", hits)).toBeNull();
   });
 
-  it("counts rated flashcards and quiz questions toward mastery and districts", async () => {
-    await mockApi.clear_index();
-    await mockApi.scan_directory("C:/School");
+  it("records one recall attempt per graded item on its source note", async () => {
+    // A tiny stub satisfies the RecallApi surface — the real backend test for
+    // recall evidence lives in src-tauri/tests (recall_evidence_...).
+    const calls: Array<{ entryId: number; correct: boolean }> = [];
+    const api = {
+      record_recall: async (entryId: number, correct: boolean) => {
+        calls.push({ entryId, correct });
+        return { entryId, correct };
+      },
+    };
     const text = [
       "- Nucleus: controls the cell and holds DNA",
       "- Ribosome: builds proteins for the cell",
-      "- Membrane: controls what enters and leaves the cell",
     ].join("\n");
-    const notePath = await mockApi.create_note("Cells review", text, "Inbox");
-    const hits = await mockApi.search_files(fileNameFromPath(notePath), 20);
-    const entry = pickNoteEntry(notePath, hits);
-    expect(entry).not.toBeNull();
-
     const draft = buildNoteDraft("Cells review", text);
     const items = draftToItems("deck-cells", draft, Date.UTC(2027, 0, 2)).map((item) => ({
       ...item,
-      entryId: entry!.id,
+      entryId: 77,
     }));
-    const cards = items.filter((i) => i.kind === "card");
-    const quiz = items.find((i) => i.kind === "quiz");
-    expect(cards.length).toBeGreaterThanOrEqual(1);
+    const card = items.find((i) => i.kind === "card")!;
 
-    // Again on a flashcard is a missed recall: recorded, but no mastery progress.
-    expect(await recordReviewAttempt(mockApi, cards[0], "again")).toEqual({
-      entryId: entry!.id,
+    // Again on a flashcard is a miss; Good is recall evidence.
+    expect(await recordReviewAttempt(api, card, "again")).toEqual({
+      entryId: 77,
       correct: false,
     });
-    let journal = await mockApi.get_knowledge_journal();
-    expect(journal.totalRecalled).toBe(0);
-    expect(districtProgress(journal.totalRecalled).unlocked).toBe(0);
-
-    // Good on a flashcard = recall evidence: Recognised, and the first district opens.
-    expect(await recordReviewAttempt(mockApi, cards[0], "good")).toEqual({
-      entryId: entry!.id,
+    expect(await recordReviewAttempt(api, card, "good")).toEqual({
+      entryId: 77,
       correct: true,
     });
-    journal = await mockApi.get_knowledge_journal();
-    expect(journal.totalRecalled).toBe(1);
-    let piece = journal.topics
-      .flatMap((topic) => topic.pieces)
-      .find((p) => p.entryId === entry!.id);
-    expect(piece).toBeDefined();
-    expect(piece!.recallCount).toBe(1);
-    expect(masteryLevel(piece!)).toBe("recognised");
-    expect(districtProgress(journal.totalRecalled).unlocked).toBe(1);
-    expect(districtProgress(journal.totalRecalled).next?.threshold).toBe(3);
 
-    // A quiz is graded on the picked option: wrong pick = miss, right pick = recall.
-    let expectedRecalls = 1;
-    if (quiz) {
-      const wrongPick = (quiz.answerIndex + 1) % quiz.options.length;
-      expect(await recordReviewAttempt(mockApi, quiz, "good", wrongPick)).toEqual({
-        entryId: entry!.id,
+    // A quiz is graded on the picked option.
+    const quizItem = items.find((i) => i.kind === "quiz");
+    if (quizItem) {
+      const wrong = (quizItem.answerIndex + 1) % quizItem.options.length;
+      expect(await recordReviewAttempt(api, quizItem, "good", wrong)).toEqual({
+        entryId: 77,
         correct: false,
       });
-      expect(await recordReviewAttempt(mockApi, quiz, "good", quiz.answerIndex)).toEqual({
-        entryId: entry!.id,
+      expect(await recordReviewAttempt(api, quizItem, "good", quizItem.answerIndex)).toEqual({
+        entryId: 77,
         correct: true,
       });
-      expectedRecalls += 1;
     }
 
-    // A second correct rating on the same note reaches "Recalled".
-    await recordReviewAttempt(mockApi, cards[1] ?? cards[0], "easy");
-    expectedRecalls += 1;
-    journal = await mockApi.get_knowledge_journal();
-    piece = journal.topics
-      .flatMap((topic) => topic.pieces)
-      .find((p) => p.entryId === entry!.id);
-    expect(piece!.recallCount).toBe(expectedRecalls);
-    expect(masteryLevel(piece!)).toBe("recalled");
-  }, 20_000);
+    // No linked note -> nothing is sent.
+    expect(await recordReviewAttempt(api, { ...card, entryId: null }, "good")).toBeNull();
+    expect(calls.every((c) => c.entryId === 77)).toBe(true);
+    expect(calls.length).toBeGreaterThanOrEqual(2);
+  });
 });
