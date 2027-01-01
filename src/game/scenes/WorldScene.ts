@@ -26,7 +26,9 @@ import {
 import type { KnowledgeDisplay, RegionDetail, WorldObject } from "../../contracts/types";
 import type { GameBridge } from "../createGame";
 import { equippedOutfit } from "../../lib/shop";
+import { loadRecents } from "../../lib/storage";
 import { characterKindForObject } from "../../lib/villageCharacters";
+import { isTutorObject } from "../../lib/regionTutors";
 import {
   INTERACT_RANGE_TILES,
   NON_WALKABLE_TILE_IDS,
@@ -107,6 +109,19 @@ interface MoveKeys {
   down: Phaser.Input.Keyboard.Key;
   left: Phaser.Input.Keyboard.Key;
   right: Phaser.Input.Keyboard.Key;
+}
+
+/**
+ * Coarse biome tint for the overworld tiles, mirrored from
+ * `src-tauri/src/world.rs::biome_for_tile` (docs/research/D09, D12).
+ * Phaser tint multiplies the tile sprite, so each biome reads as its own
+ * climate even though the ground sprites share the grass family.
+ */
+function overworldBiomeTint(x: number, y: number): number {
+  if (y <= 15) return x < 36 ? 0xffc98a : 0xd8e7ff; // Autumn Woods / Snowfield
+  if (x >= 50 && y <= 22) return 0xd8e7ff;
+  if (y <= 42) return x <= 26 ? 0xa6e2de : 0xffffff; // Lakeside / Meadow
+  return 0xffffff;
 }
 
 export class WorldScene extends Phaser.Scene {
@@ -699,6 +714,12 @@ export class WorldScene extends Phaser.Scene {
       if (layer) {
         layer.setDepth(-100);
         layer.setCollision([...NON_WALKABLE_TILE_IDS]);
+        if (detail.region.isOverworld) {
+          layer.forEachTile((tile) => {
+            const tint = overworldBiomeTint(tile.x, tile.y);
+            if (tint !== 0xffffff) tile.tint = tint;
+          });
+        }
         this.tileLayer = layer;
         this.tileCollider = this.physics.add.collider(this.player, layer);
       }
@@ -727,6 +748,8 @@ export class WorldScene extends Phaser.Scene {
     const solids = this.solids;
     if (!solids) return;
     this.clearNpcActors();
+    // "Opened notes glow" (scope §4): recents are the cheap already-read signal.
+    const recentIds = new Set(loadRecents().map((entry) => entry.id));
 
     for (const obj of detail.objects) {
       if (obj.objectType === "building") {
@@ -770,6 +793,13 @@ export class WorldScene extends Phaser.Scene {
           .sprite(x, y, ASSET_KEYS.objects, frame)
           .setOrigin(0.5, 1)
           .setDepth(y - 1);
+        if (
+          obj.objectType === "book" &&
+          obj.linkedEntryId != null &&
+          recentIds.has(obj.linkedEntryId)
+        ) {
+          sprite.setTint(0xffe9a8);
+        }
         this.objectSprites.push(sprite);
 
         // Cheap ambient motion for the new interactive object types.
@@ -789,6 +819,22 @@ export class WorldScene extends Phaser.Scene {
                 fontFamily: "VT323, monospace",
                 fontSize: "8px",
                 color: character === "janitor" ? "#c9f5c4" : "#c7dcff",
+                backgroundColor: "#2b1d2ae6",
+                padding: { x: 2, y: 1 },
+              })
+              .setOrigin(0.5, 1)
+              .setDepth(999_990)
+              .setResolution(res);
+            this.buildingLabels.push(label);
+            npcLabel = label;
+          } else if (isTutorObject(obj)) {
+            // A building's resident tutor wears their name so they are easy to find.
+            const res = Math.max(2, Math.ceil((window.devicePixelRatio || 1) * CAMERA_ZOOM));
+            const label = this.add
+              .text(x, y - 18, obj.name, {
+                fontFamily: "VT323, monospace",
+                fontSize: "8px",
+                color: "#ffe066",
                 backgroundColor: "#2b1d2ae6",
                 padding: { x: 2, y: 1 },
               })

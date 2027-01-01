@@ -50,15 +50,16 @@ pub const OVERWORLD_HEIGHT: i32 = 52;
 pub const REGION_WIDTH: i32 = 34;
 pub const REGION_HEIGHT: i32 = 24;
 
-pub const MAX_BUILDINGS: usize = 12;
+pub const MAX_BUILDINGS: usize = 16;
 pub const MAX_BOOKSHELVES: usize = 8;
 pub const MAX_BOOKS: usize = 16;
 pub const MAX_BOOK_SUBFOLDERS: usize = 3;
 
 /// Bump when the generated map layout should replace worlds built by older
 /// versions (existing region ids and player state stay valid).
+/// v8: 16 building slots (folders beyond 12 get a home too).
 /// v7: bigger natural world, no square ocean border, coherent terrain.
-const WORLD_LAYOUT_VERSION: &str = "7";
+const WORLD_LAYOUT_VERSION: &str = "8";
 
 /// Key under which the current district unlock signature is stored so the
 /// overworld only repaints districts when the unlocked set actually changes.
@@ -84,9 +85,10 @@ const PLAZA_MAX_Y: i32 = 31;
 const PLAZA_CENTER: (i32, i32) = (36, 27);
 const PLAYER_SPAWN: (i32, i32) = (36, 29);
 
-/// Entrance tile (bottom-centre of the 3x3 footprint) for up to 12 buildings.
+/// Entrance tile (bottom-centre of the 3x3 footprint) for up to 16 buildings.
 /// Spaced well apart across the whole landmass so the village feels like a
-/// place to explore instead of a packed square.
+/// place to explore instead of a packed square. The last four fill the gaps
+/// between the plaza, ponds and district plots.
 const BUILDING_SLOTS: [(i32, i32); MAX_BUILDINGS] = [
     (12, 15),
     (24, 14),
@@ -100,6 +102,10 @@ const BUILDING_SLOTS: [(i32, i32); MAX_BUILDINGS] = [
     (18, 45),
     (36, 46),
     (52, 45),
+    (26, 20),
+    (46, 20),
+    (30, 42),
+    (44, 42),
 ];
 
 /// The main pond (water) is an organic ellipse around this tile.
@@ -3174,7 +3180,7 @@ mod tests {
             db.get_state("world_layout_version").unwrap().as_deref(),
             Some(WORLD_LAYOUT_VERSION)
         );
-        assert_eq!(WORLD_LAYOUT_VERSION, "7");
+        assert_eq!(WORLD_LAYOUT_VERSION, "8");
 
         drop(db);
         let _ = std::fs::remove_dir_all(&root);
@@ -3515,6 +3521,66 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         result.expect("district plot sync");
+    }
+
+    #[test]
+    fn sixteen_building_slots_all_place_buildings_on_walkable_ground() {
+        for seed in [1_u64, 42, 999] {
+            let plans: Vec<RegionPlan> = (0..MAX_BUILDINGS)
+                .map(|i| {
+                    let name = format!("Subject {}", i);
+                    let entry = FsEntry {
+                        id: 1000 + i as i64,
+                        parent_id: None,
+                        name: name.clone(),
+                        relative_path: name.clone(),
+                        absolute_path: format!("/tmp/{}", name),
+                        extension: None,
+                        entry_type: "folder".to_string(),
+                        file_size: None,
+                        modified_at: None,
+                    };
+                    RegionPlan {
+                        entry,
+                        region_id: i as i64 + 1,
+                        display_name: name,
+                        theme: "village",
+                        description: "desc".to_string(),
+                    }
+                })
+                .collect();
+            let (tiles, objects) = generate_overworld(seed, "Campus", &plans, 0, &[]);
+            let buildings: Vec<&ObjectSpec> = objects
+                .iter()
+                .filter(|o| o.object_type == "building")
+                .collect();
+            assert_eq!(
+                buildings.len(),
+                MAX_BUILDINGS,
+                "seed {}: every region should get a building",
+                seed
+            );
+            let mut seen = HashSet::new();
+            for building in &buildings {
+                let (bx, by) = (building.position_x, building.position_y);
+                assert!(
+                    seen.insert((bx, by)),
+                    "duplicate building slot at {bx},{by}"
+                );
+                assert!(
+                    is_walkable_tile(tiles[idx(bx, by, OVERWORLD_WIDTH)]),
+                    "seed {}: building entrance at {bx},{by} is not walkable",
+                    seed
+                );
+                let roof = tiles[idx(bx, by - 2, OVERWORLD_WIDTH)];
+                assert!(
+                    is_walkable_tile(roof),
+                    "seed {}: building footprint at {bx},{} is on water",
+                    seed,
+                    by - 2
+                );
+            }
+        }
     }
 
     /// Every interactive interior object (books, room doors, topic display,
