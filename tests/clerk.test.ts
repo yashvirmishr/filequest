@@ -144,3 +144,44 @@ describe("clerk suggestions", () => {
     expect(result[0].entry).toBeNull();
   });
 });
+
+describe("clerk due review nudge", () => {
+  it("puts due review cards first and hides the nudge when none are due", () => {
+    const base = {
+      studyItems: [studyItem(A, "doing", "finish chapter 2")],
+      collections,
+      recents: [D],
+      catalog: [A, B, C, D],
+      questmaster,
+      daily,
+      limit: 4,
+    };
+    const due = buildClerkSuggestions({ ...base, dueReviews: 3 });
+    expect(due[0].kind).toBe("review");
+    expect(due[0].action).toBe("review");
+    expect(due[0].entry).toBeNull();
+    expect(due[0].title).toContain("3 due cards");
+    expect(due[0].reason).toMatch(/spaced review/i);
+    // The study quest is still offered, just after the due cards.
+    expect(due.some((s) => s.kind === "quest")).toBe(true);
+
+    const none = buildClerkSuggestions({ ...base, dueReviews: 0 });
+    expect(none.some((s) => s.kind === "review")).toBe(false);
+    expect(none[0].kind).toBe("quest");
+    expect(buildClerkSuggestions(base).some((s) => s.kind === "review")).toBe(false);
+  });
+
+  it("says card in the singular for one due card and works alone", () => {
+    const result = buildClerkSuggestions({
+      studyItems: [],
+      collections: [],
+      recents: [],
+      catalog: [],
+      dueReviews: 1,
+      limit: 4,
+    });
+    expect(result[0].kind).toBe("review");
+    expect(result[0].title).toContain("1 due card");
+    expect(result[0].title).not.toContain("cards");
+  });
+});

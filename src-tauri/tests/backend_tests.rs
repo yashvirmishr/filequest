@@ -216,8 +216,8 @@ fn worldgen_is_deterministic_and_links_real_entries() {
         state_a.overworld.map.tile_data,
         state_b.overworld.map.tile_data
     );
-    assert_eq!(state_a.overworld.map.width, 40);
-    assert_eq!(state_a.overworld.map.height, 28);
+    assert_eq!(state_a.overworld.map.width, 72);
+    assert_eq!(state_a.overworld.map.height, 52);
     let coords = |state: &filequest_lib::models::WorldState| -> Vec<(String, i32, i32)> {
         state
             .overworld
@@ -344,7 +344,7 @@ fn worldgen_is_deterministic_and_links_real_entries() {
     let walkable = |id: u8| !matches!(id, 4 | 8 | 9 | 12);
     let w = map.width;
     let h = map.height;
-    let start = (20i32, 14i32);
+    let start = (36i32, 29i32);
     let mut visited = vec![false; (w * h) as usize];
     let mut queue = VecDeque::new();
     visited[(start.1 * w + start.0) as usize] = true;
@@ -690,7 +690,7 @@ fn layout_upgrade_keeps_region_ids_and_saved_player_region() {
     let upgraded = world::load_world_state(&db).unwrap().unwrap();
     assert_eq!(
         db.get_state("world_layout_version").unwrap().as_deref(),
-        Some("6")
+        Some("7")
     );
     assert_eq!(upgraded.overworld.region.id, 900, "overworld id kept");
     assert_eq!(upgraded.regions.len(), 3, "subject regions after upgrade");
@@ -1135,4 +1135,69 @@ fn removed_folder_leaves_a_derelict_building() {
             .all(|o| o.variant.as_deref() != Some("derelict")),
         "a returning folder is not a ruin any more"
     );
+}
+
+#[test]
+fn recall_on_unopened_note_creates_piece_and_counts_for_mastery_and_districts() {
+    // A saved note can be reviewed (flashcards) before anyone opens it. Its
+    // recall evidence must still create the knowledge piece so mastery and
+    // district progress include it.
+    let fixture = make_fixture();
+    let db_dir = TempDir::new("db_recall_link");
+    let db = Db::open(db_dir.path().join("recall.db")).unwrap();
+    let outcome = run_scan(&db, fixture.path());
+    world::generate_world(
+        &db,
+        &outcome.summary.root_path,
+        &outcome.summary.root_name,
+        outcome.root_entry_id,
+    )
+    .unwrap();
+    let note = db
+        .get_files_under(outcome.root_entry_id, 500)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.name == "notes.md")
+        .expect("notes.md is indexed");
+
+    let before = filequest_lib::knowledge::get_knowledge_journal(&db).unwrap();
+    assert_eq!(before.total_found, 0, "note was never opened");
+    assert_eq!(before.total_recalled, 0);
+
+    // A missed flashcard ("Again") is stored but is not recall evidence.
+    let miss = filequest_lib::knowledge::record_recall(&db, note.id, false).unwrap();
+    assert!(!miss.correct);
+    assert_eq!(miss.total_recalled, 0);
+    assert_eq!(
+        filequest_lib::knowledge::get_knowledge_journal(&db)
+            .unwrap()
+            .total_recalled,
+        0
+    );
+
+    // A recalled flashcard creates the piece and counts everywhere.
+    let hit = filequest_lib::knowledge::record_recall(&db, note.id, true).unwrap();
+    assert!(hit.correct);
+    assert_eq!(hit.recall_count, 1);
+    assert_eq!(hit.total_recalled, 1);
+
+    let journal = filequest_lib::knowledge::get_knowledge_journal(&db).unwrap();
+    assert_eq!(journal.total_found, 1);
+    assert_eq!(journal.total_recalled, 1);
+    let piece = journal
+        .topics
+        .iter()
+        .flat_map(|t| t.pieces.iter())
+        .find(|p| p.entry_id == note.id)
+        .expect("the recalled note has a knowledge piece");
+    assert_eq!(piece.recall_count, 1);
+    assert!(piece.first_recalled_at.is_some());
+    assert!(piece.last_recalled_at.is_some());
+    assert_eq!(journal.topics.iter().map(|t| t.recalled).sum::<u32>(), 1);
+
+    // District gating reads the same recalled count.
+    let recalled = db
+        .with_connection_mut(|conn| filequest_lib::knowledge::count_recalled_pieces_conn(conn))
+        .unwrap();
+    assert_eq!(recalled, 1);
 }

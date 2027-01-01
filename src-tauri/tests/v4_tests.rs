@@ -626,3 +626,64 @@ fn every_building_interior_gets_one_knowledge_display() {
         assert!(detail.objects.iter().any(|o| o.object_type == "portal"));
     }
 }
+
+/// Recall evidence (research: docs/research/D01, D06): opening a note is
+/// "seen"; a correct practice answer is what makes it "recalled" and what
+/// districts count.
+#[test]
+fn recall_evidence_advances_the_ladder_and_counts_for_districts() {
+    let (_dir, db) = temp_db("recall");
+    let (folder, file_a, file_b) = db
+        .with_connection_mut(|conn| {
+            let folder = add_folder(conn, None, "Bio", "Bio");
+            let a = add_file(conn, folder, "plant.txt", "Bio/plant.txt");
+            let b = add_file(conn, folder, "cell.txt", "Bio/cell.txt");
+            Ok((folder, a, b))
+        })
+        .unwrap();
+
+    // Opening notes gives knowledge pieces but no recall evidence.
+    knowledge::mark_file_found(&db, file_a).unwrap();
+    knowledge::mark_file_found(&db, file_b).unwrap();
+    let journal = knowledge::get_knowledge_journal(&db).unwrap();
+    assert_eq!(journal.total_found, 2);
+    assert_eq!(journal.total_recalled, 0);
+    assert_eq!(journal.topics[0].recalled, 0);
+
+    // A wrong answer is stored but never counts as recall.
+    let wrong = knowledge::record_recall(&db, file_a, false).unwrap();
+    assert!(!wrong.correct);
+    assert_eq!(wrong.recall_count, 0);
+    assert_eq!(
+        knowledge::get_knowledge_journal(&db)
+            .unwrap()
+            .total_recalled,
+        0
+    );
+
+    // A correct answer is recall evidence: the piece and the topic advance.
+    let right = knowledge::record_recall(&db, file_a, true).unwrap();
+    assert!(right.correct);
+    assert_eq!(right.recall_count, 1);
+    assert_eq!(right.total_recalled, 1);
+    let journal = knowledge::get_knowledge_journal(&db).unwrap();
+    assert_eq!(journal.total_recalled, 1);
+    assert_eq!(journal.topics[0].recalled, 1);
+    let piece = journal.topics[0]
+        .pieces
+        .iter()
+        .find(|p| p.entry_id == file_a)
+        .unwrap();
+    assert_eq!(piece.recall_count, 1);
+    assert!(piece.first_recalled_at.is_some());
+    assert_eq!(piece.first_recalled_at, piece.last_recalled_at);
+
+    // Unknown ids are rejected with a readable error.
+    assert!(knowledge::record_recall(&db, 999_999, true).is_err());
+    // The helper behind district gating counts distinct recalled notes.
+    let recalled = db
+        .with_connection_mut(|conn| knowledge::count_recalled_pieces_conn(conn))
+        .unwrap();
+    assert_eq!(recalled, 1);
+    let _ = folder;
+}

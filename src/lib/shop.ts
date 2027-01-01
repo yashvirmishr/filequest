@@ -19,6 +19,12 @@ export interface ShopState {
   equipped: string[];
 }
 
+/**
+ * RESEARCH NOTE (docs/research/D08): every item is a one-off purchase totalling
+ * ~165✦ and the whole catalogue is reachable in about 6 days; the reward
+ * economy then goes silent. Add recurring/rotating sinks or stop paying for
+ * loops. Keep rewards tied to learning, not to clicking.
+ */
 export const SHOP_ITEMS: readonly ShopItem[] = [
   { id: "hat-scholar", name: "Scholar's Cap", kind: "outfit", price: 20, blurb: "A soft cap for long reading nights.", swatch: "#c65b6e" },
   { id: "scarf-amber", name: "Amber Scarf", kind: "outfit", price: 25, blurb: "Warm as a lantern in the plaza.", swatch: "#e08a3c" },

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { FsEntry, JournalTopic, KnowledgeJournal, KnowledgePiece } from "../contracts/types";
 import { api } from "../lib/api";
 import { errorMessage, formatDate } from "../lib/format";
+import { MASTERY_LEVEL_LABEL, masteryLevel } from "../lib/mastery";
 import { PanelFrame } from "./PanelFrame";
 import { ErrorBanner, LoadingRow } from "./Toasts";
 
@@ -37,6 +38,9 @@ function PieceRow({
         <div className="mt-0.5 truncate text-[17px] leading-tight text-ink/70">
           {piece.entry.name}
           {piece.foundAt > 0 ? ` · found ${formatDate(piece.foundAt)}` : ""}
+          {piece.recallCount > 0
+            ? ` · ${MASTERY_LEVEL_LABEL[masteryLevel(piece)]} ×${piece.recallCount}`
+            : ""}
         </div>
       </div>
       <button

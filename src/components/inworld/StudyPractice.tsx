@@ -155,6 +155,38 @@ export function StudyPractice({
           >
             {revealed ? "Answer shown" : "Show answer"}
           </button>
+          {revealed && (
+            <>
+              <button
+                type="button"
+                className="px-btn px-btn-sm px-btn-primary"
+                onClick={() => {
+                  // Self-grade is recall evidence (research: docs/research/D06).
+                  void api
+                    .record_recall(card.entryId, true)
+                    .then(() => window.dispatchEvent(new Event("filequest:recall")))
+                    .catch(() => {});
+                  if (cardIndex < cards.length - 1) {
+                    setCardIndex((i) => Math.min(cards.length - 1, i + 1));
+                    setRevealed(false);
+                  }
+                }}
+              >
+                Got it
+              </button>
+              <button
+                type="button"
+                className="px-btn px-btn-sm"
+                onClick={() => {
+                  void api.record_recall(card.entryId, false).catch(() => {});
+
+                  // Wrong answers are kept for honesty but never mark recall.
+                }}
+              >
+                Missed it
+              </button>
+            </>
+          )}
           <button
             type="button"
             className="px-btn px-btn-sm"
@@ -252,6 +284,13 @@ export function StudyPractice({
                 if (selected != null) return;
                 setSelected(i);
                 if (isCorrect) setCorrectCount((n) => n + 1);
+                // Answer = recall evidence; districts unlock from recalled notes.
+                void api
+                  .record_recall(question.entryId, isCorrect)
+                  .then(() => {
+                    if (isCorrect) window.dispatchEvent(new Event("filequest:recall"));
+                  })
+                  .catch(() => {});
               }}
             >
               <span aria-hidden="true" className="font-pixel text-[9px] text-ink/55">

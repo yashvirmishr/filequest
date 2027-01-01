@@ -3,7 +3,6 @@ import { open } from "@tauri-apps/plugin-dialog";
 import type {
   AiConfig,
   AiStatus,
-  AssistantAnswer,
   AssistantMessage,
   AssistantReply,
   ContentHit,
@@ -20,6 +19,7 @@ import type {
   KnowledgeJournal,
   MarkFileFoundResult,
   PlayerState,
+  RecallResult,
   RegionDetail,
   RelatedFile,
   ScanStatus,
@@ -164,10 +164,6 @@ const tauriApi: FileQuestApiFull = {
     return invoke<DuplicateGroup[]>("find_duplicates");
   },
 
-  ask_assistant(question: string): Promise<AssistantAnswer> {
-    return invoke<AssistantAnswer>("ask_assistant", { question });
-  },
-
   get_player_state(): Promise<PlayerState> {
     return invoke<PlayerState>("get_player_state");
   },
@@ -226,12 +222,22 @@ const tauriApi: FileQuestApiFull = {
     return invoke<KnowledgeJournal>("get_knowledge_journal");
   },
 
+  record_recall(entryId: number, correct: boolean): Promise<RecallResult> {
+    return invoke<RecallResult>("record_recall", { entryId, correct });
+  },
+
   get_topic_progress(): Promise<TopicProgress[]> {
     return invoke<TopicProgress[]>("get_topic_progress");
   },
 
   get_knowledge_display(regionId: number): Promise<KnowledgeDisplay> {
     return invoke<KnowledgeDisplay>("get_knowledge_display", { regionId });
+  },
+
+  // --- v0.6.0 note capture ---
+
+  create_note(title: string, content: string, folderName?: string | null): Promise<string> {
+    return invoke<string>("create_note", { title, content, folderName: folderName ?? null });
   },
 };
 

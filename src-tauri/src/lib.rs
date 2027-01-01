@@ -174,7 +174,6 @@ pub fn run() {
             commands::get_related_files,
             commands::semantic_search,
             commands::get_virtual_collections,
-            commands::ask_assistant,
             commands::get_player_state,
             commands::save_player_state,
             commands::ask_assistant_turn,
@@ -189,8 +188,10 @@ pub fn run() {
             commands::remove_study_item,
             commands::mark_file_found,
             commands::get_knowledge_journal,
+            commands::record_recall,
             commands::get_topic_progress,
             commands::get_knowledge_display,
+            commands::create_note,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileQuest");

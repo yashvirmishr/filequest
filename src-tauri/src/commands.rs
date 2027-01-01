@@ -16,10 +16,11 @@ use crate::ai;
 use crate::content;
 use crate::db::Db;
 use crate::models::{
-    AiConfig, AiStatus, AssistantAnswer, AssistantMessage, AssistantReply, ContentHit,
-    ContentStatus, DocumentInsight, DuplicateGroup, EmbeddingStatus, FileMetadata, FilePreview,
-    FsEntry, KnowledgeDisplay, KnowledgeJournal, MarkFileFoundResult, PlayerState, RegionDetail,
-    RelatedFile, ScanStatus, ScanSummary, StudyItem, TopicProgress, VirtualCollection, WorldState,
+    AiConfig, AiStatus, AssistantMessage, AssistantReply, ContentHit, ContentStatus,
+    DocumentInsight, DuplicateGroup, EmbeddingStatus, FileMetadata, FilePreview, FsEntry,
+    KnowledgeDisplay, KnowledgeJournal, MarkFileFoundResult, PlayerState, RecallResult,
+    RegionDetail, RelatedFile, ScanStatus, ScanSummary, StudyItem, TopicProgress,
+    VirtualCollection, WorldState,
 };
 use crate::scanner;
 use crate::world;
@@ -454,14 +455,6 @@ pub fn get_virtual_collections(
     content::get_virtual_collections(&state.db)
 }
 
-#[tauri::command]
-pub fn ask_assistant(
-    state: State<'_, AppState>,
-    question: String,
-) -> Result<AssistantAnswer, String> {
-    ai::ask_assistant(&state.db, &question)
-}
-
 /// Files whose indexed text is identical. Only extracted documents appear here;
 /// images and archives are not compared yet.
 ///
@@ -675,6 +668,22 @@ pub fn get_knowledge_journal(state: State<'_, AppState>) -> Result<KnowledgeJour
     crate::knowledge::get_knowledge_journal(&state.db)
 }
 
+/// Record one practice attempt on a note. Correct answers are recall evidence;
+/// districts unlock from recalled notes, not from opened files.
+#[tauri::command]
+pub fn record_recall(
+    state: State<'_, AppState>,
+    entry_id: i64,
+    correct: bool,
+) -> Result<RecallResult, String> {
+    let result = crate::knowledge::record_recall(&state.db, entry_id, correct)?;
+    // A first correct recall can unlock a district plot; keep the overworld in sync.
+    if result.correct {
+        let _ = crate::world::sync_district_plots_db(&state.db);
+    }
+    Ok(result)
+}
+
 #[tauri::command]
 pub fn get_topic_progress(state: State<'_, AppState>) -> Result<Vec<TopicProgress>, String> {
     crate::knowledge::get_topic_progress(&state.db)
@@ -686,4 +695,184 @@ pub fn get_knowledge_display(
     region_id: i64,
 ) -> Result<KnowledgeDisplay, String> {
     crate::knowledge::get_knowledge_display(&state.db, region_id)
+}
+
+// --- v0.6.0 note capture: write a new note into the Inbox ---
+
+/// A safe single folder name (no separators, no traversal).
+fn safe_folder_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .trim()
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+        .collect();
+    let cleaned = cleaned
+        .trim_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_string();
+    if cleaned.is_empty() {
+        "Inbox".to_string()
+    } else {
+        cleaned.chars().take(40).collect()
+    }
+}
+
+/// A safe file stem built from a note title.
+fn safe_file_stem(raw: &str) -> String {
+    let lower = raw.trim().to_lowercase();
+    let mut out = String::new();
+    let mut last_dash = false;
+    for c in lower.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        "note".to_string()
+    } else {
+        out.chars().take(60).collect()
+    }
+}
+
+/// Save a markdown note inside `<root>/<folder_name>` (default Inbox) and
+/// return the written path. The file is never overwritten: a numbered suffix
+/// is added instead. The caller rescans so the note appears in the world.
+#[tauri::command]
+pub fn create_note(
+    state: State<'_, AppState>,
+    title: String,
+    content: String,
+    folder_name: Option<String>,
+) -> Result<String, String> {
+    let root = state
+        .db
+        .get_state("root_path")?
+        .filter(|p| !p.is_empty())
+        .ok_or_else(|| "Choose and scan a school folder first.".to_string())?;
+    let root_path = scanner::strip_verbatim_prefix(PathBuf::from(&root));
+    if !root_path.is_dir() {
+        return Err("The school folder is not available any more.".to_string());
+    }
+    write_note_file(&root_path, folder_name.as_deref(), &title, &content)
+}
+
+/// Core of `create_note`: write one markdown note under `<root>/<folder>`.
+fn write_note_file(
+    root_path: &Path,
+    folder_name: Option<&str>,
+    title: &str,
+    content: &str,
+) -> Result<String, String> {
+    let folder = safe_folder_name(folder_name.unwrap_or("Inbox"));
+    let dir = root_path.join(&folder);
+    fs::create_dir_all(&dir)
+        .map_err(|e| format!("Could not create the {} folder: {}", folder, e))?;
+    let clean_title = {
+        let t = title.trim();
+        if t.is_empty() {
+            "Untitled note".to_string()
+        } else {
+            t.chars().take(120).collect()
+        }
+    };
+    let clipped: String = content.chars().take(200_000).collect();
+    let body = if clipped.trim_start().starts_with('#') {
+        clipped
+    } else {
+        format!("# {}\n\n{}", clean_title, clipped)
+    };
+    let stem = safe_file_stem(&clean_title);
+    let mut path = dir.join(format!("{}.md", stem));
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{}-{}.md", stem, n));
+        n += 1;
+    }
+    fs::write(&path, body).map_err(|e| format!("Could not write the note: {}", e))?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    fn temp_root(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "filequest_note_{}_{}_{}",
+            tag,
+            std::process::id(),
+            nanos
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn writes_markdown_into_inbox_and_never_overwrites() {
+        let root = temp_root("inbox");
+        let first = write_note_file(&root, None, "Cell Division!", "Mitosis notes").unwrap();
+        assert_eq!(
+            PathBuf::from(&first),
+            root.join("Inbox").join("cell-division.md")
+        );
+        assert_eq!(
+            fs::read_to_string(&first).unwrap(),
+            "# Cell Division!\n\nMitosis notes"
+        );
+
+        // Same title again: gets a numbered suffix, original stays untouched.
+        let second = write_note_file(&root, None, "Cell Division!", "Second copy").unwrap();
+        assert_eq!(
+            PathBuf::from(&second),
+            root.join("Inbox").join("cell-division-2.md")
+        );
+        assert_eq!(
+            fs::read_to_string(&second).unwrap(),
+            "# Cell Division!\n\nSecond copy"
+        );
+        assert_eq!(
+            fs::read_to_string(&first).unwrap(),
+            "# Cell Division!\n\nMitosis notes"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn keeps_heading_and_sanitizes_folder_and_empty_title() {
+        let root = temp_root("folder");
+        let p = write_note_file(
+            &root,
+            Some("../../Exports"),
+            "Maths",
+            "# Already titled\nbody",
+        )
+        .unwrap();
+        // Path traversal is stripped: stays one folder inside the school root.
+        assert_eq!(PathBuf::from(&p), root.join("Exports").join("maths.md"));
+        assert_eq!(fs::read_to_string(&p).unwrap(), "# Already titled\nbody");
+
+        let fallback = write_note_file(&root, None, "   ", "plain").unwrap();
+        assert_eq!(
+            PathBuf::from(&fallback),
+            root.join("Inbox").join("untitled-note.md")
+        );
+        assert_eq!(
+            fs::read_to_string(&fallback).unwrap(),
+            "# Untitled note\n\nplain"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
 }

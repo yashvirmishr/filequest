@@ -32,6 +32,7 @@ import type {
   KnowledgeSlot,
   MarkFileFoundResult,
   ObjectType,
+  RecallResult,
   PlayerState,
   RegionDetail,
   RelatedFile,
@@ -109,7 +110,16 @@ function studyItemFor(entryId: number): StudyItem {
 /** In-memory mirror of the `knowledge_pieces` table (browser preview only). */
 const knowledgePieces = new Map<
   number,
-  { topic: string; text: string; kind: KnowledgeKind; foundAt: number }
+  {
+    topic: string;
+    text: string;
+    kind: KnowledgeKind;
+    foundAt: number;
+    /** Recall evidence (correct practice answers) — mirrors `recall_events`. */
+    recallCount: number;
+    firstRecalledAt: number | null;
+    lastRecalledAt: number | null;
+  }
 >();
 
 let scanStatus: ScanStatus = {
@@ -327,7 +337,33 @@ function resetContentStatus(): void {
   };
 }
 
+/**
+ * Hand-written text for the two plain-text demo notes, so the observatory tutor
+ * teaches real sentences in browser mock mode instead of boilerplate.
+ */
+const MOCK_NOTE_BODY: Record<string, string> = {
+  "Derivatives_Notes.md":
+    "# Derivatives\n\n" +
+    "A derivative measures how quickly a function changes at a point.\n" +
+    "The derivative of position with respect to time is velocity.\n" +
+    "The derivative of velocity with respect to time is acceleration.\n" +
+    "The power rule multiplies by the exponent and then lowers it by one.\n" +
+    "For f(x) = x^3 the power rule gives 3x^2.\n" +
+    "The chain rule differentiates a function inside another function.\n" +
+    "A stationary point occurs where the gradient is zero.\n" +
+    "The gradient of a straight line is constant.\n",
+  "Integration_Rules.txt":
+    "# Integration rules\n\n" +
+    "Integration is the reverse process of differentiation.\n" +
+    "An indefinite integral always needs a constant of integration.\n" +
+    "The definite integral measures the area under a curve between two limits.\n" +
+    "The trapezium rule estimates an area with 2 parallel sides per strip.\n" +
+    "The area under a velocity time graph gives displacement.\n",
+};
+
 function mockDocumentText(entry: FsEntry): string {
+  const handwritten = MOCK_NOTE_BODY[entry.name];
+  if (handwritten) return handwritten;
   const words = entry.name
     .replace(/\.[^.]+$/, "")
     .replace(/[_\-.]+/g, " ")
@@ -433,6 +469,9 @@ function buildTree(rootName: string): void {
   file(mathsIA.id, "Data_Collection.xlsx", 6);
   file(mathsIA.id, "Graph_Analysis.png", 2);
   const mathsRev = folder(maths.id, "Revision");
+  // Two plain-text notes so the observatory tutor has something to teach in mock mode.
+  file(mathsRev.id, "Derivatives_Notes.md", 5);
+  file(mathsRev.id, "Integration_Rules.txt", 8);
   file(mathsRev.id, "Calculus_Notes.pdf", 12);
   file(mathsRev.id, "Vectors_Cheatsheet.pdf", 9);
   file(mathsRev.id, "Past_Paper_2023.pdf", 21);
@@ -519,8 +558,8 @@ function collectDescendants(folderId: number): FsEntry[] {
 /* World generation (mirrors backend shapes)                                   */
 /* -------------------------------------------------------------------------- */
 
-const OVER_W = 40;
-const OVER_H = 28;
+const OVER_W = 72;
+const OVER_H = 52;
 const REGION_W = 34;
 const REGION_H = 24;
 
@@ -549,19 +588,20 @@ const REGION_DESCRIPTIONS: Record<string, string> = {
   village: "A cosy corner of the campus.",
 };
 
+// Top-left of each 3x3 building footprint, spaced out across the landmass.
 const BUILDING_SPOTS: Array<[number, number]> = [
-  [8, 4],
-  [18, 3],
-  [28, 4],
-  [33, 10],
-  [6, 18],
-  [18, 19],
-  [28, 19],
-  [12, 9],
-  [25, 9],
-  [12, 18],
-  [25, 18],
-  [33, 15],
+  [11, 13],
+  [23, 12],
+  [35, 11],
+  [47, 12],
+  [59, 13],
+  [8, 26],
+  [8, 38],
+  [57, 26],
+  [57, 38],
+  [17, 43],
+  [35, 44],
+  [51, 43],
 ];
 
 function makeMap(
@@ -621,35 +661,71 @@ function buildOverworld(
   const width = OVER_W;
   const height = OVER_H;
   const tiles = new Array<number>(width * height).fill(0);
-  const rnd = mulberry32(hashString(root.name) ^ 0x51ed270b);
+  const seed = hashString(root.name) >>> 0;
+  const rnd = mulberry32(seed ^ 0x51ed270b);
 
+  // Coherent value noise so ground variation forms soft blobs, never speckle.
+  const unit = (x: number, y: number, tag: number): number =>
+    (hashString(`${tag}:${seed}:${x}:${y}`) % 10_000) / 10_000;
+  const noise = (x: number, y: number, scale: number, tag = 1): number => {
+    const fx = x / scale;
+    const fy = y / scale;
+    const x0 = Math.floor(fx);
+    const y0 = Math.floor(fy);
+    const tx = fx - x0;
+    const ty = fy - y0;
+    const sx = tx * tx * (3 - 2 * tx);
+    const sy = ty * ty * (3 - 2 * ty);
+    const top = unit(x0, y0, tag) * (1 - sx) + unit(x0 + 1, y0, tag) * sx;
+    const bot = unit(x0, y0 + 1, tag) * (1 - sx) + unit(x0 + 1, y0 + 1, tag) * sx;
+    return top * (1 - sy) + bot * sy;
+  };
+  const coast = (x: number, y: number): number => 1.7 + (noise(x, y, 9, 7) - 0.5) * 4;
+
+  // 1. Organic coastline + clean grass ground (no square ocean border).
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const idx = y * width + x;
-      if (x < 2 || y < 2 || x >= width - 2 || y >= height - 2) {
-        tiles[idx] = 4; // water border
+      const d = Math.min(x, y, width - 1 - x, height - 1 - y);
+      const shore = coast(x, y);
+      if (x === 0 || y === 0 || x === width - 1 || y === height - 1 || d < shore) {
+        tiles[idx] = 4; // water
+      } else if (d < shore + 1.3) {
+        tiles[idx] = 5; // sandy beach
       } else {
-        tiles[idx] = rnd() < 0.14 ? 1 : 0;
+        const broad = noise(x, y, 6, 2);
+        const detail = noise(x, y, 2.6, 3);
+        if (broad > 0.68 && detail > 0.45) tiles[idx] = 13;
+        else if (broad < 0.32) tiles[idx] = 1;
+        else if (detail > 0.85) tiles[idx] = 14;
+        else tiles[idx] = 0;
       }
     }
   }
 
-  // Pond on the left side (with sandy shore)
-  for (let y = 10; y <= 15; y++) {
-    for (let x = 3; x <= 8; x++) {
-      const idx = y * width + x;
-      if (x >= 4 && x <= 7 && y >= 11 && y <= 14) {
-        tiles[idx] = 4;
-      } else if (tiles[idx] !== 4) {
-        tiles[idx] = 5;
+  // 2. Ponds with a thin sandy shore.
+  for (const [cx, cy, rx, ry] of [
+    [18, 37, 4, 3],
+    [55, 35, 3, 2],
+  ] as const) {
+    for (let y = cy - ry - 2; y <= cy + ry + 2; y++) {
+      for (let x = cx - rx - 2; x <= cx + rx + 2; x++) {
+        if (x < 1 || y < 1 || x >= width - 1 || y >= height - 1) continue;
+        const dx = (x - cx) / (rx + 0.6);
+        const dy = (y - cy) / (ry + 0.6);
+        const d = dx * dx + dy * dy + (noise(x, y, 2.6, 9) - 0.5) * 0.45;
+        const idx = y * width + x;
+        if (d <= 1.0) tiles[idx] = 4;
+        else if (d <= 1.45 && tiles[idx] !== 4) tiles[idx] = 5;
       }
     }
   }
 
-  // Central plaza (stone/plaza paving)
-  for (let y = 10; y <= 17; y++) {
-    for (let x = 16; x <= 23; x++) {
-      tiles[y * width + x] = (x + y) % 3 === 0 ? 3 : 2;
+  // 3. Central plaza (paving).
+  const PLZ = { x0: 28, x1: 43, y0: 23, y1: 31, cx: 36, cy: 27 };
+  for (let y = PLZ.y0; y <= PLZ.y1; y++) {
+    for (let x = PLZ.x0; x <= PLZ.x1; x++) {
+      tiles[y * width + x] = (x + y) % 2 === 0 ? 2 : 3;
     }
   }
 
@@ -659,38 +735,41 @@ function buildOverworld(
     spot: BUILDING_SPOTS[index % BUILDING_SPOTS.length],
   }));
 
-  const isBuildingTile = (x: number, y: number, exceptIndex = -1): boolean =>
-    placed.some((b, i) => {
-      if (i === exceptIndex) return false;
-      const [bx, by] = b.spot;
-      return x >= bx && x <= bx + 2 && y >= by && y <= by + 2;
-    });
+  const reserved = new Set<string>();
+  const mark = (x: number, y: number) => reserved.add(`${x},${y}`);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const t = tiles[y * width + x];
+      if (t !== 0 && t !== 1 && t !== 13 && t !== 14) mark(x, y);
+    }
+  }
+  for (const b of placed) {
+    const [bx, by] = b.spot;
+    for (let y = by; y <= by + 2; y++) for (let x = bx; x <= bx + 2; x++) mark(x, y);
+  }
 
-  const paintPath = (x: number, y: number) => {
-    if (x < 2 || y < 2 || x >= width - 2 || y >= height - 2) return;
+  const paintPath = (x: number, y: number, force = false) => {
+    if (x < 1 || y < 1 || x >= width - 1 || y >= height - 1) return;
+    if (!force && reserved.has(`${x},${y}`)) return;
     const idx = y * width + x;
-    // never pave over water or the sandy shore
-    if (tiles[idx] === 4 || tiles[idx] === 5) return;
+    const t = tiles[idx];
+    const natural = t === 0 || t === 1 || t === 13 || t === 14;
+    if (!force && !natural && t !== 2 && t !== 3) return;
     tiles[idx] = (x * 3 + y * 5) % 4 === 0 ? 3 : 2;
+    if (!force) mark(x, y);
   };
 
-  placed.forEach((b, i) => {
+  placed.forEach((b) => {
     const [bx, by] = b.spot;
     const ex = bx + 1;
     const ey = by + 2;
-    const cy = 14;
-    // vertical leg from entrance to the central road
-    const yStart = Math.min(ey, cy);
-    const yEnd = Math.max(ey, cy);
-    for (let y = yStart; y <= yEnd; y++) {
-      if (isBuildingTile(ex, y, i) && y !== ey) continue;
-      paintPath(ex, y);
+    const ty = Math.max(PLZ.y0, Math.min(PLZ.y1, ey));
+    const tx = Math.max(PLZ.x0, Math.min(PLZ.x1, ex));
+    for (let y = Math.min(ey, ty); y <= Math.max(ey, ty); y++) {
+      paintPath(ex, y, y === ey);
     }
-    // horizontal leg to the plaza
-    const xStart = Math.min(ex, 20);
-    const xEnd = Math.max(ex, 20);
-    for (let x = xStart; x <= xEnd; x++) {
-      if (!isBuildingTile(x, cy, i)) paintPath(x, cy);
+    for (let x = Math.min(ex, tx); x <= Math.max(ex, tx); x++) {
+      paintPath(x, ty, ex === tx && ty === ey);
     }
   });
 
@@ -710,62 +789,59 @@ function buildOverworld(
     );
   }
 
-  // Plaza objects
+  // Plaza objects (spaced around the larger plaza).
   objects.push(
-    makeObject(1, "noticeboard", "Campus Noticeboard", 20, 13, "open_noticeboard", {
+    makeObject(1, "noticeboard", "Campus Noticeboard", 30, 24, "open_noticeboard", {
       linkedEntryId: root.id,
       subtitle: "Pinned notices and root files",
     }),
   );
   objects.push(
-    makeObject(1, "computer", "Search Terminal", 17, 12, "open_search", {
+    makeObject(1, "computer", "Search Terminal", 42, 24, "open_search", {
       subtitle: "Search every indexed file",
     }),
   );
   objects.push(
-    makeObject(1, "fountain", "Plaza Fountain", 22, 14, "inspect", {
+    makeObject(1, "fountain", "Plaza Fountain", 36, 27, "inspect", {
       subtitle: "The fountain trickles a quiet tune.",
     }),
   );
   objects.push(
-    makeObject(1, "sign", "Campus Signpost", 20, 16, "inspect", {
+    makeObject(1, "sign", "Campus Signpost", 30, 30, "inspect", {
       subtitle: `Welcome to ${root.name}. Every building is one of your folders.`,
     }),
   );
   objects.push(
-    makeObject(1, "npc", "Archivist Wren", 19, 12, "open_assistant", {
+    makeObject(1, "npc", "Archivist Wren", 34, 25, "open_assistant", {
       subtitle: "Keeper of the archive — ask about your files",
     }),
   );
   objects.push(
-    makeObject(1, "lantern", "Plaza Lantern", 16, 10, "inspect", {
+    makeObject(1, "lantern", "Plaza Lantern", 28, 23, "inspect", {
       subtitle: "A warm lantern keeps the plaza glowing.",
     }),
   );
   objects.push(
-    makeObject(1, "lantern", "Plaza Lantern", 23, 17, "inspect", {
+    makeObject(1, "lantern", "Plaza Lantern", 43, 31, "inspect", {
       subtitle: "A warm lantern keeps the plaza glowing.",
     }),
   );
 
-  // Decorations scattered on grass
-  const occupied = new Set<string>();
-  const mark = (x: number, y: number) => occupied.add(`${x},${y}`);
-  for (const b of placed) {
-    const [bx, by] = b.spot;
-    for (let y = by; y <= by + 2; y++) for (let x = bx; x <= bx + 2; x++) mark(x, y);
+  // Sparse decorations scattered on open grass.
+  for (let y = PLZ.y0 - 1; y <= PLZ.y1 + 1; y++) {
+    for (let x = PLZ.x0 - 1; x <= PLZ.x1 + 1; x++) mark(x, y);
   }
-  for (let y = 9; y <= 18; y++) for (let x = 15; x <= 24; x++) mark(x, y);
+  for (const o of objects) mark(o.positionX, o.positionY);
 
   let placedDecor = 0;
   let attempts = 0;
-  while (placedDecor < 18 && attempts < 400) {
+  while (placedDecor < 16 && attempts < 600) {
     attempts++;
-    const x = 3 + Math.floor(rnd() * 34);
-    const y = 3 + Math.floor(rnd() * 22);
+    const x = 2 + Math.floor(rnd() * (width - 4));
+    const y = 2 + Math.floor(rnd() * (height - 4));
     const idx = y * width + x;
-    if (tiles[idx] !== 0 && tiles[idx] !== 1) continue;
-    if (occupied.has(`${x},${y}`)) continue;
+    if (tiles[idx] !== 0 && tiles[idx] !== 1 && tiles[idx] !== 13 && tiles[idx] !== 14) continue;
+    if (reserved.has(`${x},${y}`)) continue;
     mark(x, y);
     const type = DECOR_TYPES[Math.floor(rnd() * DECOR_TYPES.length)];
     const names: Record<string, string> = {
@@ -1180,9 +1256,27 @@ function mockKnowledgeFor(entry: FsEntry): { text: string; kind: KnowledgeKind; 
 
 function knowledgePieceFor(
   entry: FsEntry,
-  saved: { topic: string; text: string; kind: KnowledgeKind; foundAt: number },
+  saved: {
+    topic: string;
+    text: string;
+    kind: KnowledgeKind;
+    foundAt: number;
+    recallCount: number;
+    firstRecalledAt: number | null;
+    lastRecalledAt: number | null;
+  },
 ): KnowledgePiece {
-  return { entryId: entry.id, entry, topic: saved.topic, text: saved.text, kind: saved.kind, foundAt: saved.foundAt };
+  return {
+    entryId: entry.id,
+    entry,
+    topic: saved.topic,
+    text: saved.text,
+    kind: saved.kind,
+    foundAt: saved.foundAt,
+    recallCount: saved.recallCount,
+    firstRecalledAt: saved.firstRecalledAt,
+    lastRecalledAt: saved.lastRecalledAt,
+  };
 }
 
 function buildMockJournal(): KnowledgeJournal {
@@ -1230,8 +1324,15 @@ function buildMockJournal(): KnowledgeJournal {
       a.rank - b.rank || a.title.toLowerCase().localeCompare(b.title.toLowerCase()),
   );
   return {
-    topics: groups.map((g) => ({ title: g.title, total: g.total, found: g.found, pieces: g.pieces })),
+    topics: groups.map((g) => ({
+      title: g.title,
+      total: g.total,
+      found: g.found,
+      recalled: g.pieces.filter((p) => p.recallCount > 0).length,
+      pieces: g.pieces,
+    })),
     totalFound: rows.length,
+    totalRecalled: rows.filter(({ saved }) => saved.recallCount > 0).length,
   };
 }
 
@@ -1756,10 +1857,6 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
     return virtualCollections.map((c) => ({ ...c, entryIds: [...c.entryIds] }));
   },
 
-  async ask_assistant(question: string): Promise<AssistantAnswer> {
-    return buildAssistantAnswer(question);
-  },
-
   async ask_assistant_turn(question: string): Promise<AssistantReply> {
     const q = question.trim();
     if (!q) throw new Error("Please type a question first.");
@@ -1929,7 +2026,15 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
     let isNew = false;
     if (!knowledgePieces.has(entryId)) {
       const { text, kind, topic } = mockKnowledgeFor(entry);
-      knowledgePieces.set(entryId, { topic, text, kind, foundAt: Date.now() });
+      knowledgePieces.set(entryId, {
+        topic,
+        text,
+        kind,
+        foundAt: Date.now(),
+        recallCount: 0,
+        firstRecalledAt: null,
+        lastRecalledAt: null,
+      });
       isNew = true;
     }
     const saved = knowledgePieces.get(entryId)!;
@@ -1949,12 +2054,109 @@ export const mockApi: FileQuestApi & FileQuestApiV2 = {
     return buildMockJournal();
   },
 
+  async record_recall(entryId: number, correct: boolean): Promise<RecallResult> {
+    const entry = entryById.get(entryId);
+    if (!entry) throw new Error("The selected file was not found in the index.");
+    if (entry.entryType !== "file") throw new Error("Only files can be practised.");
+    let saved = knowledgePieces.get(entryId);
+    if (!saved) {
+      const built = mockKnowledgeFor(entry);
+      saved = {
+        ...built,
+        foundAt: Date.now(),
+        recallCount: 0,
+        firstRecalledAt: null,
+        lastRecalledAt: null,
+      };
+      knowledgePieces.set(entryId, saved);
+    }
+    if (correct) {
+      const now = Date.now();
+      saved.recallCount += 1;
+      saved.firstRecalledAt = saved.firstRecalledAt ?? now;
+      saved.lastRecalledAt = now;
+    }
+    return {
+      entryId,
+      correct,
+      recallCount: saved.recallCount,
+      lastRecalledAt: saved.lastRecalledAt ?? Date.now(),
+      totalRecalled: buildMockJournal().totalRecalled,
+    };
+  },
+
   async get_topic_progress(): Promise<TopicProgress[]> {
     return buildMockJournal().topics.map((t) => ({ title: t.title, total: t.total, found: t.found }));
   },
 
   async get_knowledge_display(regionId: number): Promise<KnowledgeDisplay> {
     return buildMockKnowledgeDisplay(regionId);
+  },
+
+  // --- v0.6.0 note capture (browser mock) ---
+  async create_note(title: string, content: string, folderName?: string | null): Promise<string> {
+    const root = entries.find((e) => e.parentId == null);
+    if (!root) throw new Error("Choose and scan a school folder first.");
+    const folder = (folderName ?? "Inbox").replace(/[\\/]/g, "").trim() || "Inbox";
+    let inbox = getChildren(root.id).find(
+      (e) => e.entryType === "folder" && e.name === folder,
+    );
+    let nextId = entries.reduce((max, e) => Math.max(max, e.id), 0) + 1;
+    if (!inbox) {
+      inbox = {
+        id: nextId++,
+        parentId: root.id,
+        name: folder,
+        relativePath: `${root.name}/${folder}`,
+        absolutePath: `C:/${root.name}/${folder}`,
+        extension: null,
+        entryType: "folder",
+        fileSize: null,
+        modifiedAt: Date.now(),
+      };
+      entries.push(inbox);
+      entryById.set(inbox.id, inbox);
+      const rootKids = childrenByParent.get(root.id) ?? [];
+      rootKids.push(inbox);
+      childrenByParent.set(root.id, rootKids);
+    }
+    const siblings = getChildren(inbox.id).filter((e) => e.entryType === "file");
+    const stem =
+      title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) ||
+      "note";
+    let name = `${stem}.md`;
+    let n = 2;
+    while (siblings.some((e) => e.name === name)) {
+      name = `${stem}-${n}.md`;
+      n++;
+    }
+    const cleanTitle = title.trim() || "Untitled note";
+    const body = content.trimStart().startsWith("#")
+      ? content
+      : `# ${cleanTitle}\n\n${content}`;
+    const entry: FsEntry = {
+      id: nextId++,
+      parentId: inbox.id,
+      name,
+      relativePath: `${inbox.relativePath}/${name}`,
+      absolutePath: `C:/${inbox.relativePath}/${name}`,
+      extension: "md",
+      entryType: "file",
+      fileSize: body.length,
+      modifiedAt: Date.now(),
+    };
+    entries.push(entry);
+    entryById.set(entry.id, entry);
+    const kids = childrenByParent.get(inbox.id) ?? [];
+    kids.push(entry);
+    childrenByParent.set(inbox.id, kids);
+    // Rebuild the world so the new note gets a place to explore.
+    if (world) {
+      const rootPath = world.state.rootPath;
+      const rootName = world.state.rootName;
+      world = generateWorld(rootPath, rootName);
+    }
+    return entry.absolutePath;
   },
 };
 

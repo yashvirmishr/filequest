@@ -4,6 +4,13 @@
 //! point, topic or subject taken from the offline document insight. Pieces are
 //! stored once per file in `knowledge_pieces` and grouped into topics from the
 //! existing virtual collections, with the note's subject as the fallback.
+//!
+//! RESEARCH NOTE (docs/research/D01,D06): "found" here means the note was
+//! *opened*, not that it was learned. Retrieval practice beats rereading for
+//! durable memory (Roediger & Karpicke 2006; Dunlosky et al. 2013), so mastery
+//! must be coverage + recall evidence. Do not let downstream thresholds
+//! (districts, village level) treat this count as knowledge; the ladder is
+//! Seen -> Recognised -> Recalled -> Retained -> Used (`D06` §3).
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,7 +20,8 @@ use crate::content;
 use crate::db::{self, Db};
 use crate::models::{
     DocumentInsight, FsEntry, JournalTopic, KnowledgeDisplay, KnowledgeJournal, KnowledgePiece,
-    KnowledgeSlot, MarkFileFoundResult, TopicProgress, VirtualCollection, WorldRegion,
+    KnowledgeSlot, MarkFileFoundResult, RecallResult, TopicProgress, VirtualCollection,
+    WorldRegion,
 };
 
 /// Group key used when a note has no topic, subject or collection.
@@ -137,9 +145,18 @@ pub fn choose_topic(insight: &DocumentInsight, collections: &[VirtualCollection]
 
 const PIECE_SELECT: &str = "SELECT e.id, e.parent_id, e.name, e.relative_path, e.absolute_path,
         e.extension, e.entry_type, e.file_size, e.modified_at,
-        k.topic, k.text, k.kind, k.found_at
+        k.topic, k.text, k.kind, k.found_at,
+        COALESCE(r.recall_count, 0), r.first_recalled_at, r.last_recalled_at
    FROM knowledge_pieces k
-   JOIN filesystem_entries e ON e.id = k.entry_id";
+   JOIN filesystem_entries e ON e.id = k.entry_id
+   LEFT JOIN (
+       SELECT entry_id,
+              SUM(CASE WHEN correct = 1 THEN 1 ELSE 0 END) AS recall_count,
+              MIN(CASE WHEN correct = 1 THEN at END) AS first_recalled_at,
+              MAX(CASE WHEN correct = 1 THEN at END) AS last_recalled_at
+         FROM recall_events
+        GROUP BY entry_id
+   ) r ON r.entry_id = k.entry_id";
 
 fn map_piece(row: &Row<'_>) -> rusqlite::Result<KnowledgePiece> {
     let entry = FsEntry {
@@ -153,6 +170,7 @@ fn map_piece(row: &Row<'_>) -> rusqlite::Result<KnowledgePiece> {
         file_size: row.get(7)?,
         modified_at: row.get(8)?,
     };
+    let recall_count: i64 = row.get(13)?;
     Ok(KnowledgePiece {
         entry_id: entry.id,
         entry,
@@ -160,6 +178,9 @@ fn map_piece(row: &Row<'_>) -> rusqlite::Result<KnowledgePiece> {
         text: row.get(10)?,
         kind: row.get(11)?,
         found_at: row.get(12)?,
+        recall_count: recall_count.max(0) as u32,
+        first_recalled_at: row.get(14)?,
+        last_recalled_at: row.get(15)?,
     })
 }
 
@@ -298,6 +319,9 @@ fn build_journal_conn(conn: &Connection) -> Result<KnowledgeJournal, String> {
     // 3. File each piece under one group. Pieces with a topic that matches no
     //    collection or subject get their own group with total = found.
     let total_found = pieces.len() as u32;
+    // Recall evidence: a note counts as recalled once a correct practice answer
+    // exists for it (research: docs/research/D06).
+    let total_recalled = pieces.iter().filter(|p| p.recall_count > 0).count() as u32;
     for piece in pieces {
         let mut target: Option<usize> = None;
         for (index, group) in groups.iter().enumerate() {
@@ -353,10 +377,12 @@ fn build_journal_conn(conn: &Connection) -> Result<KnowledgeJournal, String> {
         .into_iter()
         .map(|group| {
             let found = group.found();
+            let recalled = group.pieces.iter().filter(|p| p.recall_count > 0).count() as u32;
             JournalTopic {
                 title: group.title,
                 total: group.total,
                 found,
+                recalled,
                 pieces: group.pieces,
             }
         })
@@ -365,6 +391,7 @@ fn build_journal_conn(conn: &Connection) -> Result<KnowledgeJournal, String> {
     Ok(KnowledgeJournal {
         topics,
         total_found,
+        total_recalled,
     })
 }
 
@@ -545,6 +572,63 @@ fn build_knowledge_display_conn(
 
 pub fn mark_file_found(db: &Db, entry_id: i64) -> Result<MarkFileFoundResult, String> {
     db.with_connection_mut(|conn| mark_file_found_conn(conn, entry_id))
+}
+
+/// Distinct notes with at least one correct recall. Districts gate on this,
+/// not on the number of notes merely opened (research: docs/research/D01, D08).
+pub fn count_recalled_pieces_conn(conn: &Connection) -> Result<u32, String> {
+    conn.query_row(
+        "SELECT COUNT(DISTINCT entry_id) FROM recall_events WHERE correct = 1",
+        [],
+        |row| row.get::<_, i64>(0),
+    )
+    .map(|count| count.max(0) as u32)
+    .map_err(|e| format!("Could not count recalled notes: {}", e))
+}
+
+/// Record one practice attempt (quiz answer) for a note. Correct answers are
+/// recall evidence; wrong answers are kept too so attempts are honest, but only
+/// correct answers advance the ladder.
+pub fn record_recall_conn(
+    conn: &Connection,
+    entry_id: i64,
+    correct: bool,
+) -> Result<RecallResult, String> {
+    load_entry_or_err(conn, entry_id)?;
+    // A saved note can be reviewed before anyone opens it. Create its
+    // knowledge piece so the journal and mastery ladder show the recall
+    // evidence (mockApi.record_recall creates the piece the same way).
+    if get_piece_conn(conn, entry_id)?.is_none() {
+        mark_file_found_conn(conn, entry_id)?;
+    }
+    let now = db::unix_ms();
+    conn.execute(
+        "INSERT INTO recall_events (entry_id, correct, at) VALUES (?1, ?2, ?3)",
+        params![entry_id, if correct { 1 } else { 0 }, now],
+    )
+    .map_err(|e| format!("Could not save the recall attempt: {}", e))?;
+
+    let (recall_count, last_recalled_at): (i64, Option<i64>) = conn
+        .query_row(
+            "SELECT SUM(CASE WHEN correct = 1 THEN 1 ELSE 0 END),
+                    MAX(CASE WHEN correct = 1 THEN at END)
+               FROM recall_events WHERE entry_id = ?1",
+            params![entry_id],
+            |row| Ok((row.get::<_, Option<i64>>(0)?.unwrap_or(0), row.get(1)?)),
+        )
+        .map_err(|e| format!("Could not read recall progress: {}", e))?;
+
+    Ok(RecallResult {
+        entry_id,
+        correct,
+        recall_count: recall_count.max(0) as u32,
+        last_recalled_at: last_recalled_at.unwrap_or(now),
+        total_recalled: count_recalled_pieces_conn(conn)?,
+    })
+}
+
+pub fn record_recall(db: &Db, entry_id: i64, correct: bool) -> Result<RecallResult, String> {
+    db.with_connection_mut(|conn| record_recall_conn(conn, entry_id, correct))
 }
 
 pub fn get_knowledge_journal(db: &Db) -> Result<KnowledgeJournal, String> {

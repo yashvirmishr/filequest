@@ -24,6 +24,8 @@ export interface Flashcard {
 
 export interface QuizQuestion {
   id: string;
+  /** The note this question is about (recall evidence is recorded on it). */
+  entryId: number;
   prompt: string;
   options: string[];
   answerIndex: number;
@@ -38,7 +40,16 @@ function clip(text: string, max: number): string {
   return `${(lastSpace > max * 0.6 ? cut.slice(0, lastSpace) : cut).trim()}…`;
 }
 
-/** Pull readable sentences out of extracted document text. */
+/**
+ * Pull readable sentences out of extracted document text.
+ *
+ * RESEARCH NOTE (docs/research/D01,D06): deterministic regex splitting is the
+ * no-AI fallback. It breaks after "e.g." / "Fig." / decimals and cannot judge
+ * whether a sentence makes a good question, so generated practice items are
+ * only candidates: filter ambiguous ones (two plausible answers, pronouns,
+ * "this figure") and prefer content-first cloze items (lesson.ts::buildRawBlanks)
+ * over "which file is this?" items, which test filename recognition, not recall.
+ */
 export function extractSentences(text: string | null | undefined): string[] {
   if (!text) return [];
   const lines = text
@@ -121,6 +132,7 @@ export function buildFlashcards(sources: PracticeSource[]): Flashcard[] {
 }
 
 function arrangeQuestion(
+  entryId: number,
   id: string,
   prompt: string,
   correct: string,
@@ -139,9 +151,17 @@ function arrangeQuestion(
   const answerIndex = seed % (rotated.length + 1);
   const options = [...rotated];
   options.splice(answerIndex, 0, correct);
-  return { id, prompt, options, answerIndex, explanation };
+  return { id, entryId, prompt, options, answerIndex, explanation };
 }
 
+/**
+ * RESEARCH NOTE (docs/research/D06 §3): this quiz currently asks "which file
+ * contains this line?" — a filename-recognition task, not retrieval of the
+ * knowledge. Retrieval practice works when the learner must produce the answer
+ * (Roediger & Karpicke 2006). Also: the seed is source order, so the correct
+ * position is predictable, and a sentence copied across notes can produce two
+ * correct options.
+ */
 export function buildQuiz(sources: PracticeSource[]): QuizQuestion[] {
   if (sources.length < 2) return [];
   const names = sources.map((source) => source.name);
@@ -152,6 +172,7 @@ export function buildQuiz(sources: PracticeSource[]): QuizQuestion[] {
     const sentences = extractSentences(source.previewText);
     if (sentences.length > 0) {
       const question = arrangeQuestion(
+        source.entryId,
         `${source.entryId}:line`,
         `Which file contains this line? “${clip(sentences[0], 140)}”`,
         source.name,
@@ -163,6 +184,7 @@ export function buildQuiz(sources: PracticeSource[]): QuizQuestion[] {
     }
     if (source.topics.length > 0) {
       const question = arrangeQuestion(
+        source.entryId,
         `${source.entryId}:file-topic`,
         `Which file is about “${source.topics[0]}”?`,
         source.name,
@@ -182,6 +204,7 @@ export function buildQuiz(sources: PracticeSource[]): QuizQuestion[] {
       const correct = source.topics[0];
       const wrongTopics = [...topicNames].filter((topic) => !source.topics.includes(topic));
       const question = arrangeQuestion(
+        source.entryId,
         `${source.entryId}:topic`,
         `Which topic fits “${source.name}”?`,
         correct,

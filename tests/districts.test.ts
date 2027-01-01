@@ -28,10 +28,10 @@ describe("district progress", () => {
     expect(p.hint).toBe("Every district is built. The village is complete.");
   });
 
-  it("counts down the pieces still needed, in whole pieces", () => {
+  it("counts down the recalled notes still needed, in whole notes", () => {
     expect(districtProgress(4).piecesToNext).toBe(2);
-    expect(districtProgress(4).hint).toContain("2 more knowledge pieces");
-    expect(districtProgress(5).hint).toContain("1 more knowledge piece");
+    expect(districtProgress(4).hint).toContain("2 more recalled notes");
+    expect(districtProgress(5).hint).toContain("1 more recalled note");
   });
 
   it("coerces odd input instead of throwing", () => {

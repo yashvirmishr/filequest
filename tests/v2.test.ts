@@ -88,7 +88,7 @@ describe("v2 AI status and assistant", () => {
     expect((await mockApi.get_ai_status()).enabled).toBe(false);
   });
 
-  it("ask_assistant with AI disabled does not claim AI and returns sources", async () => {
+  it("the grounded assistant turn works offline and returns sources", async () => {
     await mockApi.set_ai_config({
       enabled: false,
       provider: "none",
@@ -96,11 +96,12 @@ describe("v2 AI status and assistant", () => {
       model: null,
       apiKey: null,
     });
-    const answer = await mockApi.ask_assistant("Find documents about Titration");
-    expect(answer.usedAi).toBe(false);
-    expect(answer.answer.toLowerCase()).toContain("disabled");
-    expect(answer.sources.length).toBeGreaterThan(0);
-    expect(answer.sources.every((s) => typeof s.entryId === "number")).toBe(true);
+    const reply = await mockApi.ask_assistant_turn("Find documents about Titration");
+    expect(reply.usedAi).toBe(false);
+    expect(reply.mode).toBe("offline");
+    expect(reply.answer.length).toBeGreaterThan(0);
+    expect(reply.sources.length).toBeGreaterThan(0);
+    expect(reply.sources.every((s) => typeof s.entryId === "number")).toBe(true);
   });
 });
 

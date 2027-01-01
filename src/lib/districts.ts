@@ -15,7 +15,14 @@ export interface DistrictInfo {
   blurb: string;
 }
 
-/** Same order and thresholds as `world::DISTRICTS`. */
+/**
+ * Same order and thresholds as `world::DISTRICTS`.
+ *
+ * RESEARCH NOTE (docs/research/D01,D08,D09): thresholds count **recalled**
+ * notes (at least one correct practice answer), not opened files — ten empty
+ * files must not unlock the whole campus. The HUD is fed `totalRecalled` from
+ * the journal; keep this mirror and `world.rs::DISTRICTS` + its tests in sync.
+ */
 export const DISTRICTS: readonly DistrictInfo[] = [
   {
     key: "meadow-commons",
@@ -78,12 +85,12 @@ export function districtProgress(knowledgePieces: number): DistrictProgress {
   }
 
   const piecesToNext = Math.max(1, next.threshold - found);
-  const unit = piecesToNext === 1 ? "piece" : "pieces";
+  const unit = piecesToNext === 1 ? "note" : "notes";
   return {
     unlocked,
     total,
     next,
     piecesToNext,
-    hint: `Next district: ${next.name} — ${piecesToNext} more knowledge ${unit}`,
+    hint: `Next district: ${next.name} — ${piecesToNext} more recalled ${unit}`,
   };
 }

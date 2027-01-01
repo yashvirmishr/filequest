@@ -297,7 +297,9 @@ fn ai_noop_flow_and_player_state_roundtrip() {
 
     let entry = db.search("plant_0", 10).unwrap().remove(0);
     assert!(ai::summarize_file(&db, entry.id).is_err());
-    assert!(ai::ask_assistant(&db, "What is photosynthesis?").is_err());
+    // The legacy ungrounded `ask_assistant` command is gone; the Archivist
+    // path (`ask_assistant_turn`) works offline without a provider.
+    assert!(ai::ask_assistant_turn(&db, "What is photosynthesis?").is_ok());
 
     let tested = ai::test_ai_connection(&db).unwrap();
     assert_eq!(tested.connected, Some(false));

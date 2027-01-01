@@ -43,8 +43,10 @@ pub const TILE_WALL_ART: u8 = 20;
 pub const TILE_RUG_CREAM: u8 = 21;
 pub const TILE_PLANK_ALT: u8 = 22;
 
-pub const OVERWORLD_WIDTH: i32 = 40;
-pub const OVERWORLD_HEIGHT: i32 = 28;
+/// The overworld is a wide landmass with an organic coastline, so exploration
+/// is never boxed into a small square.
+pub const OVERWORLD_WIDTH: i32 = 72;
+pub const OVERWORLD_HEIGHT: i32 = 52;
 pub const REGION_WIDTH: i32 = 34;
 pub const REGION_HEIGHT: i32 = 24;
 
@@ -55,7 +57,8 @@ pub const MAX_BOOK_SUBFOLDERS: usize = 3;
 
 /// Bump when the generated map layout should replace worlds built by older
 /// versions (existing region ids and player state stay valid).
-const WORLD_LAYOUT_VERSION: &str = "6";
+/// v7: bigger natural world, no square ocean border, coherent terrain.
+const WORLD_LAYOUT_VERSION: &str = "7";
 
 /// Key under which the current district unlock signature is stored so the
 /// overworld only repaints districts when the unlocked set actually changes.
@@ -73,34 +76,40 @@ struct RetiredBuilding {
     theme: String,
 }
 
-// Plaza bounds (inclusive).
-const PLAZA_MIN_X: i32 = 15;
-const PLAZA_MAX_X: i32 = 24;
-const PLAZA_MIN_Y: i32 = 11;
-const PLAZA_MAX_Y: i32 = 17;
-const PLAZA_CENTER: (i32, i32) = (20, 14);
-const PLAYER_SPAWN: (i32, i32) = (20, 16);
+// Plaza bounds (inclusive) — the centre of the larger overworld.
+const PLAZA_MIN_X: i32 = 28;
+const PLAZA_MAX_X: i32 = 43;
+const PLAZA_MIN_Y: i32 = 23;
+const PLAZA_MAX_Y: i32 = 31;
+const PLAZA_CENTER: (i32, i32) = (36, 27);
+const PLAYER_SPAWN: (i32, i32) = (36, 29);
 
 /// Entrance tile (bottom-centre of the 3x3 footprint) for up to 12 buildings.
+/// Spaced well apart across the whole landmass so the village feels like a
+/// place to explore instead of a packed square.
 const BUILDING_SLOTS: [(i32, i32); MAX_BUILDINGS] = [
-    (10, 8),
-    (16, 7),
-    (24, 7),
-    (30, 8),
-    (6, 13),
-    (6, 19),
-    (34, 13),
-    (34, 19),
-    (10, 22),
-    (17, 23),
-    (24, 23),
-    (31, 22),
+    (12, 15),
+    (24, 14),
+    (36, 13),
+    (48, 14),
+    (60, 15),
+    (9, 28),
+    (9, 40),
+    (58, 28),
+    (58, 40),
+    (18, 45),
+    (36, 46),
+    (52, 45),
 ];
 
-/// The pond (water) is an ellipse around this tile.
-const POND_CENTER: (i32, i32) = (12, 16);
-const POND_RX: i32 = 2;
-const POND_RY: i32 = 2;
+/// The main pond (water) is an organic ellipse around this tile.
+const POND_CENTER: (i32, i32) = (18, 37);
+const POND_RX: i32 = 4;
+const POND_RY: i32 = 3;
+/// A second, smaller pond toward the east side of the landmass.
+const SMALL_POND_CENTER: (i32, i32) = (55, 35);
+const SMALL_POND_RX: i32 = 3;
+const SMALL_POND_RY: i32 = 2;
 
 #[allow(dead_code)]
 const BOOKSHELF_SLOTS: [(i32, i32); MAX_BOOKSHELVES] = [
@@ -137,9 +146,9 @@ impl Biome {
     }
 }
 
-const NORTH_BAND_MAX_Y: i32 = 8;
-const LAKESIDE_MAX_Y: i32 = 23;
-const LAKESIDE_SPLIT_BASE: i32 = 15;
+const NORTH_BAND_MAX_Y: i32 = 15;
+const LAKESIDE_MAX_Y: i32 = 42;
+const LAKESIDE_SPLIT_BASE: i32 = 26;
 
 fn seeded_wobble(seed: u64, tag: &str, row: i32, range: i32) -> i32 {
     if range <= 0 {
@@ -154,13 +163,13 @@ fn seeded_wobble(seed: u64, tag: &str, row: i32, range: i32) -> i32 {
 /// the west/south-west around the pond; everything else is meadow.
 pub fn biome_for_tile(x: i32, y: i32, seed: u64) -> Biome {
     if y <= NORTH_BAND_MAX_Y {
-        let split = 20 + seeded_wobble(seed, "north-split", y, 2);
+        let split = 36 + seeded_wobble(seed, "north-split", y, 2);
         if x < split {
             Biome::AutumnWoods
         } else {
             Biome::Snowfield
         }
-    } else if x >= 28 && y <= 12 {
+    } else if x >= 50 && y <= 22 {
         Biome::Snowfield
     } else if y <= LAKESIDE_MAX_Y {
         let split = LAKESIDE_SPLIT_BASE + seeded_wobble(seed, "lakeside-split", y, 1);
@@ -203,8 +212,8 @@ pub const DISTRICTS: [DistrictDef; 4] = [
         name: "Meadow Commons",
         biome: Biome::Meadow,
         threshold: 1,
-        plot_x: 26,
-        plot_y: 20,
+        plot_x: 46,
+        plot_y: 34,
         plot_w: DISTRICT_PLOT_SIZE,
         plot_h: DISTRICT_PLOT_SIZE,
         blurb: "A sunny commons where the first note blossoms into a gathering place.",
@@ -214,8 +223,8 @@ pub const DISTRICTS: [DistrictDef; 4] = [
         name: "Autumn Grove",
         biome: Biome::AutumnWoods,
         threshold: 3,
-        plot_x: 3,
-        plot_y: 3,
+        plot_x: 6,
+        plot_y: 8,
         plot_w: DISTRICT_PLOT_SIZE,
         plot_h: DISTRICT_PLOT_SIZE,
         blurb: "A russet grove of leaf-strewn paths and warm reading lamps.",
@@ -225,8 +234,8 @@ pub const DISTRICTS: [DistrictDef; 4] = [
         name: "Lakeside Landing",
         biome: Biome::Lakeside,
         threshold: 6,
-        plot_x: 12,
-        plot_y: 20,
+        plot_x: 26,
+        plot_y: 36,
         plot_w: DISTRICT_PLOT_SIZE,
         plot_h: DISTRICT_PLOT_SIZE,
         blurb: "A quiet wooden landing beside the water for slow afternoon study.",
@@ -236,8 +245,8 @@ pub const DISTRICTS: [DistrictDef; 4] = [
         name: "Frostpeak Terrace",
         biome: Biome::Snowfield,
         threshold: 10,
-        plot_x: 32,
-        plot_y: 3,
+        plot_x: 63,
+        plot_y: 7,
         plot_w: DISTRICT_PLOT_SIZE,
         plot_h: DISTRICT_PLOT_SIZE,
         blurb: "A bright stone terrace on the snowy ridge above the campus.",
@@ -577,10 +586,18 @@ fn in_bounds(x: i32, y: i32, w: i32, h: i32) -> bool {
     x >= 0 && y >= 0 && x < w && y < h
 }
 
-/// Ground tiles that natural decorations may sit on (all biomes, excluding
-/// water, roads, plaza and interior surfaces). Path variants are included
-/// because autumn woods use them as leaf-litter ground; actual roads are
-/// protected through the occupancy set.
+/// Ground cover tiles a natural decoration may sit on. Kept to grass-family
+/// tiles so decorations never land on beaches, roads, plaza or water.
+fn is_natural_ground(t: u8) -> bool {
+    matches!(
+        t,
+        TILE_GRASS | TILE_GRASS_ALT | TILE_GRASS_TUFTS | TILE_GRASS_PEBBLES
+    )
+}
+
+/// Ground tiles that natural decorations may sit on (kept for compatibility:
+/// all open ground except water, roads, plaza and interior surfaces).
+#[allow(dead_code)]
 fn is_open_ground(t: u8) -> bool {
     matches!(
         t,
@@ -606,54 +623,90 @@ fn path_tile(rng: &mut Rng) -> u8 {
     }
 }
 
-/// Biome-themed ground tile sourced from the existing terrain frame ids.
-fn biome_ground_tile(biome: Biome, rng: &mut Rng) -> u8 {
-    let roll = rng.below(100);
+/// Raw deterministic hash in the 0..1 range for one lattice point.
+fn hash_unit(seed: u64, tag: &str, x: i32, y: i32) -> f32 {
+    (fnv1a(&format!("{}:{}:{}:{}", tag, seed, x, y)) % 10_000) as f32 / 10_000.0
+}
+
+/// Smooth value noise on a coarse lattice. Adjacent tiles sample nearby
+/// values so its output forms soft, coherent blobs instead of random speckle.
+fn value_noise(seed: u64, tag: &str, x: i32, y: i32, scale: f32) -> f32 {
+    let fx = x as f32 / scale;
+    let fy = y as f32 / scale;
+    let x0 = fx.floor() as i32;
+    let y0 = fy.floor() as i32;
+    let tx = fx - x0 as f32;
+    let ty = fy - y0 as f32;
+    // Smoothstep weights.
+    let sx = tx * tx * (3.0 - 2.0 * tx);
+    let sy = ty * ty * (3.0 - 2.0 * ty);
+    let a = hash_unit(seed, tag, x0, y0);
+    let b = hash_unit(seed, tag, x0 + 1, y0);
+    let c = hash_unit(seed, tag, x0, y0 + 1);
+    let d = hash_unit(seed, tag, x0 + 1, y0 + 1);
+    let top = a + (b - a) * sx;
+    let bottom = c + (d - c) * sx;
+    top + (bottom - top) * sy
+}
+
+/// Distance of a tile to the nearest map edge (0 on the outer ring).
+fn edge_distance(x: i32, y: i32, w: i32, h: i32) -> f32 {
+    x.min(y).min(w - 1 - x).min(h - 1 - y) as f32
+}
+
+/// Wavy coastline threshold: small near the map corners, deeper inside.
+fn coast_threshold(seed: u64, x: i32, y: i32) -> f32 {
+    let wobble = (value_noise(seed, "coast", x, y, 9.0) - 0.5) * 4.0;
+    1.7 + wobble
+}
+
+/// Biome-themed ground tile using coherent noise. Every biome is built from
+/// the grass family only: no road, stone or sand ids ever appear as base
+/// ground, which is what made older worlds look corrupted.
+fn biome_ground_tile(biome: Biome, seed: u64, x: i32, y: i32) -> u8 {
+    let broad = value_noise(seed, "ground-broad", x, y, 6.0);
+    let detail = value_noise(seed, "ground-detail", x, y, 2.6);
     match biome {
         Biome::Meadow => {
-            if roll < 18 {
-                TILE_GRASS_ALT
-            } else if roll < 26 {
+            if broad > 0.68 && detail > 0.45 {
                 TILE_GRASS_TUFTS
-            } else if roll < 32 {
+            } else if broad < 0.32 {
+                TILE_GRASS_ALT
+            } else if detail > 0.84 {
                 TILE_GRASS_PEBBLES
             } else {
                 TILE_GRASS
             }
         }
         Biome::AutumnWoods => {
-            if roll < 34 {
-                TILE_GRASS_ALT
-            } else if roll < 56 {
+            if broad > 0.66 {
                 TILE_GRASS_TUFTS
-            } else if roll < 78 {
-                TILE_PATH_ALT
-            } else if roll < 92 {
-                TILE_PATH_ALT2
+            } else if broad < 0.38 {
+                TILE_GRASS_ALT
+            } else if detail > 0.86 {
+                TILE_GRASS_PEBBLES
             } else {
                 TILE_GRASS
             }
         }
         Biome::Snowfield => {
-            if roll < 62 {
-                TILE_STONE
-            } else if roll < 92 {
-                TILE_SAND
-            } else {
+            if broad > 0.62 {
                 TILE_GRASS_PEBBLES
+            } else if broad < 0.38 {
+                TILE_GRASS_ALT
+            } else {
+                TILE_GRASS
             }
         }
         Biome::Lakeside => {
-            if roll < 22 {
-                TILE_GRASS
-            } else if roll < 46 {
+            if broad < 0.34 {
                 TILE_GRASS_ALT
-            } else if roll < 68 {
+            } else if broad > 0.70 && detail > 0.4 {
                 TILE_GRASS_TUFTS
-            } else if roll < 80 {
+            } else if detail > 0.88 {
                 TILE_GRASS_PEBBLES
             } else {
-                TILE_SAND
+                TILE_GRASS
             }
         }
     }
@@ -691,7 +744,7 @@ fn developed_district_tile(def: &DistrictDef, dx: i32, dy: i32, rng: &mut Rng) -
             }
             Biome::Snowfield => {
                 if rng.chance(35) {
-                    TILE_SAND
+                    TILE_PATH_ALT
                 } else {
                     TILE_STONE
                 }
@@ -707,24 +760,24 @@ fn developed_district_tile(def: &DistrictDef, dx: i32, dy: i32, rng: &mut Rng) -
                 }
             }
             Biome::AutumnWoods => {
-                if rng.chance(40) {
-                    TILE_PATH_ALT2
+                if rng.chance(45) {
+                    TILE_GRASS_TUFTS
                 } else {
-                    TILE_PATH_ALT
+                    TILE_GRASS_ALT
                 }
             }
             Biome::Lakeside => {
-                if rng.chance(40) {
-                    TILE_PLANK
-                } else {
+                if rng.chance(30) {
                     TILE_SAND
+                } else {
+                    TILE_GRASS_ALT
                 }
             }
             Biome::Snowfield => {
-                if rng.chance(35) {
-                    TILE_SAND
+                if rng.chance(45) {
+                    TILE_GRASS_PEBBLES
                 } else {
-                    TILE_STONE
+                    TILE_GRASS_ALT
                 }
             }
         }
@@ -1005,82 +1058,73 @@ fn generate_overworld(
     let h = OVERWORLD_HEIGHT;
     let mut tiles = vec![TILE_GRASS; (w * h) as usize];
     let mut rng = Rng::new(derive_seed(seed, "overworld"));
-    let mut biome_rng = Rng::new(derive_seed(seed, "biome-ground"));
     let mut occupied: HashSet<(i32, i32)> = HashSet::new();
 
-    // 1. Biome bands with deterministic, seeded variation. Outer 2-tile water border.
+    // 1. Organic coastline + coherent biome ground. There is no square water
+    //    border: the land edge follows a wavy seeded coastline.
     for y in 0..h {
         for x in 0..w {
-            let border = x < 2 || y < 2 || x >= w - 2 || y >= h - 2;
-            if border {
+            let d = edge_distance(x, y, w, h);
+            let shore = coast_threshold(seed, x, y);
+            if d < 1.0 || d < shore {
                 tiles[idx(x, y, w)] = TILE_WATER;
+            } else if d < shore + 1.3 {
+                tiles[idx(x, y, w)] = TILE_SAND;
             } else {
                 let biome = biome_for_tile(x, y, seed);
-                tiles[idx(x, y, w)] = biome_ground_tile(biome, &mut biome_rng);
+                tiles[idx(x, y, w)] = biome_ground_tile(biome, seed, x, y);
+            }
+        }
+    }
+    // Outer ring is always water so the player can never reach the canvas edge.
+    for x in 0..w {
+        tiles[idx(x, 0, w)] = TILE_WATER;
+        tiles[idx(x, h - 1, w)] = TILE_WATER;
+    }
+    for y in 0..h {
+        tiles[idx(0, y, w)] = TILE_WATER;
+        tiles[idx(w - 1, y, w)] = TILE_WATER;
+    }
+
+    // Everything that is not plain grass-family ground is reserved so later
+    // dressing never paints over water, beach or roads.
+    for y in 0..h {
+        for x in 0..w {
+            if !is_natural_ground(tiles[idx(x, y, w)]) {
+                occupied.insert((x, y));
             }
         }
     }
 
-    // 2. Ponds with sandy shore (main pond on the left, a small one on the right).
-    let ponds: [((i32, i32), i32, i32); 2] = [(POND_CENTER, POND_RX, POND_RY), ((30, 17), 2, 1)];
+    // 2. Ponds with a thin sandy shore. The whole footprint is reserved.
+    let ponds: [((i32, i32), i32, i32); 2] = [
+        (POND_CENTER, POND_RX, POND_RY),
+        (SMALL_POND_CENTER, SMALL_POND_RX, SMALL_POND_RY),
+    ];
     for ((cx, cy), rx, ry) in ponds {
-        for y in (cy - ry - 1)..=(cy + ry + 1) {
-            for x in (cx - rx - 1)..=(cx + rx + 1) {
-                if !in_bounds(x, y, w, h) || x < 2 || y < 2 || x >= w - 2 || y >= h - 2 {
+        for y in (cy - ry - 2)..=(cy + ry + 2) {
+            for x in (cx - rx - 2)..=(cx + rx + 2) {
+                if !in_bounds(x, y, w, h) {
                     continue;
                 }
-                // Keep decoration off the whole pond/shore footprint.
-                occupied.insert((x, y));
                 let dx = (x - cx) as f32 / (rx as f32 + 0.6);
                 let dy = (y - cy) as f32 / (ry as f32 + 0.6);
-                let d = dx * dx + dy * dy;
+                let wobble = (value_noise(seed, "pond", x, y, 2.6) - 0.5) * 0.45;
+                let d = dx * dx + dy * dy + wobble;
                 if d <= 1.0 {
                     tiles[idx(x, y, w)] = TILE_WATER;
-                } else if d <= 1.8 && tiles[idx(x, y, w)] != TILE_WATER {
-                    tiles[idx(x, y, w)] = TILE_SAND;
+                    occupied.insert((x, y));
+                } else if d <= 1.45 {
+                    if tiles[idx(x, y, w)] != TILE_WATER {
+                        tiles[idx(x, y, w)] = TILE_SAND;
+                    }
+                    occupied.insert((x, y));
                 }
             }
         }
     }
 
-    // 3. Paths: L-shaped roads from every building entrance to the plaza centre.
-    let building_count = regions.len().min(MAX_BUILDINGS);
-    // Derelict shells take the next free building slots, so a retired folder
-    // keeps its place on the map instead of vanishing.
-    let derelict_count = retired
-        .len()
-        .min(MAX_RETIRED_BUILDINGS)
-        .min(MAX_BUILDINGS - building_count);
-    let derelict_slots = &BUILDING_SLOTS[building_count..building_count + derelict_count];
-    let center = PLAZA_CENTER;
-    for &(bx, by) in &BUILDING_SLOTS[..(building_count + derelict_count)] {
-        // Vertical segment from the entrance to the plaza row.
-        let (y0, y1) = if by < center.1 {
-            (by, center.1)
-        } else {
-            (center.1, by)
-        };
-        for y in y0..=y1 {
-            if in_bounds(bx, y, w, h) && y >= 2 && y < h - 2 {
-                tiles[idx(bx, y, w)] = path_tile(&mut rng);
-                occupied.insert((bx, y));
-            }
-        }
-        // Horizontal segment along the plaza row to the centre.
-        let (x0, x1) = if bx < center.0 {
-            (bx, center.0)
-        } else {
-            (center.0, bx)
-        };
-        for x in x0..=x1 {
-            if in_bounds(x, center.1, w, h) && x >= 2 && x < w - 2 {
-                tiles[idx(x, center.1, w)] = path_tile(&mut rng);
-                occupied.insert((x, center.1));
-            }
-        }
-    }
-
-    // 4. Plaza (paths first so the plaza overwrites them cleanly).
+    // 3. Plaza paving (reserved before roads so it stays clean).
     for y in PLAZA_MIN_Y..=PLAZA_MAX_Y {
         for x in PLAZA_MIN_X..=PLAZA_MAX_X {
             if in_bounds(x, y, w, h) {
@@ -1093,29 +1137,14 @@ fn generate_overworld(
             }
         }
     }
-    // Ensure the plaza centre and spawn are walkable.
+    let center = PLAZA_CENTER;
     tiles[idx(center.0, center.1, w)] = TILE_PATH;
     tiles[idx(PLAYER_SPAWN.0, PLAYER_SPAWN.1, w)] = TILE_PATH;
     occupied.insert(center);
     occupied.insert(PLAYER_SPAWN);
 
-    // 5. Building entrances must be path tiles.
-    for &(bx, by) in &BUILDING_SLOTS[..(building_count + derelict_count)] {
-        if in_bounds(bx, by, w, h) {
-            tiles[idx(bx, by, w)] = TILE_PATH;
-            occupied.insert((bx, by));
-        }
-    }
-    for (x, y) in &BUILDING_SLOTS[..(building_count + derelict_count)] {
-        for dx in -1..=1 {
-            for dy in -2..=0 {
-                occupied.insert((x + dx, y + dy));
-            }
-        }
-    }
-
-    // 6. District plots are painted and reserved before any dressing so they
-    // stay deterministic and never collide with buildings or decorations.
+    // 4. District plots are painted and reserved before roads and dressing so
+    //    they stay deterministic and never collide with buildings.
     let mut district_objects: Vec<ObjectSpec> = Vec::new();
     apply_district_plots(
         &mut tiles,
@@ -1136,11 +1165,62 @@ fn generate_overworld(
             }
         }
     }
-    for y in 0..h {
-        for x in 0..w {
-            if !is_open_ground(tiles[idx(x, y, w)]) {
-                occupied.insert((x, y));
+
+    // 5. Building slots: footprints stay free of roads and decorations.
+    let building_count = regions.len().min(MAX_BUILDINGS);
+    // Derelict shells take the next free building slots, so a retired folder
+    // keeps its place on the map instead of vanishing.
+    let derelict_count = retired
+        .len()
+        .min(MAX_RETIRED_BUILDINGS)
+        .min(MAX_BUILDINGS - building_count);
+    let slot_count = building_count + derelict_count;
+    let derelict_slots = &BUILDING_SLOTS[building_count..building_count + derelict_count];
+    for &(bx, by) in &BUILDING_SLOTS[..slot_count] {
+        for dx in -1..=1 {
+            for dy in -2..=0 {
+                occupied.insert((bx + dx, by + dy));
             }
+        }
+    }
+
+    // 6. Roads: an L-shaped road from each entrance to the nearest plaza edge.
+    //    Water, beaches, district plots and other buildings are skipped so a
+    //    road never cuts through anything it should not.
+    for &(bx, by) in &BUILDING_SLOTS[..slot_count] {
+        let cy = by.clamp(PLAZA_MIN_Y, PLAZA_MAX_Y);
+        let cx = bx.clamp(PLAZA_MIN_X, PLAZA_MAX_X);
+        let mut paints: Vec<(i32, i32)> = Vec::new();
+        for y in by.min(cy)..=by.max(cy) {
+            paints.push((bx, y));
+        }
+        for x in bx.min(cx)..=bx.max(cx) {
+            paints.push((x, cy));
+        }
+        for (px, py) in paints {
+            if !in_bounds(px, py, w, h) {
+                continue;
+            }
+            let is_entrance = px == bx && py == by;
+            if !is_entrance && occupied.contains(&(px, py)) {
+                continue;
+            }
+            let current = tiles[idx(px, py, w)];
+            let is_road = matches!(current, TILE_PATH | TILE_PATH_ALT | TILE_PATH_ALT2);
+            if !is_entrance && !is_natural_ground(current) && !is_road {
+                continue;
+            }
+            tiles[idx(px, py, w)] = path_tile(&mut rng);
+            if !is_entrance {
+                occupied.insert((px, py));
+            }
+        }
+    }
+    // Every building entrance is always a path tile.
+    for &(bx, by) in &BUILDING_SLOTS[..slot_count] {
+        if in_bounds(bx, by, w, h) {
+            tiles[idx(bx, by, w)] = TILE_PATH;
+            occupied.insert((bx, by));
         }
     }
 
@@ -1187,8 +1267,8 @@ fn generate_overworld(
         target_region_id: None,
         object_type: "fountain",
         name: "Fountain".to_string(),
-        position_x: 20,
-        position_y: 14,
+        position_x: PLAZA_CENTER.0,
+        position_y: PLAZA_CENTER.1,
         interaction_type: "inspect",
         subtitle: Some("The heart of the plaza".to_string()),
         variant: None,
@@ -1198,8 +1278,8 @@ fn generate_overworld(
         target_region_id: None,
         object_type: "noticeboard",
         name: "Noticeboard".to_string(),
-        position_x: 16,
-        position_y: 11,
+        position_x: PLAZA_MIN_X + 2,
+        position_y: PLAZA_MIN_Y + 1,
         interaction_type: "open_noticeboard",
         subtitle: Some("Recent and root files".to_string()),
         variant: None,
@@ -1209,8 +1289,8 @@ fn generate_overworld(
         target_region_id: None,
         object_type: "computer",
         name: "Search Terminal".to_string(),
-        position_x: 23,
-        position_y: 11,
+        position_x: PLAZA_MAX_X - 1,
+        position_y: PLAZA_MIN_Y + 1,
         interaction_type: "open_search",
         subtitle: Some("Search your library".to_string()),
         variant: None,
@@ -1220,14 +1300,17 @@ fn generate_overworld(
         target_region_id: None,
         object_type: "sign",
         name: format!("{} Central Archive", root_name),
-        position_x: 16,
-        position_y: 16,
+        position_x: PLAZA_MIN_X + 2,
+        position_y: PLAZA_MAX_Y - 1,
         interaction_type: "inspect",
         subtitle: Some("Every folder becomes a region of this world".to_string()),
         variant: None,
     });
     // Benches.
-    for (bx, by) in [(18, 11), (22, 17)] {
+    for (bx, by) in [
+        (PLAZA_MIN_X + 4, PLAZA_MIN_Y + 1),
+        (PLAZA_MAX_X - 3, PLAZA_MAX_Y - 1),
+    ] {
         objects.push(ObjectSpec {
             linked_entry_id: None,
             target_region_id: None,
@@ -1241,7 +1324,12 @@ fn generate_overworld(
         });
     }
     // Lanterns on the plaza corners.
-    for (lx, ly) in [(15, 11), (15, 17), (24, 11), (24, 17)] {
+    for (lx, ly) in [
+        (PLAZA_MIN_X, PLAZA_MIN_Y),
+        (PLAZA_MIN_X, PLAZA_MAX_Y),
+        (PLAZA_MAX_X, PLAZA_MIN_Y),
+        (PLAZA_MAX_X, PLAZA_MAX_Y),
+    ] {
         objects.push(ObjectSpec {
             linked_entry_id: None,
             target_region_id: None,
@@ -1261,18 +1349,20 @@ fn generate_overworld(
         if !in_bounds(x, y, w, h) || occupied.contains(&(x, y)) {
             return false;
         }
-        is_open_ground(tiles[idx(x, y, w)]) && x >= 2 && y >= 2 && x <= w - 3 && y <= h - 3
+        is_natural_ground(tiles[idx(x, y, w)])
     };
 
-    // Biome-themed forest edge just inside the water border. Blocking trees and
-    // rocks only live on this outermost ring, keeping the interior connected.
-    for y in 2..=(h - 3) {
-        for x in 2..=(w - 3) {
-            let on_edge = x == 2 || x == w - 3 || y == 2 || y == h - 3;
-            if !on_edge || !is_free_ground(&occupied, x, y) {
+    // Biome-themed coastal greenery: a sparse forest belt that follows the wavy
+    // coast instead of a square ring. Trees stay sparse so every route around
+    // the island remains open.
+    for y in 0..h {
+        for x in 0..w {
+            let d = edge_distance(x, y, w, h);
+            let belt = coast_threshold(seed, x, y) + 4.2;
+            if d < 1.0 || d > belt || !is_free_ground(&occupied, x, y) {
                 continue;
             }
-            if rng.chance(24) {
+            if rng.chance(14) {
                 occupied.insert((x, y));
                 let biome = biome_for_tile(x, y, seed);
                 let (kind, name, subtitle) = biome_edge_kind(biome, &mut rng);
@@ -1357,13 +1447,14 @@ fn generate_overworld(
         }
     }
 
-    // Scattered biome-themed decorations (non-blocking, deterministic).
+    // Sparse biome-themed decorations (non-blocking, deterministic). On a big
+    // map fewer pieces keep the world calm and easy to read.
     let mut decor_placed = 0usize;
     let mut attempts = 0usize;
-    while decor_placed < 52 && attempts < 1200 {
+    while decor_placed < 26 && attempts < 1800 {
         attempts += 1;
-        let x = rng.range(3, w - 4);
-        let y = rng.range(3, h - 4);
+        let x = rng.range(2, w - 3);
+        let y = rng.range(2, h - 3);
         if !is_free_ground(&occupied, x, y) {
             continue;
         }
@@ -1385,6 +1476,46 @@ fn generate_overworld(
     }
 
     (tiles, objects)
+}
+
+/// True for tile ids the player can stand on (water, walls and void block).
+fn is_walkable_tile(t: u8) -> bool {
+    !matches!(t, TILE_WATER | TILE_WALL | TILE_WALL_WINDOW | TILE_VOID)
+}
+
+/// Anti-corruption guard: repair a generated overworld before it is saved.
+/// Unknown tile ids fall back to grass and the spawn/plaza anchors are forced
+/// walkable, so a corrupt tile can never reach the renderer.
+pub fn sanitize_overworld_tiles(tiles: &mut [u8], w: i32, h: i32) {
+    if w <= 0 || h <= 0 || tiles.len() != (w * h) as usize {
+        return;
+    }
+    for tile in tiles.iter_mut() {
+        if *tile > TILE_PLANK_ALT {
+            *tile = TILE_GRASS;
+        }
+    }
+    for (ax, ay) in [PLAYER_SPAWN, PLAZA_CENTER] {
+        if in_bounds(ax, ay, w, h) {
+            let i = idx(ax, ay, w);
+            if !is_walkable_tile(tiles[i]) {
+                tiles[i] = TILE_PATH;
+            }
+        }
+    }
+}
+
+/// True when an overworld tile buffer passes the basic integrity checks.
+pub fn overworld_tiles_are_valid(tiles: &[u8], w: i32, h: i32) -> bool {
+    if w <= 0 || h <= 0 || tiles.len() != (w * h) as usize {
+        return false;
+    }
+    let all_known = tiles.iter().all(|&t| t <= TILE_PLANK_ALT);
+    let spawn_ok = in_bounds(PLAYER_SPAWN.0, PLAYER_SPAWN.1, w, h)
+        && is_walkable_tile(tiles[idx(PLAYER_SPAWN.0, PLAYER_SPAWN.1, w)]);
+    let plaza_ok = in_bounds(PLAZA_CENTER.0, PLAZA_CENTER.1, w, h)
+        && is_walkable_tile(tiles[idx(PLAZA_CENTER.0, PLAZA_CENTER.1, w)]);
+    all_known && spawn_ok && plaza_ok
 }
 
 // ------------------------------------------------------------------ interiors
@@ -1789,12 +1920,17 @@ fn count_all_files_conn(conn: &Connection) -> Result<usize, String> {
     .map_err(|e| format!("Could not count files: {}", e))
 }
 
-fn count_knowledge_pieces_conn(conn: &Connection) -> Result<u32, String> {
-    conn.query_row("SELECT COUNT(*) FROM knowledge_pieces", [], |row| {
-        row.get::<_, i64>(0)
-    })
+/// District gating counts *recalled* notes (at least one correct practice
+/// answer), not notes merely opened. Research: docs/research/D01, D06, D08 —
+/// ten opened files must not unlock the whole campus.
+fn count_recalled_pieces_conn(conn: &Connection) -> Result<u32, String> {
+    conn.query_row(
+        "SELECT COUNT(DISTINCT entry_id) FROM recall_events WHERE correct = 1",
+        [],
+        |row| row.get::<_, i64>(0),
+    )
     .map(|count| count.max(0) as u32)
-    .map_err(|e| format!("Could not count knowledge pieces: {}", e))
+    .map_err(|e| format!("Could not count recalled notes: {}", e))
 }
 
 fn count_files_under_path_conn(conn: &Connection, relative_path: &str) -> Result<usize, String> {
@@ -2184,10 +2320,11 @@ fn generate_world_internal(
 
     // Overworld map + objects (districts derive from current knowledge count;
     // buildings whose folder vanished come back as derelict shells).
-    let knowledge_pieces = count_knowledge_pieces_conn(conn)?;
+    let knowledge_pieces = count_recalled_pieces_conn(conn)?;
     let retired = retire_vanished_buildings_conn(conn, &used_region_ids)?;
-    let (ow_tiles, ow_objects) =
+    let (mut ow_tiles, ow_objects) =
         generate_overworld(seed_u, root_name, &plans, knowledge_pieces, &retired);
+    sanitize_overworld_tiles(&mut ow_tiles, OVERWORLD_WIDTH, OVERWORLD_HEIGHT);
     db::insert_map_conn(
         conn,
         overworld_region_id,
@@ -2355,15 +2492,16 @@ pub fn build_region_detail(db: &Db, region: &WorldRegion) -> Result<RegionDetail
 
 fn overlay_candidates() -> Vec<(i32, i32)> {
     let mut out = Vec::new();
-    // Around the plaza, close to the fountain and noticeboard.
-    for y in [12, 13, 15, 16, 11, 17] {
-        for x in [18, 19, 17, 20, 16, 21, 15, 22, 23, 24] {
-            out.push((x, y));
+    // Around the plaza, close to the fountain, noticeboard and search terminal.
+    let cy = PLAZA_CENTER.1;
+    for y in [cy - 2, cy - 1, cy + 1, cy + 2, cy - 3, cy + 3] {
+        for dx in [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, -6, 6] {
+            out.push((PLAZA_CENTER.0 + dx, y));
         }
     }
-    // Fallback: scan the plaza and nearby walkable tiles.
-    for y in 10..=18 {
-        for x in 14..=25 {
+    // Fallback: scan the whole plaza and nearby walkable tiles.
+    for y in (PLAZA_MIN_Y - 1)..=(PLAZA_MAX_Y + 1) {
+        for x in (PLAZA_MIN_X - 1)..=(PLAZA_MAX_X + 1) {
             out.push((x, y));
         }
     }
@@ -2652,7 +2790,7 @@ pub fn sync_overlay_db(db: &Db) -> Result<(), String> {
 /// fast no-op, and the result is deterministically derived from the stored
 /// overworld seed.
 pub fn sync_district_plots_conn(conn: &Connection) -> Result<bool, String> {
-    let knowledge_pieces = count_knowledge_pieces_conn(conn)?;
+    let knowledge_pieces = count_recalled_pieces_conn(conn)?;
     let signature = district_signature(knowledge_pieces);
     if db::get_state_conn(conn, DISTRICT_SIGNATURE_KEY)?.as_deref() == Some(signature.as_str()) {
         return Ok(false);
@@ -2951,11 +3089,11 @@ mod tests {
         let seed = 0x5eed_1234_u64;
         // North band: west is autumn woods, east is snowfield.
         assert_eq!(biome_for_tile(5, 4, seed), Biome::AutumnWoods);
-        assert_eq!(biome_for_tile(33, 4, seed), Biome::Snowfield);
+        assert_eq!(biome_for_tile(60, 4, seed), Biome::Snowfield);
         // The lake sits in the west/south-west band.
         assert_eq!(biome_for_tile(10, 20, seed), Biome::Lakeside);
         // The rest is meadow.
-        assert_eq!(biome_for_tile(25, 25, seed), Biome::Meadow);
+        assert_eq!(biome_for_tile(40, 20, seed), Biome::Meadow);
         // Deterministic: repeated calls give the same biome at every tile.
         for y in 0..OVERWORLD_HEIGHT {
             for x in 0..OVERWORLD_WIDTH {
@@ -2966,6 +3104,156 @@ mod tests {
         assert_eq!(Biome::AutumnWoods.key(), "autumn");
         assert_eq!(Biome::Snowfield.key(), "snowfield");
         assert_eq!(Biome::Lakeside.key(), "lakeside");
+    }
+
+    #[test]
+    fn stale_layout_regenerates_to_current_overworld_on_load() {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "filequest_layout_test_{}_{}",
+            std::process::id(),
+            nanos
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Notes")).unwrap();
+        std::fs::write(
+            root.join("Notes").join("Biology.md"),
+            "# Cells\nMitochondria release energy.",
+        )
+        .unwrap();
+        let db_path = root.with_extension("db");
+        let _ = std::fs::remove_file(&db_path);
+        let db = Db::open(&db_path).unwrap();
+        let status =
+            std::sync::Arc::new(std::sync::Mutex::new(crate::models::ScanStatus::default()));
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        crate::scanner::scan_root(&db, &root.to_string_lossy(), &status, &cancel).unwrap();
+        let root_id: i64 = db
+            .with_connection_mut(|conn| {
+                conn.query_row(
+                    "SELECT id FROM filesystem_entries WHERE relative_path = ''",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())
+            })
+            .unwrap();
+        generate_world(&db, &root.to_string_lossy(), "layout_test", root_id).unwrap();
+
+        // Simulate a save made by layout version 6: the old 40x28 square map.
+        db.with_connection_mut(|conn| -> Result<(), String> {
+            let ow_id: i64 = conn
+                .query_row(
+                    "SELECT id FROM world_regions WHERE is_overworld = 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .map_err(|e| e.to_string())?;
+            conn.execute("DELETE FROM world_maps WHERE region_id = ?1", [ow_id])
+                .map_err(|e| e.to_string())?;
+            let old_tiles = vec![TILE_PATH; 40 * 28];
+            db::insert_map_conn(conn, ow_id, 40, 28, &old_tiles, 7)?;
+            db::set_state_conn(conn, "world_layout_version", "6")?;
+            Ok(())
+        })
+        .unwrap();
+
+        let world = load_world_state(&db)
+            .expect("load world")
+            .expect("world exists");
+        let map = &world.overworld.map;
+        assert_eq!((map.width, map.height), (OVERWORLD_WIDTH, OVERWORLD_HEIGHT));
+        assert_eq!(
+            map.tile_data.len(),
+            (OVERWORLD_WIDTH * OVERWORLD_HEIGHT) as usize
+        );
+        assert!(overworld_tiles_are_valid(
+            &map.tile_data,
+            map.width,
+            map.height
+        ));
+        assert_eq!(
+            db.get_state("world_layout_version").unwrap().as_deref(),
+            Some(WORLD_LAYOUT_VERSION)
+        );
+        assert_eq!(WORLD_LAYOUT_VERSION, "7");
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn overworld_is_large_natural_and_free_of_corrupt_ground() {
+        let seed = 0x5eed_1234_u64;
+        let w = OVERWORLD_WIDTH;
+        let h = OVERWORLD_HEIGHT;
+        assert!(w > 50 && h > 40, "the overworld should be a wide place");
+        let (tiles, _objects) = generate_overworld(seed, "Campus", &[], 0, &[]);
+        assert_eq!(tiles.len(), (w * h) as usize);
+        assert!(overworld_tiles_are_valid(&tiles, w, h));
+        assert!(is_walkable_tile(
+            tiles[idx(PLAYER_SPAWN.0, PLAYER_SPAWN.1, w)]
+        ));
+        assert!(is_walkable_tile(
+            tiles[idx(PLAZA_CENTER.0, PLAZA_CENTER.1, w)]
+        ));
+
+        // The coast is wavy, not a square water border: some row-2 tiles are land.
+        let land_on_row_two = (0..w)
+            .filter(|&x| tiles[idx(x, 2, w)] != TILE_WATER)
+            .count();
+        assert!(
+            land_on_row_two > 0,
+            "land must reach past the old square border"
+        );
+        // The outer ring is always water (the player can never reach the canvas edge).
+        for x in 0..w {
+            assert_eq!(tiles[idx(x, 0, w)], TILE_WATER);
+            assert_eq!(tiles[idx(x, h - 1, w)], TILE_WATER);
+        }
+
+        // No road, stone or sand ids ever appear as base ground: only grass-family
+        // tiles, water, the plaza, the ponds' shores or district plots.
+        let natural = |t: u8| {
+            matches!(
+                t,
+                TILE_GRASS | TILE_GRASS_ALT | TILE_GRASS_TUFTS | TILE_GRASS_PEBBLES
+            )
+        };
+        let mut natural_count = 0usize;
+        for &t in &tiles {
+            if natural(t) {
+                natural_count += 1;
+            } else {
+                assert!(
+                    matches!(
+                        t,
+                        TILE_WATER | TILE_SAND | TILE_PATH | TILE_PATH_ALT | TILE_PATH_ALT2
+                    ),
+                    "unexpected ground tile id {}",
+                    t
+                );
+            }
+        }
+        assert!(
+            natural_count > ((w * h) / 2) as usize,
+            "most of the island is open ground"
+        );
+
+        // Sanitizer repairs bad ids and un-walkable anchors.
+        let mut broken = tiles.clone();
+        broken[idx(PLAYER_SPAWN.0, PLAYER_SPAWN.1, w)] = TILE_WATER;
+        broken[0] = 250;
+        sanitize_overworld_tiles(&mut broken, w, h);
+        assert_eq!(broken[0], TILE_GRASS);
+        assert!(overworld_tiles_are_valid(&broken, w, h));
+        assert!(is_walkable_tile(
+            broken[idx(PLAYER_SPAWN.0, PLAYER_SPAWN.1, w)]
+        ));
     }
 
     #[test]
@@ -3134,7 +3422,7 @@ mod tests {
                 0
             );
 
-            // Add one knowledge piece: only Meadow Commons unlocks.
+            // Add one recalled knowledge piece: only Meadow Commons unlocks.
             let insert_piece = |conn: &Connection, n: usize| -> Result<(), String> {
                 let entry_id = db::insert_entry_conn(
                     conn,
@@ -3154,6 +3442,12 @@ mod tests {
                 conn.execute(
                     "INSERT INTO knowledge_pieces (entry_id, topic, text, kind, found_at)
                      VALUES (?1, 'Maths', 'x', 'concept', 1)",
+                    rusqlite::params![entry_id],
+                )
+                .map_err(|e| e.to_string())?;
+                // Districts gate on recall evidence, so mark one correct recall.
+                conn.execute(
+                    "INSERT INTO recall_events (entry_id, correct, at) VALUES (?1, 1, 1)",
                     rusqlite::params![entry_id],
                 )
                 .map_err(|e| e.to_string())?;
@@ -3217,7 +3511,7 @@ mod tests {
                 seed as u64,
                 "Campus",
                 &[],
-                count_knowledge_pieces_conn(conn)?,
+                count_recalled_pieces_conn(conn)?,
                 &[],
             );
             assert_eq!(map.tile_data, expected_tiles);
@@ -3226,5 +3520,108 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         result.expect("district plot sync");
+    }
+
+    /// Every interactive interior object (books, room doors, topic display,
+    /// study desk) must be reachable from the portal — either on, or adjacent
+    /// to, a walkable tile reachable from the entrance (docs/research/D09).
+    #[test]
+    fn interior_books_and_doors_are_reachable_from_the_portal() {
+        let entry = |id: i64, name: &str, rel: &str, kind: &str| FsEntry {
+            id,
+            parent_id: Some(1),
+            name: name.to_string(),
+            relative_path: rel.to_string(),
+            absolute_path: format!("/tmp/{}", rel),
+            extension: if kind == "file" {
+                name.rsplit('.').next().map(|e| e.to_string())
+            } else {
+                None
+            },
+            entry_type: kind.to_string(),
+            file_size: Some(10),
+            modified_at: None,
+        };
+
+        for theme in [
+            "observatory",
+            "laboratory",
+            "archive",
+            "garden",
+            "district",
+            "village",
+        ] {
+            for seed in [1_u64, 7, 42, 999] {
+                let plan = RegionPlan {
+                    entry: entry(1, "Bio", "Bio", "folder"),
+                    region_id: 1,
+                    display_name: "Bio".to_string(),
+                    theme,
+                    description: "Test region".to_string(),
+                    hue: 30,
+                };
+                let books: Vec<FsEntry> = (0..8)
+                    .map(|n| {
+                        entry(
+                            100 + n,
+                            &format!("note{}.md", n),
+                            &format!("Bio/note{}.md", n),
+                            "file",
+                        )
+                    })
+                    .collect();
+                let (tiles, objects) = generate_interior(seed, &plan, &[], &books);
+                let w = REGION_WIDTH;
+                let h = REGION_HEIGHT;
+
+                let portal = objects
+                    .iter()
+                    .find(|o| o.object_type == "portal")
+                    .expect("interior has a portal");
+                let start = (portal.position_x, portal.position_y);
+                assert!(
+                    is_walkable_tile(tiles[idx(start.0, start.1, w)]),
+                    "{theme}/{seed}: portal tile must be walkable"
+                );
+
+                let mut reachable: HashSet<(i32, i32)> = HashSet::new();
+                let mut queue = std::collections::VecDeque::new();
+                reachable.insert(start);
+                queue.push_back(start);
+                while let Some((x, y)) = queue.pop_front() {
+                    for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                        let (nx, ny) = (x + dx, y + dy);
+                        if !in_bounds(nx, ny, w, h) || reachable.contains(&(nx, ny)) {
+                            continue;
+                        }
+                        if !is_walkable_tile(tiles[idx(nx, ny, w)]) {
+                            continue;
+                        }
+                        reachable.insert((nx, ny));
+                        queue.push_back((nx, ny));
+                    }
+                }
+
+                let usable = |x: i32, y: i32| {
+                    (-1..=1).any(|dy| (-1..=1).any(|dx| reachable.contains(&(x + dx, y + dy))))
+                };
+
+                for obj in objects.iter().filter(|o| {
+                    matches!(
+                        o.object_type,
+                        "book" | "door" | "knowledge_display" | "study_desk"
+                    )
+                }) {
+                    assert!(
+                        usable(obj.position_x, obj.position_y),
+                        "{theme}/{seed}: {} '{}' at ({},{}) is unreachable",
+                        obj.object_type,
+                        obj.name,
+                        obj.position_x,
+                        obj.position_y
+                    );
+                }
+            }
+        }
     }
 }

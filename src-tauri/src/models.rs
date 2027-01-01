@@ -174,6 +174,11 @@ pub struct ContentHit {
     pub snippet: String,
     pub score: f64,
     pub source: String,
+    /// Indexed chunk this hit came from, when it came from FTS/embeddings.
+    /// Used only to fuse lexical and semantic hits on the same key in RRF
+    /// (research: docs/research/D07) — not part of the frontend contract.
+    #[serde(skip)]
+    pub chunk_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -408,6 +413,11 @@ pub struct KnowledgePiece {
     /// "key_point" | "topic" | "subject" | "opened"
     pub kind: String,
     pub found_at: i64,
+    /// Correct practice answers recorded for this note (recall evidence).
+    pub recall_count: u32,
+    /// First and last correct recall, for the retention (spaced) rung.
+    pub first_recalled_at: Option<i64>,
+    pub last_recalled_at: Option<i64>,
 }
 
 /// One topic section in the Knowledge Journal.
@@ -417,6 +427,8 @@ pub struct JournalTopic {
     pub title: String,
     pub total: u32,
     pub found: u32,
+    /// Pieces in this topic that have at least one correct recall.
+    pub recalled: u32,
     pub pieces: Vec<KnowledgePiece>,
 }
 
@@ -426,6 +438,8 @@ pub struct JournalTopic {
 pub struct KnowledgeJournal {
     pub topics: Vec<JournalTopic>,
     pub total_found: u32,
+    /// Distinct notes with at least one correct recall (what districts count).
+    pub total_recalled: u32,
 }
 
 /// Found / total counts for one topic (used by future topic displays).
@@ -446,6 +460,17 @@ pub struct MarkFileFoundResult {
     pub topic: String,
     pub topic_found: u32,
     pub topic_total: u32,
+}
+
+/// Reply from `record_recall`: one practice attempt's effect on a note.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecallResult {
+    pub entry_id: i64,
+    pub correct: bool,
+    pub recall_count: u32,
+    pub last_recalled_at: i64,
+    pub total_recalled: u32,
 }
 
 /// One topic slot on a building's in-world knowledge display.

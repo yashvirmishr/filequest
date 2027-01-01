@@ -116,6 +116,7 @@ export type InteractionType =
   | "open_collection"
   | "open_study_desk"
   | "open_journal"
+  | "open_tutor"
   | "inspect"
   | "decor";
 
@@ -384,6 +385,14 @@ export interface KnowledgePiece {
   kind: KnowledgeKind;
   /** Unix epoch milliseconds. */
   foundAt: number;
+  /**
+   * Recall evidence — correct practice answers on this note.
+   * `foundAt` alone is only "seen"; these fields power the mastery ladder
+   * Seen -> Recognised -> Recalled -> Retained (docs/research/D06).
+   */
+  recallCount: number;
+  firstRecalledAt: number | null;
+  lastRecalledAt: number | null;
 }
 
 /** One topic section in the Knowledge Journal. */
@@ -393,6 +402,8 @@ export interface JournalTopic {
   total: number;
   /** How many of them have given up their piece. */
   found: number;
+  /** Pieces in this topic answered correctly at least once. */
+  recalled: number;
   pieces: KnowledgePiece[];
 }
 
@@ -400,6 +411,8 @@ export interface JournalTopic {
 export interface KnowledgeJournal {
   topics: JournalTopic[];
   totalFound: number;
+  /** Distinct notes with at least one correct recall (what districts count). */
+  totalRecalled: number;
 }
 
 /** Found / total counts for one topic (used by future topic displays). */
@@ -407,6 +420,15 @@ export interface TopicProgress {
   title: string;
   total: number;
   found: number;
+}
+
+/** Reply from `record_recall`: one practice attempt's effect on a note. */
+export interface RecallResult {
+  entryId: number;
+  correct: boolean;
+  recallCount: number;
+  lastRecalledAt: number;
+  totalRecalled: number;
 }
 
 /** Reply from `mark_file_found`. */
@@ -454,7 +476,6 @@ export interface FileQuestApiV2 {
   get_virtual_collections(): Promise<VirtualCollection[]>;
   /** Groups of files whose indexed text is identical. */
   find_duplicates(): Promise<DuplicateGroup[]>;
-  ask_assistant(question: string): Promise<AssistantAnswer>;
   get_player_state(): Promise<PlayerState>;
   save_player_state(state: PlayerState): Promise<void>;
   /* v0.2.0 completion additions */
@@ -473,9 +494,14 @@ export interface FileQuestApiV2 {
   /** Record the first open of a note; returns its knowledge piece and topic progress. */
   mark_file_found(entryId: number): Promise<MarkFileFoundResult>;
   get_knowledge_journal(): Promise<KnowledgeJournal>;
+  /** Record one practice attempt; correct answers are recall evidence. */
+  record_recall(entryId: number, correct: boolean): Promise<RecallResult>;
   get_topic_progress(): Promise<TopicProgress[]>;
   /** Topic slots for one building's in-world knowledge display. */
   get_knowledge_display(regionId: number): Promise<KnowledgeDisplay>;
+  /* v0.6.0 note capture */
+  /** Save a markdown note into the Inbox folder and return the written path. */
+  create_note(title: string, content: string, folderName?: string | null): Promise<string>;
 }
 
 export type ScreenId =

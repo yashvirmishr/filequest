@@ -15,12 +15,12 @@ import {
 
 export interface ClerkSuggestion {
   id: string;
-  kind: "quest" | "continue" | "collection" | "recent" | "unread";
+  kind: "review" | "quest" | "continue" | "collection" | "recent" | "unread";
   title: string;
   reason: string;
   entry: FsEntry | null;
   collectionId: number | null;
-  action: "add_study" | "preview" | "search";
+  action: "add_study" | "preview" | "search" | "review";
   alreadyStudied: boolean;
   priority: number;
 }
@@ -33,6 +33,8 @@ export interface ClerkInput {
   catalog: readonly FsEntry[];
   questmaster?: QuestmasterState | null;
   daily?: DailyQuestState | null;
+  /** Review cards due now (from src/lib/review.ts). */
+  dueReviews?: number;
   limit?: number;
 }
 
@@ -109,6 +111,22 @@ export function buildClerkSuggestions(input: ClerkInput): ClerkSuggestion[] {
   const out: ClerkSuggestion[] = [];
   const seenEntries = new Set<number>();
 
+  // 0. Due spaced-review cards (research: docs/research/D06 §3.6).
+  const dueReviews = Math.max(0, Math.floor(input.dueReviews ?? 0));
+  if (dueReviews > 0) {
+    out.push({
+      id: "review:due",
+      kind: "review",
+      title: `Review ${dueReviews} due card${dueReviews === 1 ? "" : "s"}`,
+      reason: "Spaced review keeps them fresh. Clear your due cards before they pile up.",
+      entry: null,
+      collectionId: null,
+      action: "review",
+      alreadyStudied: false,
+      priority: 105,
+    });
+  }
+
   // 1. Active study quest from the Questmaster.
   if (input.questmaster && input.daily) {
     for (const quest of input.questmaster.active) {
@@ -116,7 +134,7 @@ export function buildClerkSuggestions(input: ClerkInput): ClerkSuggestion[] {
       const inStudy = doing ?? todo;
       const entry = inStudy ? inStudy.entry : firstUnstudied();
       if (!entry) continue;
-      const progress = Math.min(questProgress(quest.kind, input.daily), quest.target);
+      const progress = Math.min(questProgress(quest, input.daily), quest.target);
       const already = studyById.has(entry.id);
       addSuggestion(out, seenEntries, {
         id: `quest:${quest.id}:${entry.id}`,
