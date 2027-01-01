@@ -26,6 +26,11 @@ export function PauseMenu({
   onOpenNoticeboard,
   onReplayTutorial,
   onOpenShop,
+  onOpenProfile,
+  onOpenNote,
+  onOpenReview,
+  onOpenData,
+  reviewDue,
   studyOpen,
   journalFound,
   questsDone,
@@ -44,6 +49,11 @@ export function PauseMenu({
   onOpenNoticeboard: () => void;
   onReplayTutorial: () => void;
   onOpenShop: () => void;
+  onOpenProfile: () => void;
+  onOpenNote: () => void;
+  onOpenReview: () => void;
+  onOpenData: () => void;
+  reviewDue: number;
   studyOpen: number;
   journalFound: number;
   questsDone: number;
@@ -94,7 +104,11 @@ export function PauseMenu({
       onClose={onResume}
       footer={
         <div className="text-[18px] text-ink/75">
-          FileQuest only reads folder and file names. Your files are never changed.
+          {/* RESEARCH NOTE (docs/research/D16): honest copy — FileQuest extracts
+              note text (read-only) and sends excerpts + names/paths only when AI
+              is on. Details live in Your data. */}
+          FileQuest reads your notes&apos; text and never changes your files. With AI on,
+          excerpts and file paths go only to your chosen provider. See Your data.
         </div>
       }
     >
@@ -131,8 +145,20 @@ export function PauseMenu({
             <button type="button" className="px-btn px-btn-sm" onClick={onOpenShop}>
               Shop
             </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenProfile}>
+              Learner profile
+            </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenNote}>
+              Add a note
+            </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenReview}>
+              Review cards{reviewDue > 0 ? ` · ${reviewDue} due` : ""}
+            </button>
             <button type="button" className="px-btn px-btn-sm" onClick={onReplayTutorial}>
               Replay tutorial
+            </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenData}>
+              Your data
             </button>
           </div>
         </div>

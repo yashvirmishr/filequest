@@ -291,9 +291,13 @@ export function AiSettingsPanel({
               </button>
             </div>
             <p className="mt-2 text-[19px] leading-tight text-ink/80">
-              When enabled, document excerpts and your questions are sent only to the
-              provider you choose below. The local provider keeps everything on this
-              computer. No AI features run until you turn this on.
+              When enabled, your question, the note excerpts used to answer it, and the
+              note&apos;s file name and folder path are sent only to the provider you choose
+              below. The local provider keeps everything on this computer. No AI features
+              run until you turn this on.
+            </p>
+            <p className="mt-1 text-[18px] leading-tight text-ink/70">
+              Under 18? Ask a parent or teacher before turning on a cloud provider.
             </p>
             {status?.message && (
               <div className="pixel-inset-dark mt-3 px-3 py-2 text-[18px] leading-tight text-parchment/90">
@@ -592,8 +596,9 @@ export function AiSettingsPanel({
                 <div className="text-[19px] leading-tight text-ink/80">
                   Delete summaries, topics, embeddings, assistant history and virtual
                   collections. This also resets AI settings and removes the saved API
-                  key. Your files are never changed; re-index contents to rebuild
-                  summaries and topics.
+                  key. Extracted note text and knowledge pieces stay until you re-index.
+                  Your files are never changed. See Your data in the pause menu to export
+                  or delete everything.
                 </div>
                 <button
                   type="button"
