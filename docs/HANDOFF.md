@@ -17,19 +17,18 @@ Turn FileQuest (Tauri 2 + Rust + React 19 + TS + Vite 7 + Phaser 3.90 + Tailwind
 - `076dc6d` Setup wizard (`SetupScreen.tsx`): 1 tools -> 2 AI setup -> 3 Build your village (folder + Inbox name stored in `filequest.inbox.v1`); `ArchivistTutorial.tsx` first-run dialogue, replay from pause menu (`filequest.tutorial.v1`).
 - `0ac16d4` Shop: `src/lib/shop.ts`, `ShopPanel.tsx` — outfits + decor bought with Questmaster credits, equip per kind, village level every 5 knowledge pieces.
 - `e608c99` Village decor: `src/lib/villageDecor.ts` injects equipped lanterns/flowerbeds/fountain into overworld detail (non-mutating; skipped by interactions).
+- `cf1dcbf` Vast world: seeded biomes (meadow / autumn woods / lakeside / snowfield) + 4 knowledge-gated district plots (thresholds 1/3/6/10) that start locked and develop in place; `WORLD_LAYOUT_VERSION="6"`.
+- `29c5880` Janitor Juniper + Clerk Quill NPCs (`src/lib/{janitor,clerk,villageCharacters,catalog}.ts`, `{Janitor,Clerk}Dialogue.tsx`) and Questmaster periodic check-ins (`checkInCandidates`/`isCheckInDue`/`selectCheckIn`, no AI provider needed). New knowledge pulls a fresh world state so unlocked districts repaint in place.
 
 ## Verification
-`npx tsc --noEmit` OK; `npm test` 12 files / 108 tests; `npm run test:e2e` OK; `cargo test` 25 tests OK.
+`npx tsc --noEmit` OK; `npm test` 15 files / 124 tests; `npm run test:e2e` OK (35s); `cargo test` all suites OK (backend 15, v2 4, v4 6 …).
 
 ## Remaining backlog (by branch)
 
 | Branch | Item | Notes |
 |---|---|---|
 | `main` | Promote v0.5.0 release | Only when the dev milestone is complete: merge `dev` → `main`, bump version off `-dev`, build installers, tag. No feature work on `main`. |
-| `dev` | Vast world: biomes + districts unlocking with knowledge | `src-tauri/src/world.rs`; currently only an interior *theme* called `district`, not world districts. |
 | `dev` | Closed/broken-down building when a folder is removed | Rescan already deletes vanished entries; keep the building as a derelict sprite instead. |
-| `dev` | Janitor & Clerk characters | Reuse Questmaster dialogue box styles (`.qm-*`). |
-| `dev` | Questmaster periodic check-ins | Remembers quest/progress state; needs a suggestion/check-in pass without an AI provider. |
 | `dev` | Nested folders → rooms/doors in interiors | Lighter slice is acceptable per scope §4. |
 | `dev` | Final verification + polish pass | tsc, vitest, e2e, cargo test, clippy, fmt; screenshots/docs. |
 | `experimental` | Google Drive / Google Classroom linking | Explicitly out of scope for v0.5.0; separate spike. |
