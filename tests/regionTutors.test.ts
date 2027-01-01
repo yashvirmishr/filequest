@@ -116,4 +116,16 @@ describe("region tutors", () => {
     );
     expect(names.size).toBe(6);
   });
+
+  it("gives every building theme a resident tutor on a walkable tile", () => {
+    for (const theme of ["observatory", "laboratory", "archive", "garden", "district", "village"]) {
+      const next = withRegionTutor(interior(theme, [display(1, 17, 7)]));
+      const tutors = next.objects.filter(isTutorObject);
+      expect(tutors, theme).toHaveLength(1);
+      expect(tutors[0].name).toBe(tutorForTheme(theme).name);
+      expect(tutors[0].interactionType).toBe("open_tutor");
+      const tile = next.map.tileData[tutors[0].positionY * next.map.width + tutors[0].positionX];
+      expect(isWalkableTileId(tile), theme).toBe(true);
+    }
+  });
 });
