@@ -11,7 +11,7 @@ filequest_SytaxHacks2026/
 ├─ package.json / vite.config.ts / tsconfig.json   lead-owned
 ├─ src/
 │  ├─ contracts/              LEAD-OWNED (types.ts, game.ts) — single source of truth
-│  ├─ lib/                    UI agent (api.ts, mockApi.ts, format.ts, worldTheme.ts)
+│  ├─ lib/                    UI agent (api.ts, format.ts, worldTheme.ts)
 │  ├─ components/             UI agent
 │  ├─ game/                   GAME agent
 │  ├─ App.tsx, main.tsx, styles.css   UI agent
@@ -351,12 +351,10 @@ moss, `#3f6c8e` deep water), pixel fonts (`@fontsource/press-start-2p` for headi
 panels are chunky framed overlays with 2–4px borders and hard drop shadows (no soft blur).
 Screens: `welcome → select → scanning → generating → world`.
 
-- `src/lib/api.ts`: `invoke` wrappers using `@tauri-apps/api/core`, **plus** a browser mock
-  (`src/lib/mockApi.ts`) that is used automatically when `window.__TAURI_INTERNALS__` is absent
-  (so `npm run dev:vite` is visually testable in a normal browser with a fake "School" tree).
-  The mock must return data with the exact shapes above.
-- Directory picker: `@tauri-apps/plugin-dialog` `open({ directory: true })`; in mock mode return
-  a fake path `"C:/School"`.
+- `src/lib/api.ts`: `invoke` wrappers using `@tauri-apps/api/core`. FileQuest is a
+  **desktop app only**: there is no browser mock or fallback. A plain browser tab shows the
+  "Desktop app required" card (`src/main.tsx`) and never boots the UI.
+- Directory picker: `@tauri-apps/plugin-dialog` `open({ directory: true })`.
 - Search palette (Tab), map overlay (M), pause (Esc), region browser panel (non-game access to
   folders/files, always available), file preview with metadata + Open / Reveal buttons.
 

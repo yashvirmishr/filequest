@@ -87,11 +87,9 @@ Production build:
 npm run tauri build    # installers in src-tauri/target/release/bundle/{msi,nsis}/
 ```
 
-Browser-only UI preview (mock data, no Tauri):
-
-```bash
-npm run dev:vite       # http://127.0.0.1:1420
-```
+FileQuest is a **desktop app only** — it reads your real folders through the Rust
+backend. Opening the Vite dev URL in a plain browser tab shows a "Desktop app
+required" card; there is no browser fallback or fake data.
 
 ### Scripts
 
@@ -100,8 +98,8 @@ npm run dev:vite       # http://127.0.0.1:1420
 | `npm run tauri dev` | Run the desktop app |
 | `npm run tauri build` | Build Windows installers (MSI + NSIS) |
 | `npm run build:vite` | Typecheck + production web build |
-| `npm test` | Vitest unit / contract tests |
-| `npm run test:rust` | Rust backend tests |
+| `npm test` | Vitest unit tests (pure TS logic) |
+| `npm run test:rust` | Rust backend tests (real database, real files) |
 | `node tools/fetch_assets.mjs` | Re-download the CC0 Kenney asset packs |
 | `node tools/process_assets.mjs` | Regenerate runtime sprite sheets, manifest and icons |
 
@@ -129,14 +127,15 @@ src/                    React shell, contracts, Phaser game, UI components
   contracts/            Shared TS contracts (source of truth for IPC)
   game/                 Phaser scenes, tiles, React↔Phaser bridge
   components/           Screens, HUD, panels (preview, search, assistant, AI settings …)
-  lib/                  api.ts (Tauri invoke + mock), format, theme, storage
+  lib/                  api.ts (Tauri invoke), format, theme, storage
 src-tauri/              Rust backend: commands, SQLite migrations, scanner, worldgen,
                         content extraction/FTS5, AI provider layer
 public/assets/          Runtime sprite sheets + manifest (CC0 Kenney + composed)
 assets_raw/kenney/      Raw CC0 packs (git-ignored; re-fetch with the script above)
 tools/                  Asset pipeline scripts
 tests/                  Vitest suites
-docs/                   ARCHITECTURE.md, wiki/ (GitHub wiki source), blueprints, reports, ART_CREDITS.md
+docs/                   ARCHITECTURE.md, wiki/ (GitHub wiki source), research briefs,
+                        blueprints, reports, ART_CREDITS.md, E2E.md
 ```
 
 ## Documentation
