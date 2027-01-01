@@ -6,6 +6,8 @@ pub mod commands;
 pub mod content;
 pub mod db;
 pub mod extract;
+/// Google Drive + Classroom linking — experimental spike.
+pub mod google;
 pub mod knowledge;
 pub mod models;
 pub mod scanner;
@@ -190,6 +192,13 @@ pub fn run() {
             commands::get_topic_progress,
             commands::get_knowledge_display,
             commands::create_note,
+            google::google_link_status,
+            google::google_connect,
+            google::google_disconnect,
+            google::google_classroom_courses,
+            google::google_course_materials,
+            google::google_drive_files,
+            google::google_import_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FileQuest");

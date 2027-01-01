@@ -18,6 +18,7 @@ export function PauseMenu({
   onClear,
   onRescan,
   onOpenAi,
+  onOpenGoogle,
   onOpenSearch,
   onOpenMap,
   onOpenFiles,
@@ -41,6 +42,7 @@ export function PauseMenu({
   onClear: () => Promise<void>;
   onRescan: () => Promise<ScanSummary>;
   onOpenAi: () => void;
+  onOpenGoogle: () => void;
   onOpenSearch: () => void;
   onOpenMap: () => void;
   onOpenFiles: () => void;
@@ -159,6 +161,9 @@ export function PauseMenu({
             </button>
             <button type="button" className="px-btn px-btn-sm" onClick={onOpenData}>
               Your data
+            </button>
+            <button type="button" className="px-btn px-btn-sm" onClick={onOpenGoogle}>
+              Google (experiment)
             </button>
           </div>
         </div>
