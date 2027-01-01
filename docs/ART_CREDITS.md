@@ -4,6 +4,12 @@ All raw art used by FileQuest comes from free **Kenney** asset packs released un
 **Creative Commons Zero (CC0 1.0)** licence. CC0 places the work in the public domain, so
 attribution is not required, but we gladly credit Kenney here.
 
+> **World Gen 2.0 policy note (planned):** the sheets described below are unchanged and remain
+> Kenney CC0 + programmatic originals. `docs/WORLD_GEN_2.0_PLAN.md` §3.2.1 extends this policy
+> to extra CC0 packs, CC-BY-4.0 packs (only with in-app attribution) and disclosed AI-assisted
+> originals. That extension takes effect only in the PR that adds the first non-Kenney asset;
+> no such asset ships before this file's credits tables and the in-app credits overlay exist.
+
 ## Source packs (kept unmodified in `assets_raw/kenney/`)
 
 | Pack | Folder | Licence | Source / credit |
@@ -15,7 +21,7 @@ attribution is not required, but we gladly credit Kenney here.
 
 The licence text shipped with each pack is included unchanged in its raw folder
 (`License.txt`). No other third-party art, fonts, or icon assets are used in the generated
-game sheets.
+game sheets today (see the World Gen 2.0 policy note above for the planned extension).
 
 ## How the game art was produced
 

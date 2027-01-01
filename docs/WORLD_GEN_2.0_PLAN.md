@@ -1,7 +1,9 @@
 # FileQuest World Generation 2.0 — Stage 0 Plan
 
-**Status:** Stage 0 (audit + architecture + asset strategy + agent plan). No code or asset
-changes are in this PR. Baseline: `dev` at `1419061`.
+**Status:** Stage 0 (audit + architecture + asset strategy + agent plan). Docs-only PR:
+no code, test, CI or asset changes. Baseline: `dev` at `b65513f`. (The desktop-only runtime
+changes - mock removal, desktop e2e - live on `feat/desktop-only-runtime` and land through their
+own PR, not this one.)
 **Brief:** large Pokémon-style RPG overworld, mixed artwork (AI-generated + free packs),
 hybrid generation (procedural geography + modular landmarks), cozy look, 16x16 grid,
 Phaser 3.90 + Tauri 2 kept, no regeneration that loses user data.
@@ -131,6 +133,14 @@ validate (Rust): size, tile range, spawn walkable, BFS spawn→every entrance/po
 - No SQLite schema migration. No change to `user_version` (2).
 - Learning data lives in `knowledge_pieces`, `recall_events`, `study_items`, `virtual_collections` — untouched by worldgen; add a test asserting row counts survive regeneration.
 - Player save: on load, if saved tile is blocked, clamp to nearest walkable tile from spawn (small pure helper + test).
+- **Building spatial memory:** existing buildings keep their approximate places. The v8
+  `BUILDING_SLOTS` table is kept as `BUILDING_SLOTS_V8`; each v9 campus anchor must stay within
+  **4 tiles** (Chebyshev) of the v8 slot that building occupied, in the same slot order, and
+  `region_id` / entry matching is unchanged. A test pins `|v9_anchor - v8_slot| <= 4` for every
+  reused region and asserts every v8 slot still maps to a walkable entrance. If an anchor is
+  blocked (pond, district plot, plaza edge), the campus plan re-routes around it instead of moving
+  the building further; the only fallback is a one-time Archivist notice explaining the new
+  campus. New buildings in empty slots are unconstrained.
 - District keys/names/thresholds/coords are frozen (tests pin them).
 
 ---
@@ -173,8 +183,43 @@ no text baked into sprites, nearest-neighbour only, no flat pre-rendered maps.
    is generated on a 16px-multiple canvas, down-scaled/palette-quantised through a scripted step
    (no anti-aliasing, alpha thresholded, palette snapped to project palette), then placed into a
    sheet by `process_assets.mjs`. Recorded as `source: "ai:<tool> <YYYY-MM-DD> <prompt-id>"`,
-   `licence: "CC0-1.0" (original work generated for FileQuest)`. No third-party characters,
-   logos or living-artist styles; human review before commit.
+   `licence: "Original-CC0"` (see 3.2.1). No third-party characters, logos or living-artist
+   styles; human review before commit. Rejected pieces fall back to composed CC0 tiles.
+
+#### 3.2.1 Art provenance policy change (lands before M2)
+
+This plan **changes the documented art policy** from "CC0 Kenney packs only" to
+"CC0/Original first, CC-BY only with in-app attribution". That change is deliberate (the brief
+asks for mixed AI + free-pack artwork) and is tracked explicitly so it cannot contradict the
+current docs:
+
+| Doc today | Says today | Amendment (same PR as the first non-Kenney asset, M2) |
+|---|---|---|
+| `docs/ART_CREDITS.md` | All raw art is Kenney CC0; no other third-party art used. | Add "Other free packs" table (pack, URL, licence, licence-file hash, retrieval date) and "Generated originals (AI-assisted)" table (asset id, frames, tool, date, prompt id, reviewer). Kenney section unchanged. |
+| `docs/ARCHITECTURE.md` §6 | `licence` is always `"CC0-1.0"`; source is always a Kenney pack. | Document the extended manifest fields (`tileset`, `biomes`, `animation`) and the licence enum below; require `attribution` for CC-BY. |
+| `docs/V0.2.0_BLUEPRINT.md` §2.6 "Do not modify" | Lists "CC0 asset provenance + manifest licence fields". | Narrow the invariant to "**truthful** provenance: every shipped frame traces to a raw pack licence file or a recorded original, and manifest licence/source always match the credits". Amend the line in the same PR - never leave a contradicting invariant. |
+
+Rules once amended:
+
+- **Sheet-level truth:** every manifest entry states one `licence`. If a sheet mixes sources,
+  split the sheet, or record per-frame provenance in `source` with the strictest licence in the
+  `licence` field. A CC-BY frame is never hidden behind `CC0-1.0`.
+- **AI disclosure:** AI-assisted characters are disclosed in `docs/ART_CREDITS.md` under
+  "Generated originals (AI-assisted)" and in `manifest.json` via `source: "ai:<tool> <date>
+  <prompt-id>"` and `licence: "Original-CC0"` (project-original output released CC0-1.0; no
+  third-party pack). The credits text names which sheets contain AI-assisted originals - no
+  silent inclusion.
+- **CC-BY attribution is shown in-app:** a CC-BY-4.0 asset may not ship until the app displays
+  its attribution. No credits UI exists today, so M2 adds a small read-only "Art credits" overlay
+  (pause menu -> Credits) rendered from the manifest + `ART_CREDITS.md` via a generated bundled
+  module (offline, no network): pack, author, licence, licence URL and "changes were made".
+  `CC-BY-4.0` entries without an `attribution` field fail the validator.
+- **Fallback:** any AI or third-party piece that fails human review (off-style, unreadable at
+  16px, licence unclear) is replaced by palette-composed tiles from existing CC0 sources. If the
+  review, licence check or credits overlay is not ready, M2 ships CC0/Original only and drops
+  the CC-BY/AI entries - the world still completes.
+- **No policy by surprise:** until the M2 PR updates all three docs above, nothing beyond the
+  current Kenney CC0 + programmatic originals is added to `public/assets/`.
 
 ### 3.3 Manifest schema (extended, backward compatible)
 
@@ -238,7 +283,7 @@ File-conflict rule: only one agent edits a given file at a time, in the order **
 |---|---|---|
 | **M0** (this PR) | `docs/WORLD_GEN_2.0_PLAN.md` | Doc reviewed; no code touched. |
 | **M1** Architecture | Split `world.rs` into modules; `WorldPlan` types + no-op plan consuming current output; validator + determinism hash tests; migration/learning-data tests. Version stays `"8"`. | `cargo test` green, generated bytes identical to baseline for pinned seeds. |
-| **M2** Asset pipeline v2 | Manifest schema + validator in `npm test`; `fetch_assets` verified packs; AI palette-quantise step; autumn + lakeside + snowfield ground/transition frames (appended IDs 23+); `props_<biome>` sheets; `ART_CREDITS` regeneration. | Validator green; `npm test`, `tsc`; sheets reviewed on a contact sheet. |
+| **M2** Asset pipeline v2 | Policy-doc amendments (§3.2.1) + in-app "Art credits" overlay; manifest schema + validator in `npm test`; `fetch_assets` verified packs; AI palette-quantise step with composed-tile fallback; autumn + lakeside + snowfield ground/transition frames (appended IDs 23+); `props_<biome>` sheets; `ART_CREDITS` regeneration. | Validator green; `npm test`, `tsc`; sheets reviewed on a contact sheet; credits overlay lists every pack and AI-assisted sheet; CC-BY present only with in-app attribution. |
 | **M3** Central campus + Meadow Commons (P0 hero) | `WorldLayoutVersion "9"`; campus plan (plaza, gates, paths, landmark slots, biome belt), Meadow Commons dressing, transition tiles wired in geography, reachability validator enforced. | Reachability + determinism tests; before/after screenshots (desktop e2e or window capture); existing e2e green. |
 | **M4** Interaction validation | e2e coverage: enter building, open note, district unlock, knowledge display, search, save/reload position, rescan preserves world. Fix bugs found. | `npm run test:e2e` green incl. new checks; `cargo test`. |
 | **M5** Autumn Woods + Lakeside (P1) | Zone reshaping with wavy borders, biome props, district dressing, lakeside dock landmark. | Tests + screenshots per biome. |
@@ -253,11 +298,12 @@ P0 = M1–M4. If time runs out after M3, the campus + Meadow Commons is the ship
 | Risk | Likelihood | Mitigation |
 |---|---|---|
 | Layout bump moves a player's building / loses progression | Med | Reuse existing `regenerate_world_preserving_regions_into` (keeps region IDs, linked entries, retired shells); clamp saved position to walkable; test row counts of learning tables across regen. |
+| Layout bump breaks spatial memory (familiar buildings jump) | Med | v9 anchors stay within 4 tiles of the v8 `BUILDING_SLOTS` position in the same slot order (§2.4); test pins the distance; one-time Archivist notice if any move is unavoidable. |
 | Determinism drift across platforms/compilers | Med | Integer-only hash noise for new code; pinned byte hashes per seed; avoid float trig; avoid `HashMap` output order. |
 | Reachability regression (blocked building, sealed biome) | Med | Rust validator runs in generation + tests; BFS from spawn to every building entrance, portal, district plot edge; fallback template on failure. |
 | Tile ID / frame mismatch between Rust, TS and `terrain.png` | Med | Append-only registry + manifest validator + test that `terrain.png` frame count ≥ max tile ID + 1. |
-| Asset licence contamination | Low | CC0 preferred; CC-BY only with attribution; validator licence enum; raw licence files kept; `ART_CREDITS` diff check. |
-| AI art looks off-style / pixel mush | Med | Quantise pipeline, palette lock, 16px grid, review contact sheet before merge; fall back to composition. |
+| Asset licence contamination / broken CC0 promise | Low | Policy docs amended in the same PR as the first non-Kenney asset (§3.2.1); CC0/Original preferred; CC-BY only with in-app credits overlay + `ART_CREDITS`; validator licence enum + required `attribution`; raw licence files kept; `ART_CREDITS` diff check. |
+| AI art looks off-style / pixel mush | Med | Quantise pipeline, palette lock, 16px grid, review contact sheet before merge; rejected pieces replaced by composed CC0 tiles; AI sheets disclosed in credits. |
 | `world.rs` merge conflicts with other agents | Med | Pure-move split early (M1); module ownership table; no parallel edits to same file. |
 | Desktop e2e slow/flaky on CI | Med | Keep e2e additions small; worldgen determinism/reachability mostly in `cargo test`; screenshots optional artifact, not a gate unless stable. |
 | Scope overrun before deadline | High | Strict P0 order; one excellent campus + Meadow Commons; P1 only after M4 is green. |
