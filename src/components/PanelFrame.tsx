@@ -50,7 +50,8 @@ export function PanelFrame({
 /** Module-level LIFO stack so Escape closes only the topmost modal layer. */
 const escapeStack: symbol[] = [];
 
-function useEscapeLayer(onEscape?: () => void) {
+/** Exported so nested dialogs (e.g. FileReader) join the same Escape stack. */
+export function useEscapeLayer(onEscape?: () => void) {
   const idRef = useRef<symbol | null>(null);
   if (idRef.current == null) idRef.current = Symbol("modal-layer");
   const handlerRef = useRef(onEscape);
@@ -84,6 +85,7 @@ export function ModalShell({
   onEscape,
   showBackdrop = true,
   label,
+  widthClass = "max-w-[780px]",
 }: {
   children: ReactNode;
   align?: "center" | "right";
@@ -91,6 +93,8 @@ export function ModalShell({
   onEscape?: () => void;
   showBackdrop?: boolean;
   label?: string;
+  /** Tailwind max-width class for the dialog card (ignored when align="right"). */
+  widthClass?: string;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useEscapeLayer(onEscape ?? onBackdrop);
@@ -101,7 +105,32 @@ export function ModalShell({
     if (dialog && !dialog.contains(document.activeElement)) {
       dialog.focus({ preventScroll: true });
     }
+    // Focus trap: Tab/Shift+Tab stays inside the dialog (WCAG 2.4.3).
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab" || !dialog) return;
+      const focusables = Array.from(
+        dialog.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+      if (focusables.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement as HTMLElement | null;
+      if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && (active === first || active === dialog)) {
+        event.preventDefault();
+        last.focus();
+      }
+    };
+    dialog?.addEventListener("keydown", onKeyDown);
     return () => {
+      dialog?.removeEventListener("keydown", onKeyDown);
       if (previous && typeof previous.focus === "function" && document.contains(previous)) {
         previous.focus({ preventScroll: true });
       }
@@ -129,7 +158,7 @@ export function ModalShell({
         tabIndex={-1}
         className={`fade-up relative z-10 w-full outline-none ${
           showBackdrop ? "" : "pointer-events-auto"
-        } ${align === "right" ? "max-w-[460px]" : "max-w-[780px]"}`}
+        } ${align === "right" ? "max-w-[460px]" : widthClass}`}
       >
         {children}
       </div>

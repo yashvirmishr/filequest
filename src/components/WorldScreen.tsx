@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { GameController, GameEvent, ZoneRef } from "../contracts/game";
 import type { FsEntry, RegionDetail, ScanSummary, VirtualCollection, WorldObject, WorldState } from "../contracts/types";
 import { api } from "../lib/api";
@@ -16,15 +16,33 @@ import { KnowledgeJournalPanel } from "./KnowledgeJournalPanel";
 import { MapOverlay } from "./MapOverlay";
 import { NoticeboardPanel } from "./NoticeboardPanel";
 import { ModalShell } from "./PanelFrame";
+import { NoteCapturePanel } from "./NoteCapturePanel";
 import { PauseMenu } from "./PauseMenu";
+import { ProfilePanel } from "./ProfilePanel";
+import { YourDataPanel } from "./YourDataPanel";
+import { ReviewPanel } from "./ReviewPanel";
+import { countDue } from "../lib/review";
 import { ArchivistTutorial, tutorialSeen } from "./ArchivistTutorial";
 import { ClerkDialogue } from "./ClerkDialogue";
 import { JanitorDialogue } from "./JanitorDialogue";
 import { QuestMasterDialogue } from "./QuestMasterDialogue";
 import { ShopPanel } from "./ShopPanel";
 import { withVillageDecor } from "../lib/villageDecor";
+import { withRegionTutor } from "../lib/regionTutors";
+import { TutorDialogue } from "./inworld/TutorDialogue";
+import { TutorStudyScreen } from "./inworld/TutorStudyScreen";
 import { characterKindForObject, withVillageCharacters } from "../lib/villageCharacters";
 import { districtProgress } from "../lib/districts";
+import { learnFromNote } from "../lib/learnerProfile";
+import { TRIAL_STEPS, loadTrial, markTrialStep, trialProgress, type TrialState, type TrialStepId } from "../lib/trial";
+import {
+  formatRemaining,
+  isNpcWorking,
+  loadTasks,
+  taskDef,
+  viewTasks,
+  type NpcTask,
+} from "../lib/npcTasks";
 import { SearchPalette } from "./SearchPalette";
 import { ThemeBadge } from "./ThemeBadge";
 import { type Notify } from "./Toasts";
@@ -40,18 +58,29 @@ function prepareOverworld(detail: RegionDetail): RegionDetail {
   return withVillageCharacters(withVillageDecor(detail));
 }
 
+/** Region interiors gain their resident tutor NPC (client-side, non-mutating). */
+function prepareDetail(detail: RegionDetail): RegionDetail {
+  return withRegionTutor(detail);
+}
+
 type Overlay =
   | { kind: "search"; child: ChildOverlay | null }
   | { kind: "map" }
   | { kind: "pause" }
+  | { kind: "data" }
   | { kind: "ai" }
   | { kind: "assistant" }
   | { kind: "questmaster" }
   | { kind: "janitor" }
   | { kind: "clerk" }
   | { kind: "shop" }
+  | { kind: "profile" }
+  | { kind: "note" }
+  | { kind: "review"; deckId?: string }
   | { kind: "collection"; collectionId: number | null }
   | { kind: "study_desk" }
+  | { kind: "tutor"; regionId: number }
+  | { kind: "tutor_study"; regionId: number }
   | { kind: "file"; entryId: number }
   | { kind: "folder"; parentId: number | null; folderName: string }
   | { kind: "noticeboard" }
@@ -90,7 +119,13 @@ export function WorldScreen({
   const [collections, setCollections] = useState<VirtualCollection[]>([]);
   const [travelling, setTravelling] = useState(false);
   const [studyOpen, setStudyOpen] = useState(0);
+  // Village NPC jobs: they walk off to work and report back when done.
+  const [npcTasks, setNpcTasks] = useState<NpcTask[]>(() => loadTasks());
+  const [clock, setClock] = useState(() => Date.now());
   const [foundCount, setFoundCount] = useState(0);
+  // Districts gate on recalled notes (docs/research/D06), not on opened files.
+  const [recalledCount, setRecalledCount] = useState(0);
+  const [trial, setTrial] = useState<TrialState>(() => loadTrial());
   const { quests, completed: questsDone } = useDailyQuests();
   const [tutorialOpen, setTutorialOpen] = useState(() => !tutorialSeen());
   const [titleCard, setTitleCard] = useState<{
@@ -114,6 +149,29 @@ export function WorldScreen({
     const timer = window.setTimeout(() => setTitleCard(null), 2000);
     return () => window.clearTimeout(timer);
   }, [detail.region]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const npcTaskViews = useMemo(
+    () => viewTasks(npcTasks, clock),
+    [npcTasks, clock],
+  );
+
+  // Tell the scene which NPCs are out working (walk + sweeping dust).
+  useEffect(() => {
+    controllerRef.current?.setNpcActivity({
+      janitor: isNpcWorking(npcTasks, "janitor", clock),
+      clerk: isNpcWorking(npcTasks, "clerk", clock),
+    });
+  }, [npcTasks, clock]);
+
+  const syncNpcTasks = useCallback(() => {
+    setNpcTasks(loadTasks());
+    setClock(Date.now());
+  }, []);
 
   const refreshStudy = useCallback(() => {
     api
@@ -169,11 +227,61 @@ export function WorldScreen({
     loadKnowledgeDisplay();
   }, [detail.region, loadKnowledgeDisplay]);
 
+  /** Tick one step of the first-run trial and celebrate the finish once. */
+  const tickTrial = useCallback(
+    (step: TrialStepId) => {
+      const result = markTrialStep(step);
+      if (!result.changed) return;
+      setTrial(result.state);
+      if (result.completed) {
+        notify("success", "Trial of the First Note complete! The village will remember your first day.");
+      } else {
+        const progress = trialProgress(result.state);
+        const label = TRIAL_STEPS.find((s) => s.id === step)?.label ?? step;
+        if (progress.next) {
+          notify("info", `Trial: ${label} done. Next: ${progress.next.label}.`);
+        }
+      }
+    },
+    [notify],
+  );
+
+  useEffect(() => {
+    const refresh = () => setTrial(loadTrial());
+    window.addEventListener("filequest:trial", refresh);
+    return () => window.removeEventListener("filequest:trial", refresh);
+  }, []);
+
+  // Entering a building and talking to a villager are trial steps too.
+  useEffect(() => {
+    if (zone.kind === "region") tickTrial("region");
+  }, [zone, tickTrial]);
+
+  useEffect(() => {
+    if (
+      overlay &&
+      (overlay.kind === "janitor" ||
+        overlay.kind === "clerk" ||
+        overlay.kind === "questmaster" ||
+        overlay.kind === "assistant")
+    ) {
+      tickTrial("villager");
+    }
+  }, [overlay, tickTrial]);
+
   const refreshKnowledge = useCallback(() => {
     api
       .get_knowledge_journal()
       .then((journal) => {
         setFoundCount(journal.totalFound);
+        setRecalledCount(journal.totalRecalled);
+        // The local learner engine learns subjects from the topics that appear.
+        if (journal.topics.length > 0) {
+          learnFromNote({
+            name: world.rootName,
+            text: journal.topics.map((t) => t.title).join(" "),
+          });
+        }
         // A new piece can light up a slot on the current building's display.
         loadKnowledgeDisplay();
         // ...and can unlock an overworld district, so pull the fresh world map.
@@ -193,8 +301,20 @@ export function WorldScreen({
       });
   }, [loadKnowledgeDisplay, onWorldChange]);
 
+  const handleKnowledgeFound = useCallback(() => {
+    refreshKnowledge();
+    tickTrial("note");
+  }, [refreshKnowledge, tickTrial]);
+
   useEffect(() => {
     refreshKnowledge();
+  }, [refreshKnowledge]);
+
+  // A correct practice answer (recall evidence) can unlock a district plot.
+  useEffect(() => {
+    const onRecall = () => refreshKnowledge();
+    window.addEventListener("filequest:recall", onRecall);
+    return () => window.removeEventListener("filequest:recall", onRecall);
   }, [refreshKnowledge]);
 
   /** Open the Knowledge Journal at one building's topics (from its display). */
@@ -301,7 +421,7 @@ export function WorldScreen({
           setActiveObject(null);
           setOverlay(null);
         }
-        const next = withVillageDecor(await api.get_region(regionId));
+        const next = prepareDetail(await api.get_region(regionId));
         const target: ZoneRef = { kind: "region", regionId };
         discoveredRef.current.add(regionId);
         detailRef.current = next;
@@ -472,6 +592,9 @@ export function WorldScreen({
           case "open_study_desk":
             setOverlay({ kind: "study_desk" });
             break;
+          case "open_tutor":
+            setOverlay({ kind: "tutor", regionId: obj.regionId });
+            break;
           case "open_journal":
             openJournalForBuilding(obj.regionId);
             break;
@@ -512,7 +635,7 @@ export function WorldScreen({
           api
             .get_region(ev.zone.regionId)
             .then((raw) => {
-              const next = withVillageDecor(raw);
+              const next = prepareDetail(raw);
               detailRef.current = next;
               setDetail(next);
             })
@@ -600,7 +723,7 @@ export function WorldScreen({
       .get_region(current.regionId)
       .then((raw) => {
         if (!alive) return;
-        const next = withVillageDecor(raw);
+        const next = prepareDetail(raw);
         detailRef.current = next;
         controllerRef.current?.loadDetail(next);
         setDetail(next);
@@ -693,7 +816,8 @@ export function WorldScreen({
     : detail.region.description;
 
   // What the next knowledge-gated district needs, shown only on the overworld.
-  const district = districtProgress(foundCount);
+  const district = districtProgress(recalledCount);
+  const trialStep = trialProgress(trial);
 
   const promptPrimary = () => {
     if (!activeObject) return null;
@@ -811,6 +935,16 @@ export function WorldScreen({
             Open study desk
           </button>
         );
+      case "open_tutor":
+        return (
+          <button
+            type="button"
+            className="px-btn px-btn-sm px-btn-primary"
+            onClick={() => setOverlay({ kind: "tutor", regionId: activeObject.regionId })}
+          >
+            Study with {activeObject.name}
+          </button>
+        );
       case "open_journal":
         return (
           <button
@@ -885,7 +1019,7 @@ export function WorldScreen({
             className="pixel-frame px-6 py-3 text-center"
             style={{ borderColor: `hsl(${titleCard.hue} 45% 40%)` }}
           >
-            <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/60">
+            <div className="font-pixel text-[8px] uppercase tracking-wider text-ink/75">
               {titleCard.overworld ? "Back on campus" : "Now entering"}
             </div>
             <div className="mt-1.5 font-pixel text-[14px] uppercase leading-relaxed text-ink">
@@ -920,6 +1054,25 @@ export function WorldScreen({
               <span className="min-w-0 truncate">{district.hint}</span>
             </div>
           )}
+          {detail.region.isOverworld && !trial.done && trialStep.next && (
+            <div
+              className="trial-hint mt-2 border-t border-parchment/15 pt-2 text-[18px] leading-tight text-parchment/85"
+              data-testid="trial-hint"
+              title={trialStep.next.hint}
+            >
+              <div className="flex items-center gap-2">
+                <span className="trial-pip shrink-0 font-pixel text-[8px] uppercase tracking-wider text-amber" aria-hidden="true">
+                  TRIAL {trialStep.doneCount}/{trialStep.total}
+                </span>
+                <span className="min-w-0 truncate">
+                  Next: {trialStep.next.label}
+                </span>
+              </div>
+              <div className="mt-0.5 text-[17px] leading-tight text-parchment/65">
+                {trialStep.next.hint}
+              </div>
+            </div>
+          )}
         </div>
         {travelling && (
           <div className="hud-chip blink-slow w-fit px-2.5 py-1 font-pixel text-[8px] uppercase text-amber">
@@ -929,7 +1082,7 @@ export function WorldScreen({
       </div>
 
       {/* Top-right HUD: single menu button (everything else lives inside it) */}
-      <div className="absolute right-3 top-3 z-10 flex items-center justify-end gap-2">
+      <div className="absolute right-3 top-3 z-10 flex flex-col items-end gap-2">
         <button
           type="button"
           className="world-hud-btn"
@@ -938,6 +1091,26 @@ export function WorldScreen({
         >
           Menu <span className="keycap">Esc</span>
         </button>
+        {npcTaskViews.length > 0 && (
+          <div className="flex flex-col items-end gap-1" data-testid="npc-tasks">
+            {npcTaskViews.map((task) => {
+              const def = taskDef(task.id);
+              if (!def) return null;
+              const working = task.status === "working";
+              return (
+                <div
+                  key={task.id}
+                  className="hud-chip px-2.5 py-1 font-pixel text-[8px] uppercase text-amber"
+                  title={working ? "Working on it..." : "Report ready — talk to them"}
+                >
+                  {working ? "⚒ " : "✓ "}
+                  {def.title}
+                  {working ? ` · ${formatRemaining(task.remainingMs)}` : " · report ready"}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Bottom-center contextual interaction prompt */}
@@ -1044,7 +1217,7 @@ export function WorldScreen({
             isFavourite={favourites.some((f) => f.id === searchChildFile.entryId)}
             onToggleFavourite={toggleFavourite}
             onStudyChanged={refreshStudy}
-            onKnowledgeFound={refreshKnowledge}
+            onKnowledgeFound={handleKnowledgeFound}
             onOpenEntry={(entryId) =>
               setOverlay({ kind: "search", child: { kind: "file", entryId } })
             }
@@ -1075,7 +1248,7 @@ export function WorldScreen({
             recents={recent}
             favourites={favourites}
             onToggleFavourite={toggleFavourite}
-            onKnowledgeFound={refreshKnowledge}
+            onKnowledgeFound={handleKnowledgeFound}
           />
         </ModalShell>
       )}
@@ -1095,7 +1268,7 @@ export function WorldScreen({
             isFavourite={favourites.some((f) => f.id === overlay.entryId)}
             onToggleFavourite={toggleFavourite}
             onStudyChanged={refreshStudy}
-            onKnowledgeFound={refreshKnowledge}
+            onKnowledgeFound={handleKnowledgeFound}
             onOpenEntry={(entryId) => setOverlay({ kind: "file", entryId })}
             onBrowseFolder={(entry) =>
               setOverlay({ kind: "folder", parentId: entry.id, folderName: entry.name })
@@ -1117,7 +1290,7 @@ export function WorldScreen({
             recents={recent}
             favourites={favourites}
             onToggleFavourite={toggleFavourite}
-            onKnowledgeFound={refreshKnowledge}
+            onKnowledgeFound={handleKnowledgeFound}
           />
         </ModalShell>
       )}
@@ -1181,6 +1354,11 @@ export function WorldScreen({
             onOpenNoticeboard={() => setOverlay({ kind: "noticeboard" })}
             onReplayTutorial={() => setTutorialOpen(true)}
             onOpenShop={() => setOverlay({ kind: "shop" })}
+            onOpenProfile={() => setOverlay({ kind: "profile" })}
+            onOpenNote={() => setOverlay({ kind: "note" })}
+            onOpenReview={() => setOverlay({ kind: "review" })}
+            onOpenData={() => setOverlay({ kind: "data" })}
+            reviewDue={countDue()}
             studyOpen={studyOpen}
             journalFound={foundCount}
             questsDone={questsDone}
@@ -1196,12 +1374,49 @@ export function WorldScreen({
         </ModalShell>
       )}
 
+      {overlay?.kind === "profile" && (
+        <ModalShell label="Learner Profile" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <ProfilePanel onClose={closeOverlay} />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "data" && (
+        <ModalShell label="Your data" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <YourDataPanel onClose={closeOverlay} />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "note" && (
+        <ModalShell label="Add a note" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <NoteCapturePanel
+            onClose={closeOverlay}
+            notify={notify}
+            onSaved={async () => {
+              const ws = await api.get_world_state().catch(() => null);
+              if (ws) onWorldChange?.(ws);
+            }}
+            onStartReview={(deckId) => setOverlay({ kind: "review", deckId })}
+          />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "review" && (
+        <ModalShell label="Review cards" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <ReviewPanel
+            onClose={closeOverlay}
+            notify={notify}
+            initialDeckId={overlay.deckId ?? null}
+          />
+        </ModalShell>
+      )}
+
       {tutorialOpen && <ArchivistTutorial onFinish={() => setTutorialOpen(false)} />}
 
       {overlay?.kind === "questmaster" && (
         <QuestMasterDialogue
           onClose={closeOverlay}
           onOpenAssistant={() => setOverlay({ kind: "assistant" })}
+          onOpenReview={() => setOverlay({ kind: "review" })}
         />
       )}
 
@@ -1211,6 +1426,7 @@ export function WorldScreen({
           onClose={closeOverlay}
           notify={notify}
           onPreviewEntry={(entryId) => setOverlay({ kind: "file", entryId })}
+          onTasksChanged={syncNpcTasks}
         />
       )}
 
@@ -1222,6 +1438,8 @@ export function WorldScreen({
           onPreviewEntry={(entryId) => setOverlay({ kind: "file", entryId })}
           onOpenSearch={() => setOverlay({ kind: "search", child: null })}
           onStudyChanged={refreshStudy}
+          onOpenReview={() => setOverlay({ kind: "review" })}
+          onTasksChanged={syncNpcTasks}
         />
       )}
 
@@ -1252,7 +1470,38 @@ export function WorldScreen({
             onClose={closeOverlay}
             notify={notify}
             onOpened={pushRecent}
-            onKnowledgeFound={refreshKnowledge}
+            onKnowledgeFound={handleKnowledgeFound}
+          />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "tutor" && (
+        <ModalShell label="Tutor" onBackdrop={closeOverlay} onEscape={closeOverlay}>
+          <TutorDialogue
+            region={detail.region}
+            files={detail.files}
+            onClose={closeOverlay}
+            onPreviewEntry={(entryId) => setOverlay({ kind: "file", entryId })}
+            onOpenStudyScreen={() =>
+              setOverlay({ kind: "tutor_study", regionId: overlay.regionId })
+            }
+          />
+        </ModalShell>
+      )}
+
+      {overlay?.kind === "tutor_study" && (
+        <ModalShell
+          label="Study screen"
+          onBackdrop={closeOverlay}
+          onEscape={closeOverlay}
+          widthClass="max-w-[1200px]"
+        >
+          <TutorStudyScreen
+            region={detail.region}
+            files={detail.files}
+            onClose={closeOverlay}
+            onPreviewEntry={(entryId) => setOverlay({ kind: "file", entryId })}
+            onOpenReview={(deckId) => setOverlay({ kind: "review", deckId })}
           />
         </ModalShell>
       )}

@@ -42,7 +42,8 @@ import {
 } from "../tiles";
 
 const PLAYER_SPEED = 150;
-const CAMERA_ZOOM = 2.5;
+/** Zoomed out a little so the bigger world feels open to explore. */
+const CAMERA_ZOOM = 2.0;
 const FACING_BONUS = 0.35;
 const PLAYER_BODY_WIDTH = 12;
 const PLAYER_BODY_HEIGHT = 10;
@@ -68,6 +69,27 @@ const DIR_ANIM = {
 } as const;
 
 type DirectionName = keyof typeof DIR_ANIM;
+
+/**
+ * A walking villager. Every villager strolls around its home area and drifts
+ * toward the player when close. The Janitor and Clerk also walk to a work
+ * spot (and back home) when handed a task.
+ */
+interface NpcActor {
+  key: string;
+  kind: "janitor" | "clerk" | "villager";
+  obj: WorldObject;
+  sprite: Phaser.GameObjects.Sprite;
+  label: Phaser.GameObjects.Text | null;
+  home: TilePoint;
+  work: TilePoint | null;
+  working: boolean;
+  dust: Phaser.GameObjects.Particles.ParticleEmitter | null;
+  path: TilePoint[];
+  nextThinkAt: number;
+  labelOffset: number;
+  speed: number;
+}
 
 const DIR_ROW: Record<DirectionName, number> = {
   down: 0,
@@ -114,6 +136,10 @@ export class WorldScene extends Phaser.Scene {
   private highlightTarget: WorldObject | null = null;
   private ambientTweens: Phaser.Tweens.Tween[] = [];
   private ambientOverlay: Phaser.GameObjects.Rectangle | null = null;
+  private npcActors: NpcActor[] = [];
+  /** Original home tile per villager, kept so a map refresh does not move it. */
+  private npcHomeTiles = new Map<string, TilePoint>();
+  private npcBlocked: Set<string> | null = null;
   private lastEmittedTile: { x: number; y: number } | null = null;
   private frameCache: Map<string, Set<string>> = new Map();
   private keyBindings: Array<{ event: string; handler: (event: KeyboardEvent) => void }> = [];
@@ -131,10 +157,17 @@ export class WorldScene extends Phaser.Scene {
   private buildingLabels: Phaser.GameObjects.Text[] = [];
   // Warm drifting motes over the overworld (fireflies at dusk).
   private motes: Phaser.GameObjects.Rectangle[] = [];
+  /** True when the OS asks for reduced motion (docs/research/D04, D11). */
+  private reduceMotion = false;
 
   // In-world topic display (§2.6): slot board on the building's knowledge_display.
   private knowledgeDisplay: KnowledgeDisplay | null = null;
   private knowledgeBoard: Phaser.GameObjects.Container | null = null;
+
+  private npcActivity: { janitor: boolean; clerk: boolean } = {
+    janitor: false,
+    clerk: false,
+  };
 
   constructor() {
     super("World");
@@ -157,6 +190,14 @@ export class WorldScene extends Phaser.Scene {
     }
     this.bridge = bridge;
     this.inputEnabled = bridge.getInputEnabled();
+    this.reduceMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    // Dev-only handle so automated tests can read the live player position.
+    if (import.meta.env.DEV) {
+      (window as unknown as { __fqScene?: WorldScene }).__fqScene = this;
+    }
 
     // --- Player sprite (physics body is set to a feet box below) ---
     this.player = this.physics.add.sprite(0, 0, ASSET_KEYS.player, 0);
@@ -397,8 +438,12 @@ export class WorldScene extends Phaser.Scene {
 
     const cam = this.cameras.main;
     cam.stopFollow();
-    cam.pan(center.x, center.y, 350, "Sine.easeInOut", true);
-    this.time.delayedCall(380, () => {
+    if (this.reduceMotion) {
+      cam.centerOn(center.x, center.y);
+    } else {
+      cam.pan(center.x, center.y, 350, "Sine.easeInOut", true);
+    }
+    this.time.delayedCall(this.reduceMotion ? 0 : 380, () => {
       if (this.player && this.scene.isActive()) {
         this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
       }
@@ -412,6 +457,14 @@ export class WorldScene extends Phaser.Scene {
     if (this.highlightLabel) this.highlightLabel.setVisible(false);
     if (this.player && this.scene.isActive()) {
       this.cameras.main.startFollow(this.player, true, 0.12, 0.12);
+    }
+  }
+
+  /** Which village NPCs are out working — drives the walk + sweeping dust. */
+  setNpcActivity(activity: { janitor: boolean; clerk: boolean }): void {
+    this.npcActivity = { ...activity };
+    if (this.detail && this.player && this.sys.settings.active) {
+      this.applyNpcActivity();
     }
   }
 
@@ -495,6 +548,7 @@ export class WorldScene extends Phaser.Scene {
     this.clearMap();
     this.buildTilemap(detail);
     this.buildObjects(detail);
+    this.applyNpcActivity();
     this.renderKnowledgeDisplay(detail);
     this.spawnMotes(detail);
 
@@ -558,6 +612,7 @@ export class WorldScene extends Phaser.Scene {
       sprite.destroy();
     }
     this.objectSprites = [];
+    this.npcBlocked = null;
     for (const sprite of this.waterSprites) {
       sprite.destroy();
     }
@@ -594,6 +649,7 @@ export class WorldScene extends Phaser.Scene {
   /** Warm motes drifting over the overworld. Purely cosmetic; interiors stay calm. */
   private spawnMotes(detail: RegionDetail): void {
     if (!detail.region.isOverworld) return;
+    if (this.reduceMotion) return;
     const mapW = detail.map.width * TILE_SIZE;
     const mapH = detail.map.height * TILE_SIZE;
     if (mapW <= 32 || mapH <= 32) return;
@@ -670,6 +726,7 @@ export class WorldScene extends Phaser.Scene {
   private buildObjects(detail: RegionDetail): void {
     const solids = this.solids;
     if (!solids) return;
+    this.clearNpcActors();
 
     for (const obj of detail.objects) {
       if (obj.objectType === "building") {
@@ -718,11 +775,13 @@ export class WorldScene extends Phaser.Scene {
         // Cheap ambient motion for the new interactive object types.
         if (obj.objectType === "npc") {
           const character = characterKindForObject(obj);
+          const kind: NpcActor["kind"] = character ?? "villager";
           if (character === "janitor") {
             sprite.setTint(0xa8e6a1);
           } else if (character === "clerk") {
             sprite.setTint(0x9cc7ff);
           }
+          let npcLabel: Phaser.GameObjects.Text | null = null;
           if (character) {
             const res = Math.max(2, Math.ceil((window.devicePixelRatio || 1) * CAMERA_ZOOM));
             const label = this.add
@@ -737,46 +796,78 @@ export class WorldScene extends Phaser.Scene {
               .setDepth(999_990)
               .setResolution(res);
             this.buildingLabels.push(label);
+            npcLabel = label;
           }
-          this.ambientTweens.push(
-            this.tweens.add({
-              targets: sprite,
-              y: y - 1,
-              duration: 700,
-              yoyo: true,
-              repeat: -1,
-              ease: "Sine.easeInOut",
-            }),
-          );
+          // Subtle idle breathing on scaleY so it never fights walking motion.
+          if (!this.reduceMotion) {
+            this.ambientTweens.push(
+              this.tweens.add({
+                targets: sprite,
+                scaleY: { from: 1, to: 0.95 },
+                duration: 720,
+                yoyo: true,
+                repeat: -1,
+                ease: "Sine.easeInOut",
+              }),
+            );
+          }
+
+          const key = character ?? `npc-${obj.id}`;
+          const homeKey = `${detail.region.id}:${key}`;
+          const stored = this.npcHomeTiles.get(homeKey);
+          const home = stored ?? { x: obj.positionX, y: obj.positionY };
+          this.npcHomeTiles.set(homeKey, home);
+          this.npcActors.push({
+            key,
+            kind,
+            obj,
+            sprite,
+            label: npcLabel,
+            home,
+            work: character ? this.pickWorkTile(home, character === "janitor" ? 1 : -1) : null,
+            working: false,
+            dust: null,
+            path: [],
+            nextThinkAt: this.time.now + Phaser.Math.Between(800, 2600),
+            labelOffset: 18,
+            speed: 36,
+          });
         } else if (obj.objectType === "cabinet_virtual") {
-          this.ambientTweens.push(
-            this.tweens.add({
-              targets: sprite,
-              alpha: 0.75,
-              duration: 900,
-              yoyo: true,
-              repeat: -1,
-              ease: "Sine.easeInOut",
-            }),
-          );
+          if (!this.reduceMotion) {
+            this.ambientTweens.push(
+              this.tweens.add({
+                targets: sprite,
+                alpha: 0.75,
+                duration: 900,
+                yoyo: true,
+                repeat: -1,
+                ease: "Sine.easeInOut",
+              }),
+            );
+          }
         } else if (obj.objectType === "lantern") {
           // Gentle lamp flicker.
-          this.ambientTweens.push(
-            this.tweens.add({
-              targets: sprite,
-              alpha: 0.82,
-              duration: 320 + Math.floor(Math.random() * 260),
-              yoyo: true,
-              repeat: -1,
-              ease: "Sine.easeInOut",
-            }),
-          );
+          if (!this.reduceMotion) {
+            this.ambientTweens.push(
+              this.tweens.add({
+                targets: sprite,
+                alpha: 0.82,
+                duration: 320 + Math.floor(Math.random() * 260),
+                yoyo: true,
+                repeat: -1,
+                ease: "Sine.easeInOut",
+              }),
+            );
+          }
         }
       }
 
-      // Static collision boxes for solid footprints.
-      for (const tile of getBlockedTiles(obj)) {
-        this.addSolid(solids, tile);
+      // Static collision boxes for solid footprints. Villagers move around,
+      // so they never add a permanent collider.
+      if (obj.objectType !== "npc") {
+        for (const tile of getBlockedTiles(obj)) {
+          this.addSolid(solids, tile);
+        }
       }
     }
   }
@@ -787,6 +878,105 @@ export class WorldScene extends Phaser.Scene {
    * stay a dim frame. Lit topics come first so found pieces stay visible past
    * the six-slot cap.
    */
+  // ---------------------------------------------------------------------------
+  // Village NPC motion (task in progress)
+  // ---------------------------------------------------------------------------
+
+  private clearNpcActors(): void {
+    for (const actor of this.npcActors) {
+      actor.dust?.destroy();
+      actor.dust = null;
+    }
+    this.npcActors = [];
+    this.npcBlocked = null;
+  }
+
+  /** Start walking (and the dust puff) when a task begins; walk home when done. */
+  private applyNpcActivity(): void {
+    if (!this.detail) return;
+    for (const actor of this.npcActors) {
+      if (!actor.work) continue;
+      const working =
+        actor.kind === "janitor" ? this.npcActivity.janitor : this.npcActivity.clerk;
+      if (working === actor.working) continue;
+      actor.working = working;
+      if (working) {
+        actor.dust = this.reduceMotion ? null : this.createDustEmitter(actor.sprite);
+        actor.label?.setText(actor.kind === "janitor" ? "Janitor ⚒" : "Clerk ⚒");
+      } else {
+        actor.dust?.destroy();
+        actor.dust = null;
+        actor.label?.setText(actor.kind === "janitor" ? "Janitor" : "Clerk");
+      }
+      const target = working ? actor.work : actor.home;
+      actor.path = this.findNpcPath(actor, target);
+      actor.nextThinkAt = 0;
+    }
+  }
+
+  private createDustEmitter(
+    sprite: Phaser.GameObjects.Sprite,
+  ): Phaser.GameObjects.Particles.ParticleEmitter {
+    if (!this.textures.exists("fq-dust")) {
+      const gfx = this.make.graphics({ x: 0, y: 0 }, false);
+      gfx.fillStyle(0xf4e4c1, 1);
+      gfx.fillRect(0, 0, 3, 3);
+      gfx.generateTexture("fq-dust", 3, 3);
+      gfx.destroy();
+    }
+    const emitter = this.add.particles(0, 0, "fq-dust", {
+      speed: { min: 4, max: 18 },
+      angle: { min: 200, max: 340 },
+      lifespan: 520,
+      gravityY: 40,
+      alpha: { start: 0.9, end: 0 },
+      scale: { start: 1, end: 0.4 },
+      frequency: 140,
+      quantity: 1,
+    });
+    emitter.startFollow(sprite, 0, 12);
+    emitter.setDepth(999_000);
+    return emitter;
+  }
+
+  /** Walkable tile for a villager: in bounds, walkable and not a solid object. */
+  private isNpcTileFree(x: number, y: number): boolean {
+    if (!this.detail) return false;
+    const { width, height, tileData } = this.detail.map;
+    if (x < 0 || y < 0 || x >= width || y >= height) return false;
+    const t = tileData[y * width + x];
+    return (
+      typeof t === "number" &&
+      isWalkableTileId(t) &&
+      !this.getNpcBlocked().has(`${x},${y}`)
+    );
+  }
+
+  /** Nearest free tile to a preferred work spot (Janitor east, Clerk west). */
+  private pickWorkTile(home: TilePoint, dir: number): TilePoint | null {
+    const origin = { x: home.x + dir * 5, y: home.y - 4 };
+    for (let r = 0; r <= 5; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const x = origin.x + dx;
+          const y = origin.y + dy;
+          if (x === home.x && y === home.y) continue;
+          if (this.isNpcTileFree(x, y)) return { x, y };
+        }
+      }
+    }
+    return null;
+  }
+
+  private findNpcPath(actor: NpcActor, target: TilePoint | null): TilePoint[] {
+    if (!this.detail || !target) return [];
+    const current = { x: actor.obj.positionX, y: actor.obj.positionY };
+    return (
+      findTilePath(this.detail, current, target, this.getNpcBlocked()) ?? []
+    );
+  }
+
   private renderKnowledgeDisplay(detail: RegionDetail): void {
     if (this.knowledgeBoard) {
       this.knowledgeBoard.destroy(true);
@@ -1070,6 +1260,9 @@ export class WorldScene extends Phaser.Scene {
       this.applyIdleFrame(this.lastDirection);
     }
 
+    // Villagers stroll about and drift toward the player when close.
+    this.updateNpcs(time, delta);
+
     // Interaction target + pulsing marker.
     if (this.inputEnabled) {
       this.currentTarget = this.findInteractable();
@@ -1109,6 +1302,120 @@ export class WorldScene extends Phaser.Scene {
     } else {
       this.highlightRing.setVisible(false);
       this.highlightLabel.setVisible(false);
+    }
+  }
+
+  /** Blocked tiles that villagers must avoid (everything except NPCs). */
+  private getNpcBlocked(): Set<string> {
+    if (this.npcBlocked) return this.npcBlocked;
+    const objects = (this.detail?.objects ?? []).filter((o) => o.objectType !== "npc");
+    this.npcBlocked = collectBlockedTiles(objects);
+    return this.npcBlocked;
+  }
+
+  /** Pick the next tile a villager wants to walk to. */
+  private pickNpcTarget(
+    actor: NpcActor,
+    current: TilePoint,
+    playerTile: TilePoint,
+  ): TilePoint | null {
+    const blocked = this.getNpcBlocked();
+    const isFree = (x: number, y: number): boolean => {
+      if (!this.detail) return false;
+      const { width, height, tileData } = this.detail.map;
+      if (x < 0 || y < 0 || x >= width || y >= height) return false;
+      if (x === current.x && y === current.y) return false;
+      if (x === playerTile.x && y === playerTile.y) return false;
+      const t = tileData[y * width + x];
+      return typeof t === "number" && isWalkableTileId(t) && !blocked.has(`${x},${y}`);
+    };
+
+    const distToPlayer = Math.hypot(playerTile.x - current.x, playerTile.y - current.y);
+    if (distToPlayer <= 5.5) {
+      // Drift toward the player and stop on an adjacent tile, as if noticing them.
+      const neighbours: TilePoint[] = [
+        { x: playerTile.x + 1, y: playerTile.y },
+        { x: playerTile.x - 1, y: playerTile.y },
+        { x: playerTile.x, y: playerTile.y + 1 },
+        { x: playerTile.x, y: playerTile.y - 1 },
+        { x: playerTile.x + 1, y: playerTile.y + 1 },
+        { x: playerTile.x - 1, y: playerTile.y + 1 },
+        { x: playerTile.x + 1, y: playerTile.y - 1 },
+        { x: playerTile.x - 1, y: playerTile.y - 1 },
+      ];
+      neighbours.sort(
+        (a, b) =>
+          Math.hypot(a.x - current.x, a.y - current.y) -
+          Math.hypot(b.x - current.x, b.y - current.y),
+      );
+      for (const n of neighbours) {
+        if (isFree(n.x, n.y)) return n;
+      }
+      return null;
+    }
+
+    // Otherwise take a short stroll around home.
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const x = actor.home.x + Phaser.Math.Between(-4, 4);
+      const y = actor.home.y + Phaser.Math.Between(-3, 3);
+      if (!isFree(x, y)) continue;
+      if (Math.hypot(x - actor.home.x, y - actor.home.y) < 1.5) continue;
+      return { x, y };
+    }
+    return null;
+  }
+
+  /** Move every villager: along a work trip, or an idle stroll / approach. */
+  private updateNpcs(time: number, delta: number): void {
+    if (!this.detail || this.npcActors.length === 0) return;
+    const dt = Math.min(Math.max(delta, 1), 64) / 1000;
+    const playerTile = this.getPlayerTilePoint();
+
+    for (const actor of this.npcActors) {
+      const sprite = actor.sprite;
+      if (actor.path.length > 0) {
+        const step = actor.path[0];
+        const tx = (step.x + 0.5) * TILE_SIZE;
+        const ty = (step.y + 1) * TILE_SIZE;
+        const dx = tx - sprite.x;
+        const dy = ty - sprite.y;
+        const dist = Math.hypot(dx, dy);
+        const moveStep = actor.speed * dt;
+        if (dist <= moveStep + 0.5) {
+          sprite.setPosition(tx, ty).setDepth(ty - 1);
+          actor.obj.positionX = step.x;
+          actor.obj.positionY = step.y;
+          actor.path.shift();
+          if (actor.path.length === 0) {
+            actor.nextThinkAt = time + Phaser.Math.Between(1200, 3200);
+          }
+        } else {
+          const nx = sprite.x + (dx / dist) * moveStep;
+          const ny = sprite.y + (dy / dist) * moveStep;
+          sprite.setPosition(nx, ny).setDepth(ny - 1);
+          if (Math.abs(dx) > 0.2) sprite.setFlipX(dx < 0);
+        }
+        actor.label?.setPosition(sprite.x, sprite.y - actor.labelOffset);
+        continue;
+      }
+
+      // At the work spot: stay there and keep sweeping until the task ends.
+      if (actor.working || !this.inputEnabled || time < actor.nextThinkAt) {
+        actor.label?.setPosition(sprite.x, sprite.y - actor.labelOffset);
+        continue;
+      }
+
+      const current = { x: actor.obj.positionX, y: actor.obj.positionY };
+      const target = this.pickNpcTarget(actor, current, playerTile);
+      const path = this.findNpcPath(actor, target);
+      if (path.length > 0) {
+        // Keep strolls short; the next decision happens once this one ends.
+        actor.path = path.slice(0, 5);
+        actor.nextThinkAt = time + Phaser.Math.Between(900, 1800);
+      } else {
+        actor.nextThinkAt = time + Phaser.Math.Between(1200, 2800);
+      }
+      actor.label?.setPosition(sprite.x, sprite.y - actor.labelOffset);
     }
   }
 

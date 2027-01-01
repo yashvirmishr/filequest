@@ -20,8 +20,8 @@ const TILE_COLORS = [
   "#e08a3c", // 10 doorway
   "#c65b6e", // 11 carpet
   "#1b1420", // 12 void
-  "#6b9e5e", // 13 grass_tufts
-  "#6b9e5e", // 14 grass_pebbles
+  "#7cb069", // 13 grass_tufts — distinct so biomes read differently on the map
+  "#87b56e", // 14 grass_pebbles
   "#d9b982", // 15 path_alt2
   "#c4a882", // 16 checker_floor
   "#8a6248", // 17 plank_floor_dark

@@ -1,5 +1,18 @@
-import { useEffect } from "react";
 import type { FilePreview } from "../contracts/types";
+import { useEscapeLayer } from "./PanelFrame";
+
+const CODE_EXTENSIONS = new Set([
+  "py", "js", "jsx", "ts", "tsx", "mjs", "cjs", "json", "java", "c", "h",
+  "cpp", "hpp", "cc", "cs", "rs", "go", "rb", "php", "swift", "kt", "sql",
+  "sh", "bash", "zsh", "yml", "yaml", "toml", "xml", "css", "scss", "html",
+  "htm", "ini", "cfg", "ps1", "bat",
+]);
+
+/** Code and config files render as a preserved block, not prose. */
+function isCodeFile(name: string): boolean {
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  return CODE_EXTENSIONS.has(ext);
+}
 
 /**
  * Clean, distraction-free study reader.
@@ -25,16 +38,9 @@ export function FileReader({
   onOpenExternal?: () => void;
   onReveal?: () => void;
 }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
+  // Join the shared Escape stack so Esc closes only the reader layer, not the
+  // preview panel underneath it (docs/research/D11).
+  useEscapeLayer(onClose);
 
   const text = preview?.text ?? "";
   const isImage = preview?.kind === "image";
@@ -114,7 +120,7 @@ export function FileReader({
             </div>
           )}
 
-          {!loading && !isImage && text && <ReadableText text={text} />}
+          {!loading && !isImage && text && <ReadableText text={text} code={isCodeFile(title)} />}
 
           {!loading && !isImage && !text && (
             <div className="mx-auto max-w-md text-center text-[17px] leading-relaxed text-[#6b5a62]">
@@ -134,7 +140,16 @@ export function FileReader({
 }
 
 /** Lightweight markdown-aware text: headings, bullets, quotes, plain paragraphs. */
-function ReadableText({ text }: { text: string }) {
+function ReadableText({ text, code = false }: { text: string; code?: boolean }) {
+  if (code) {
+    return (
+      <article className="mx-auto max-w-[76ch]">
+        <pre className="overflow-x-auto whitespace-pre-wrap break-words border-2 border-[#241a26]/15 bg-[#f6ecd6] p-3 text-[15px] leading-[1.6] text-[#2b1d2a] [font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace]">
+          {text}
+        </pre>
+      </article>
+    );
+  }
   const lines = text.replace(/\r\n/g, "\n").split("\n");
   const blocks: React.ReactNode[] = [];
   let paragraph: string[] = [];
@@ -162,10 +177,11 @@ function ReadableText({ text }: { text: string }) {
           : level === 2
             ? "mt-6 mb-2 text-[21px] font-semibold leading-snug text-[#241a26]"
             : "mt-5 mb-1.5 text-[18px] font-semibold leading-snug text-[#3b2a3a]";
+      const HeadingTag = level <= 1 ? "h1" : level === 2 ? "h2" : "h3";
       blocks.push(
-        <div key={key++} className={cls}>
+        <HeadingTag key={key++} className={cls}>
           {heading[2]}
-        </div>,
+        </HeadingTag>,
       );
       continue;
     }
@@ -201,5 +217,5 @@ function ReadableText({ text }: { text: string }) {
   }
   flush();
 
-  return <article className="mx-auto max-w-[640px]">{blocks}</article>;
+  return <article className="mx-auto max-w-[60ch]">{blocks}</article>;
 }

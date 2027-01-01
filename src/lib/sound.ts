@@ -1,6 +1,7 @@
 /**
  * Tiny WebAudio sound effects. No asset files: each cue is a short oscillator
- * envelope. The enabled flag is persisted in localStorage and defaults to on.
+ * envelope. The enabled flag is persisted in localStorage and defaults to
+ * **off**: sound is opt-in (docs/research/D04, D12 — avoid surprise audio).
  */
 
 export type SoundCue = "select" | "open" | "enter" | "exit" | "error";
@@ -11,9 +12,9 @@ let context: AudioContext | null = null;
 
 export function isSoundEnabled(): boolean {
   try {
-    return localStorage.getItem(STORAGE_KEY) !== "off";
+    return localStorage.getItem(STORAGE_KEY) === "on";
   } catch {
-    return true;
+    return false;
   }
 }
 

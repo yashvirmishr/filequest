@@ -9,8 +9,9 @@ export interface ThemeMeta {
 const THEMES: Record<string, ThemeMeta> = {
   observatory: { label: "Observatory", color: "#e08a3c", fg: "#1b1420" },
   laboratory: { label: "Laboratory", color: "#6b9e5e", fg: "#1b1420" },
-  archive: { label: "Archive", color: "#c65b6e", fg: "#f4e4c1" },
-  district: { label: "District", color: "#3f6c8e", fg: "#f4e4c1" },
+  // Badge fg/bg pairs are chosen to clear WCAG AA 4.5:1 (docs/research/D04).
+  archive: { label: "Archive", color: "#a83a52", fg: "#f4e4c1" },
+  district: { label: "District", color: "#2c5873", fg: "#f4e4c1" },
   garden: { label: "Garden", color: "#8fbf6a", fg: "#1b1420" },
   village: { label: "Village", color: "#d9b25f", fg: "#2b1d2a" },
   generic: { label: "Region", color: "#e08a3c", fg: "#1b1420" },
