@@ -294,18 +294,24 @@ pub fn doc_type_for(ext: &str) -> &'static str {
     }
 }
 
-/// A candidate topic term matches `^[a-z][a-z0-9_-]{3,}$`.
+/// Short scientific acronyms that still make useful topic terms even though
+/// they are shorter than the usual 4-character minimum (docs/research/D05).
+const SHORT_TOPIC_TERMS: &[&str] = &["atp", "adp", "dna", "rna", "ph", "gdp"];
+
+/// A candidate topic term starts with a letter and is at least four characters
+/// long, or is a known short acronym. Unicode-aware (and accepts caseless
+/// scripts like Devanagari) so non-Latin terms can become topics too.
 fn is_topic_term(word: &str) -> bool {
     let mut chars = word.chars();
     match chars.next() {
-        Some(c) if c.is_ascii_lowercase() => {}
+        Some(c) if c.is_alphabetic() && !c.is_uppercase() => {}
         _ => return false,
     }
     let rest: Vec<char> = chars.collect();
-    rest.len() >= 3
+    (rest.len() >= 3 || SHORT_TOPIC_TERMS.contains(&word))
         && rest
             .iter()
-            .all(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .all(|c| c.is_alphanumeric() || *c == '_' || *c == '-')
 }
 
 fn is_stopword(word: &str) -> bool {
@@ -326,9 +332,12 @@ pub(crate) fn tokenize_terms(text: &str) -> Vec<String> {
         }
     };
     for ch in text.chars() {
-        let lower = ch.to_ascii_lowercase();
-        if lower.is_ascii_alphanumeric() || lower == '_' || lower == '-' {
-            cur.push(lower);
+        let lower: String = ch.to_lowercase().collect();
+        if lower
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+        {
+            cur.push_str(&lower);
         } else {
             flush(&mut cur, &mut out);
         }
@@ -1006,7 +1015,8 @@ fn fts_query(conn: &Connection, match_expr: &str, limit: u32) -> Result<Vec<Cont
             "SELECT e.id, e.parent_id, e.name, e.relative_path, e.absolute_path, e.extension,
                     e.entry_type, e.file_size, e.modified_at,
                     snippet(document_chunks_fts, 0, '[', ']', '…', 14) AS snip,
-                    bm25(document_chunks_fts) AS rank
+                    bm25(document_chunks_fts) AS rank,
+                    c.id AS chunk_id
              FROM document_chunks_fts
              JOIN document_chunks c ON c.id = document_chunks_fts.rowid
              JOIN filesystem_entries e ON e.id = c.entry_id
@@ -1034,11 +1044,13 @@ fn fts_query(conn: &Connection, match_expr: &str, limit: u32) -> Result<Vec<Cont
             };
             let snippet: String = row.get(9)?;
             let rank: f64 = row.get(10)?;
+            let chunk_id: i64 = row.get(11)?;
             Ok(ContentHit {
                 entry,
                 snippet,
                 score: -rank,
                 source: "content".to_string(),
+                chunk_id: Some(chunk_id),
             })
         })
         .map_err(|e| format!("Could not run content search: {}", e))?;
@@ -1134,6 +1146,7 @@ pub fn search_content_conn(
             snippet: String::new(),
             score: 0.1,
             source: "name".to_string(),
+            chunk_id: None,
         })
         .collect())
 }
@@ -1357,7 +1370,21 @@ fn load_root_name(conn: &Connection) -> String {
     .unwrap_or_else(|| "Root".to_string())
 }
 
+/// Cap on files that enter the content index. `FILEQUEST_MAX_INDEX_FILES`
+/// overrides it at runtime. When the cap is hit, `content_index_truncated` is
+/// recorded in app_state so the fact is visible rather than silently dropping
+/// every file after the 500th alphabetically (research: docs/research/D07).
+fn max_index_files() -> usize {
+    std::env::var("FILEQUEST_MAX_INDEX_FILES")
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|count| *count > 0)
+        .unwrap_or(MAX_INDEX_FILES)
+}
+
 fn load_indexable_files(conn: &Connection) -> Result<Vec<IndexFile>, String> {
+    let cap = max_index_files();
+    let mut truncated = false;
     let mut stmt = conn
         .prepare(
             "SELECT id, parent_id, name, relative_path, absolute_path, extension,
@@ -1388,12 +1415,18 @@ fn load_indexable_files(conn: &Connection) -> Result<Vec<IndexFile>, String> {
         if let Some(ext) = entry.extension.as_deref() {
             if supported_extension(ext) {
                 out.push(IndexFile { entry });
-                if out.len() >= MAX_INDEX_FILES {
+                if out.len() >= cap {
+                    truncated = true;
                     break;
                 }
             }
         }
     }
+    db::set_state_conn(
+        conn,
+        "content_index_truncated",
+        if truncated { "1" } else { "0" },
+    )?;
     Ok(out)
 }
 

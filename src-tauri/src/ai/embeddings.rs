@@ -544,6 +544,17 @@ struct RrfEntry {
     order: usize,
 }
 
+/// RRF key shared by both retrievers. It MUST be the same shape on both sides
+/// or the same passage can never agree with itself (research: docs/research/D07).
+/// A chunk-backed hit keys on the indexed chunk id; the name-only fallback
+/// (no chunk) keys on its entry id.
+fn rrf_key(chunk_id: Option<i64>, entry_id: i64) -> String {
+    match chunk_id {
+        Some(chunk_id) => format!("c:{}", chunk_id),
+        None => format!("e:{}", entry_id),
+    }
+}
+
 /// Pure Reciprocal Rank Fusion helper. Inputs are ranked `(dedupe_key, entry_id)`
 /// lists; returns `(key, entry_id, fused_score, semantic_origin)` sorted by
 /// score descending with at most `max_per_entry` results per entry.
@@ -739,6 +750,7 @@ fn hybrid_search_core(
 
     let mut scored: Vec<(f64, ContentHit, i64)> = Vec::new();
     for row in rows {
+        let chunk_id = row.chunk_id;
         let similarity = cosine(&query_vec, &row.vector) as f64;
         if !similarity.is_finite() || similarity < MIN_SEMANTIC_SIMILARITY {
             continue;
@@ -748,8 +760,9 @@ fn hybrid_search_core(
             snippet: snippet_from_text(&row.text),
             score: similarity,
             source: "semantic".to_string(),
+            chunk_id: Some(chunk_id),
         };
-        scored.push((similarity, hit, row.chunk_id));
+        scored.push((similarity, hit, chunk_id));
     }
     if scored.is_empty() {
         return Ok(lexical_fallback);
@@ -761,17 +774,21 @@ fn hybrid_search_core(
     });
     scored.truncate(candidate_limit as usize);
 
+    // RRF keys MUST be the same on both sides or the same passage can never
+    // agree with itself. Both retrievers key on the indexed chunk id; the
+    // lexical-only name fallback (no chunk) keys on its entry
+    // (research: docs/research/D07).
     let mut keys_lex: Vec<(String, i64)> = Vec::with_capacity(lexical.len());
     let mut hit_map: HashMap<String, ContentHit> = HashMap::new();
     for hit in lexical.iter() {
-        let key = format!("l:{}:{}", hit.entry.id, hit.snippet);
+        let key = rrf_key(hit.chunk_id, hit.entry.id);
         keys_lex.push((key.clone(), hit.entry.id));
         hit_map.insert(key, hit.clone());
     }
 
     let mut keys_sem: Vec<(String, i64)> = Vec::with_capacity(scored.len());
     for (_sim, hit, chunk_id) in scored.iter() {
-        let key = format!("c:{}", chunk_id);
+        let key = rrf_key(Some(*chunk_id), hit.entry.id);
         keys_sem.push((key.clone(), hit.entry.id));
         // Semantic hit replaces any identical key with the richer snippet.
         hit_map.insert(key, hit.clone());
@@ -833,6 +850,17 @@ mod tests {
         assert!(h1.chars().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(h1, content_hash("FileQuest hybrid search!"));
         assert_eq!(content_hash("hello"), "a430d84680aabd0b");
+    }
+
+    #[test]
+    fn rrf_keys_agree_between_lexical_and_semantic_hits() {
+        // Same chunk found by FTS and by embeddings must produce one key so RRF
+        // counts the agreement instead of shuffling two disjoint lists.
+        assert_eq!(rrf_key(Some(42), 7), "c:42");
+        assert_eq!(rrf_key(Some(42), 7), rrf_key(Some(42), 999));
+        // Name-only fallback has no chunk and keys on its entry.
+        assert_eq!(rrf_key(None, 7), "e:7");
+        assert_ne!(rrf_key(None, 7), rrf_key(Some(42), 7));
     }
 
     #[test]

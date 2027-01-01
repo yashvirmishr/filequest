@@ -844,6 +844,7 @@ mod tests {
             snippet: snippet.to_string(),
             score,
             source: "test".to_string(),
+            chunk_id: None,
         };
         let hybrid = vec![mk(1, "from hybrid", 2.0), mk(2, "two", 1.5)];
         let fts = vec![mk(1, "from fts longer snippet", 1.0)];

@@ -9,12 +9,11 @@ use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection};
 use serde::Deserialize;
-use serde_json::json;
 
 use crate::db::{self, unix_ms, Db};
 use crate::models::{
-    AiConfig, AiStatus, AssistantAnswer, AssistantMessage, AssistantReply, AssistantSource,
-    ContentHit, DocumentInsight, EmbeddingStatus, FsEntry, RelatedFile,
+    AiConfig, AiStatus, AssistantMessage, AssistantReply, ContentHit, DocumentInsight,
+    EmbeddingStatus, FsEntry, RelatedFile,
 };
 use crate::world;
 
@@ -585,130 +584,4 @@ pub fn run_embedding_job(
             }
         }
     }
-}
-
-// ------------------------------------------------------------------ assistant
-
-pub fn ask_assistant(db: &Db, question: &str) -> Result<AssistantAnswer, String> {
-    let cfg = read_config(db)?;
-    if !is_ai_ready(&cfg) {
-        return Err("AI is disabled. Enable a provider in Settings.".to_string());
-    }
-    let question = question.trim();
-    if question.is_empty() {
-        return Err("Please enter a question.".to_string());
-    }
-    let provider = build_provider(&cfg);
-
-    let (hits, summaries, entries): (Vec<ContentHit>, Vec<(i64, String)>, HashMap<i64, FsEntry>) =
-        db.with_connection_mut(|conn| {
-            let hits = crate::content::search_content_conn(conn, question, 5)?;
-            let mut stmt = conn
-                .prepare(
-                    "SELECT entry_id, summary FROM document_classifications
-                     WHERE summary IS NOT NULL AND summary != ''
-                     ORDER BY generated_at DESC LIMIT 12",
-                )
-                .map_err(|e| format!("Could not load summaries: {}", e))?;
-            let rows = stmt
-                .query_map([], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-                })
-                .map_err(|e| format!("Could not load summaries: {}", e))?;
-            let mut summaries = Vec::new();
-            for row in rows {
-                summaries.push(row.map_err(|e| format!("Could not read summary: {}", e))?);
-            }
-            let mut entries = HashMap::new();
-            for hit in &hits {
-                entries.insert(hit.entry.id, hit.entry.clone());
-            }
-            for (id, _) in &summaries {
-                if !entries.contains_key(id) {
-                    if let Ok(Some(e)) = db::get_entry_conn(conn, *id) {
-                        entries.insert(*id, e);
-                    }
-                }
-            }
-            Ok((hits, summaries, entries))
-        })?;
-
-    let mut context = String::new();
-    for hit in &hits {
-        context.push_str(&format!(
-            "[{}] {} ({})\n{}\n\n",
-            hit.entry.id, hit.entry.name, hit.entry.relative_path, hit.snippet
-        ));
-    }
-    for (id, summary) in summaries.iter().take(8) {
-        context.push_str(&format!("[{}] summary: {}\n", id, summary));
-    }
-    if context.trim().is_empty() {
-        return Err("No indexed content matches this question yet.".to_string());
-    }
-
-    let system = "You answer questions using ONLY the provided library excerpts. \
-Return STRICT JSON only: {\"answer\": string, \"used_entry_ids\": array of numeric entry ids}. \
-If the excerpts do not contain the answer, say so plainly and return an empty used_entry_ids array.";
-    let user = format!("Question: {}\n\nLibrary excerpts:\n{}", question, context);
-    let value = provider.complete_json(system, &user)?;
-    let answer = value["answer"]
-        .as_str()
-        .ok_or_else(|| "AI response missing answer.".to_string())?
-        .trim()
-        .to_string();
-    if answer.is_empty() {
-        return Err("AI returned an empty answer.".to_string());
-    }
-    let used_ids: Vec<i64> = value["used_entry_ids"]
-        .as_array()
-        .map(|arr| arr.iter().filter_map(|v| v.as_i64()).collect())
-        .unwrap_or_default();
-
-    let mut sources = Vec::new();
-    let mut seen = HashSet::new();
-    for id in used_ids {
-        if !seen.insert(id) {
-            continue;
-        }
-        // Sources must come from what was retrieved for this question: an id
-        // the model invented (even one that exists in the index) is dropped.
-        let entry = entries.get(&id).cloned();
-        if let Some(entry) = entry {
-            let snippet = hits
-                .iter()
-                .find(|h| h.entry.id == id)
-                .map(|h| h.snippet.clone())
-                .or_else(|| {
-                    summaries
-                        .iter()
-                        .find(|(sid, _)| *sid == id)
-                        .map(|(_, s)| s.clone())
-                })
-                .unwrap_or_default();
-            sources.push(AssistantSource {
-                entry_id: entry.id,
-                name: entry.name.clone(),
-                relative_path: entry.relative_path.clone(),
-                snippet,
-            });
-        }
-    }
-    // If the model forgot to cite, fall back to the top retrieval hits.
-    if sources.is_empty() {
-        for hit in hits.iter().take(3) {
-            sources.push(AssistantSource {
-                entry_id: hit.entry.id,
-                name: hit.entry.name.clone(),
-                relative_path: hit.entry.relative_path.clone(),
-                snippet: hit.snippet.clone(),
-            });
-        }
-    }
-    let _ = json!({});
-    Ok(AssistantAnswer {
-        answer,
-        sources,
-        used_ai: true,
-    })
 }
