@@ -596,8 +596,7 @@ pub fn record_recall_conn(
 ) -> Result<RecallResult, String> {
     load_entry_or_err(conn, entry_id)?;
     // A saved note can be reviewed before anyone opens it. Create its
-    // knowledge piece so the journal and mastery ladder show the recall
-    // evidence (mockApi.record_recall creates the piece the same way).
+    // knowledge piece so the journal and mastery ladder show the recall evidence.
     if get_piece_conn(conn, entry_id)?.is_none() {
         mark_file_found_conn(conn, entry_id)?;
     }

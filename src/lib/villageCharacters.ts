@@ -2,8 +2,8 @@
  * In-world Janitor and Clerk placement on the overworld.
  *
  * Their spawn positions are fixed, walkable plaza tiles chosen client-side so
- * they work with any generated overworld (mock or Rust) without touching the
- * backend world generator. If a preferred tile is occupied, the nearest free
+ * they work with any generated overworld without touching the backend world
+ * generator. If a preferred tile is occupied, the nearest free
  * walkable tile is chosen deterministically.
  */
 import type { FsEntry, RegionDetail, WorldObject } from "../contracts/types";

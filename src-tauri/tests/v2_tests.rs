@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use filequest_lib::db::Db;
-use filequest_lib::models::{ContentState, ContentStatus, ScanStatus};
+use filequest_lib::models::{ContentState, ContentStatus, EmbeddingState, ScanStatus};
 use filequest_lib::{ai, chunk, commands, content, db, extract, scanner, world};
 
 struct TempDir {
@@ -327,6 +327,98 @@ fn ai_noop_flow_and_player_state_roundtrip() {
     };
     db::save_player_state_db(&db, &saved).unwrap();
     assert_eq!(db::get_player_state_db(&db).unwrap(), saved);
+}
+
+/// Ported from the deleted browser-mock `v2.test.ts`: the real backend covers
+/// grounded assistant turns, conversation history, related files and
+/// embedding status without any mock layer.
+#[test]
+fn assistant_turns_history_related_files_and_embedding_status() {
+    let fixture = make_content_fixture();
+    let db_dir = TempDir::new("db_v2_gap");
+    let db = Db::open(db_dir.path().join("gap.db")).unwrap();
+    scan_fixture(&db, fixture.path());
+    let indexed = run_index(&db);
+    assert_eq!(indexed.state, ContentState::Done);
+
+    // Grounded offline assistant turn: real answer text and cited sources.
+    let reply = ai::ask_assistant_turn(&db, "What is photosynthesis?").unwrap();
+    assert!(!reply.answer.trim().is_empty());
+    assert_eq!(reply.mode, "offline");
+    assert!(!reply.used_ai);
+    assert!(!reply.sources.is_empty());
+    assert!(reply.sources.iter().all(|s| s.entry_id > 0));
+
+    // History stores the user + assistant turns, and clear empties it.
+    let history = ai::assistant_history(&db).unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].role, "user");
+    assert_eq!(history[1].role, "assistant");
+    assert_eq!(history[1].sources.len(), reply.sources.len());
+    ai::clear_assistant_history(&db).unwrap();
+    assert!(ai::assistant_history(&db).unwrap().is_empty());
+
+    // Related files: another plant note shares the subject/topics.
+    let entry = db.search("plant_0", 10).unwrap().remove(0);
+    let related = ai::get_related_files(&db, entry.id, 5).unwrap();
+    assert!(!related.is_empty());
+    assert!(related.len() <= 5);
+    assert!(related
+        .iter()
+        .all(|r| r.entry.id != entry.id && r.score > 0.0));
+    // Folders are rejected as a related-files source.
+    if let Some(folder) = db
+        .search("Bio", 10)
+        .unwrap()
+        .into_iter()
+        .find(|e| e.entry_type == "folder")
+    {
+        assert!(ai::get_related_files(&db, folder.id, 5).is_err());
+    }
+
+    // Without a provider that supports embeddings, the status reports unavailable
+    // and nothing is embedded yet.
+    let emb = ai::get_embedding_status(&db).unwrap();
+    assert_eq!(emb.state, EmbeddingState::Unavailable);
+    assert_eq!(emb.embedded_chunks, 0);
+    assert!(!emb.stale);
+}
+
+/// Ported from the deleted browser-mock `v2.test.ts`: file preview kinds and
+/// content-search limits, checked against the real backend.
+#[test]
+fn file_preview_kinds_and_content_search_limit() {
+    let fixture = make_content_fixture();
+    fs::write(
+        fixture.path().join("Bio").join("weird.xyz"),
+        [0u8, 1, 2, 3, 250],
+    )
+    .unwrap();
+    let db_dir = TempDir::new("db_preview");
+    let db = Db::open(db_dir.path().join("preview.db")).unwrap();
+    scan_fixture(&db, fixture.path());
+    run_index(&db);
+
+    let text_entry = db.search("plant_0", 10).unwrap().remove(0);
+    let preview = content::build_preview(&text_entry);
+    assert_eq!(preview.kind, "text");
+    assert!(preview.text.unwrap().contains("photosynthesis"));
+
+    let bin_entry = db.search("weird", 10).unwrap().remove(0);
+    let bin_preview = content::build_preview(&bin_entry);
+    assert_eq!(bin_preview.kind, "binary");
+    assert!(bin_preview.text.is_none());
+    assert!(bin_preview.message.is_some());
+
+    // Content search respects the limit and rejects blank queries.
+    let one = db
+        .with_connection_mut(|conn| content::search_content_conn(conn, "photosynthesis", 1))
+        .unwrap();
+    assert_eq!(one.len(), 1);
+    let blank = db
+        .with_connection_mut(|conn| content::search_content_conn(conn, "   ", 10))
+        .unwrap();
+    assert!(blank.is_empty());
 }
 
 fn stored_content_hash(db: &Db, name: &str) -> String {

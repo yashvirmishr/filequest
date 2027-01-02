@@ -48,8 +48,7 @@ Phaser game (scenes: Overworld / Region)  api.ts ──▶ │  SQLite + FS  │
 | Path | Responsibility |
 |---|---|
 | `contracts/` | Types shared with the backend (single source of truth for IPC) |
-| `lib/api.ts` | `invoke` wrappers + automatic browser mock switch |
-| `lib/mockApi.ts` | Fake "School" dataset for browser-only preview |
+| `lib/api.ts` | `invoke` wrappers (desktop app only; no browser fallback) |
 | `game/` | Phaser scenes, tiles, click-to-move utilities, React↔Phaser bridge |
 | `components/` | Screens, HUD, panels (preview, search, assistant, AI settings…) |
 | `lib/format.ts`, `lib/worldTheme.ts`, `lib/sound.ts`, `lib/storage.ts` | Pure helpers, theme mapping, WebAudio cues, local prefs |
@@ -109,7 +108,7 @@ All commands live in `commands.rs`, are registered in `lib.rs`, and return `Resu
 
 ## Tests
 
-- `npm test` — Vitest (contracts, format, mock API, pathfinding, world theme, v2 features)
+- `npm test` — Vitest (pure TS logic: mastery, quests, review scheduler, districts, tutor placement, curriculum detection, world theme)
 - `npm run test:rust` — `cargo test` (scanner, DB, world determinism, path containment, extraction, FTS, duplicates, rescan)
 
 See [Development](Development) for CI and the asset pipeline.

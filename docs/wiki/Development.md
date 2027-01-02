@@ -7,7 +7,7 @@ src/                    React shell, contracts, Phaser game, UI components
   contracts/            Shared TS contracts (source of truth for IPC)
   game/                 Phaser scenes, tiles, click-to-move, React↔Phaser bridge
   components/           Screens, HUD, panels (preview, search, assistant, AI settings …)
-  lib/                  api.ts (Tauri invoke + mock), format, theme, storage, sound
+  lib/                  api.ts (Tauri invoke), format, theme, storage, sound
 src-tauri/              Rust backend: commands, SQLite migrations, scanner, worldgen,
                         content extraction/FTS5, AI provider layer
 public/assets/          Runtime sprite sheets + manifest (CC0 Kenney + composed)
@@ -50,9 +50,9 @@ Rust tests live in `src-tauri/tests/` (`backend_tests.rs`, `v2_tests.rs`) plus m
 1. Add/extend structs in `src-tauri/src/models.rs` (`#[serde(rename_all = "camelCase")]`).
 2. Implement the `#[tauri::command]` in `src-tauri/src/commands.rs` — validate inputs, return `Result<T, String>` with a human-readable error.
 3. Register it in `tauri::generate_handler![...]` in `src-tauri/src/lib.rs`.
-4. Add a typed wrapper in `src/lib/api.ts` and a matching mock in `src/lib/mockApi.ts` (keeps the browser preview working).
+4. Add a typed wrapper in `src/lib/api.ts`.
 5. Mirror the TypeScript type in `src/contracts/`.
-6. Add a backend test.
+6. Add a backend test in `src-tauri/tests/`.
 
 ## Rules of the codebase
 

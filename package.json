@@ -11,8 +11,8 @@
     "preview": "vite preview",
     "test": "node tools/validate_assets.mjs && vitest run",
     "test:rust": "cd src-tauri && cargo test",
-    "test:e2e": "playwright test",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@fontsource/press-start-2p": "^5.2.5",
@@ -24,7 +24,6 @@
     "react-dom": "^19.2.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.66.1",
     "@tailwindcss/vite": "^4.1.14",
     "@tauri-apps/cli": "^2.9.0",
     "@types/react": "^19.2.0",
@@ -34,6 +33,7 @@
     "tailwindcss": "^4.1.14",
     "typescript": "^5.9.3",
     "vite": "^7.1.9",
-    "vitest": "^3.2.4"
+    "vitest": "^3.2.4",
+    "@playwright/test": "^1.66.1"
   }
 }
