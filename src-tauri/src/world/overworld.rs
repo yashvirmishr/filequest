@@ -100,15 +100,7 @@ pub(crate) fn generate_overworld(
     for &(bx, by) in &BUILDING_SLOTS[..slot_count] {
         let tx = bx.clamp(PLAZA_MIN_X, PLAZA_MAX_X);
         let ty = by.clamp(PLAZA_MIN_Y, PLAZA_MAX_Y);
-        paint_street(
-            &mut tiles,
-            w,
-            h,
-            (bx, by),
-            (tx, ty),
-            &footprint,
-            &mut rng,
-        );
+        paint_street(&mut tiles, w, h, (bx, by), (tx, ty), &footprint, &mut rng);
     }
 
     // ------------------------------------------------------- 6. regional trails
@@ -160,7 +152,12 @@ pub(crate) fn generate_overworld(
     // A readable signpost beside each campus building describing the folder.
     for (i, region) in regions.iter().take(building_count).enumerate() {
         let (bx, by) = BUILDING_SLOTS[i];
-        for (sx, sy) in [(bx + 2, by), (bx - 2, by), (bx + 2, by - 1), (bx - 2, by - 1)] {
+        for (sx, sy) in [
+            (bx + 2, by),
+            (bx - 2, by),
+            (bx + 2, by - 1),
+            (bx - 2, by - 1),
+        ] {
             if !in_bounds(sx, sy, w, h) || footprint.contains(&(sx, sy)) {
                 continue;
             }
@@ -305,7 +302,16 @@ pub(crate) fn generate_overworld(
             "Flowers in a stone border",
         ),
     ] {
-        push_object(&mut objects, "plant", name, fx, fy, "inspect", sub, Some(prop));
+        push_object(
+            &mut objects,
+            "plant",
+            name,
+            fx,
+            fy,
+            "inspect",
+            sub,
+            Some(prop),
+        );
     }
 
     objects.extend(district_objects);
@@ -314,7 +320,15 @@ pub(crate) fn generate_overworld(
     place_landmarks(&mut objects, &mut occupied, tiles.as_slice(), w, h);
 
     // ---- Biome props (trees, bushes, flowers, rocks) --------------------------
-    place_props(&mut objects, &mut occupied, tiles.as_slice(), seed, w, h, &mut rng);
+    place_props(
+        &mut objects,
+        &mut occupied,
+        tiles.as_slice(),
+        seed,
+        w,
+        h,
+        &mut rng,
+    );
 
     (tiles, objects)
 }
@@ -520,10 +534,7 @@ fn paint_campus(tiles: &mut [u8], w: i32, h: i32, seed: u64) {
                 continue;
             }
             let i = idx(x, y, w);
-            let edge = x == PLAZA_MIN_X
-                || x == PLAZA_MAX_X
-                || y == PLAZA_MIN_Y
-                || y == PLAZA_MAX_Y;
+            let edge = x == PLAZA_MIN_X || x == PLAZA_MAX_X || y == PLAZA_MIN_Y || y == PLAZA_MAX_Y;
             tiles[i] = if edge {
                 TILE_CAMPUS_COBBLE_ALT
             } else if ((x / 2) + (y / 2)) % 2 == 0 {
@@ -694,7 +705,11 @@ fn paint_trail(
         let current = tiles[i];
         if current == TILE_WATER {
             // Bridges match the direction the trail is running.
-            tiles[i] = if horizontal { TILE_BRIDGE_H } else { TILE_BRIDGE_V };
+            tiles[i] = if horizontal {
+                TILE_BRIDGE_H
+            } else {
+                TILE_BRIDGE_V
+            };
         } else if is_natural_ground(current) {
             let biome = biome_for_tile(px, py, seed);
             tiles[i] = biome_path_tile(biome, rng);
@@ -994,7 +1009,12 @@ fn biome_tree_prop(biome: Biome, rng: &mut Rng) -> &'static str {
             "tree_autumn_big",
         ],
         Biome::Snowfield => &["tree_snow_pine", "tree_snow_fir", "tree_snow_pine2"],
-        Biome::Lakeside => &["tree_willow", "tree_lake", "tree_lake_cherry", "tree_lake_pine"],
+        Biome::Lakeside => &[
+            "tree_willow",
+            "tree_lake",
+            "tree_lake_cherry",
+            "tree_lake_pine",
+        ],
     };
     picks[rng.below(picks.len() as u32) as usize]
 }
@@ -1018,7 +1038,13 @@ fn biome_undergrowth_prop(biome: Biome, rng: &mut Rng) -> &'static str {
             "bush_berry",
         ],
         Biome::Snowfield => &["snow_mound", "snow_mound2", "bush_green", "rock_snow"],
-        Biome::Lakeside => &["reed", "reed_cattail", "flower_blue", "flower_white", "bush_lake"],
+        Biome::Lakeside => &[
+            "reed",
+            "reed_cattail",
+            "flower_blue",
+            "flower_white",
+            "bush_lake",
+        ],
     };
     picks[rng.below(picks.len() as u32) as usize]
 }

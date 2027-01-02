@@ -66,10 +66,10 @@ pub(crate) fn seeded_wobble(seed: u64, tag: &str, row: i32, range: i32) -> i32 {
 /// which side of the campus hub it lands on. Because the warp is a smooth 2-D
 /// field, the region borders are organic blobs rather than straight bands.
 pub fn biome_for_tile(x: i32, y: i32, seed: u64) -> Biome {
-    let wx = x as f32
-        + (value_noise(seed, "biome-warp-x", x, y, 9.0) - 0.5) * (BIOME_WARP_TILES * 2.0);
-    let wy = y as f32
-        + (value_noise(seed, "biome-warp-y", x, y, 9.0) - 0.5) * (BIOME_WARP_TILES * 2.0);
+    let wx =
+        x as f32 + (value_noise(seed, "biome-warp-x", x, y, 9.0) - 0.5) * (BIOME_WARP_TILES * 2.0);
+    let wy =
+        y as f32 + (value_noise(seed, "biome-warp-y", x, y, 9.0) - 0.5) * (BIOME_WARP_TILES * 2.0);
     let dx = wx - CAMPUS_CENTER.0 as f32;
     let dy = wy - CAMPUS_CENTER.1 as f32;
     if dy < 0.0 {

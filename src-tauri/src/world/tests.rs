@@ -328,24 +328,58 @@ fn overworld_is_large_natural_and_free_of_corrupt_ground() {
     // four regions read as different places instead of one recoloured tile.
     let count = |pred: &dyn Fn(u8) -> bool| tiles.iter().filter(|&&t| pred(t)).count();
     assert!(
-        count(&|t| matches!(t, TILE_AUTUMN_GRASS | TILE_AUTUMN_LEAVES | TILE_AUTUMN_GRASS_ALT | TILE_AUTUMN_LEAVES_ALT | TILE_AUTUMN_DIRT)) > 50,
+        count(&|t| matches!(
+            t,
+            TILE_AUTUMN_GRASS
+                | TILE_AUTUMN_LEAVES
+                | TILE_AUTUMN_GRASS_ALT
+                | TILE_AUTUMN_LEAVES_ALT
+                | TILE_AUTUMN_DIRT
+        )) > 50,
         "Autumn Woods should have its own ground"
     );
     assert!(
-        count(&|t| matches!(t, TILE_SNOW_GROUND | TILE_SNOW_GROUND_ALT | TILE_SNOW_PLAIN | TILE_SNOW_SPRIGS | TILE_SNOW_ICE)) > 50,
+        count(&|t| matches!(
+            t,
+            TILE_SNOW_GROUND
+                | TILE_SNOW_GROUND_ALT
+                | TILE_SNOW_PLAIN
+                | TILE_SNOW_SPRIGS
+                | TILE_SNOW_ICE
+        )) > 50,
         "Snowfield should have its own ground"
     );
     assert!(
-        count(&|t| matches!(t, TILE_LAKESIDE_GRASS | TILE_LAKESIDE_GRASS_ALT | TILE_LAKESIDE_FLOWERS | TILE_LAKESIDE_SAND | TILE_LAKESIDE_SAND_ALT)) > 50,
+        count(&|t| matches!(
+            t,
+            TILE_LAKESIDE_GRASS
+                | TILE_LAKESIDE_GRASS_ALT
+                | TILE_LAKESIDE_FLOWERS
+                | TILE_LAKESIDE_SAND
+                | TILE_LAKESIDE_SAND_ALT
+        )) > 50,
         "Lakeside should have its own ground"
     );
     assert!(
-        count(&|t| matches!(t, TILE_MEADOW_GRASS | TILE_MEADOW_GRASS_ALT | TILE_MEADOW_FLOWERS | TILE_MEADOW_FLOWERS_LUSH)) > 50,
+        count(&|t| matches!(
+            t,
+            TILE_MEADOW_GRASS
+                | TILE_MEADOW_GRASS_ALT
+                | TILE_MEADOW_FLOWERS
+                | TILE_MEADOW_FLOWERS_LUSH
+        )) > 50,
         "Meadow Commons should have its own ground"
     );
     // The campus town is real: cobbles and plaza slabs cover a proper block.
     assert!(
-        count(&|t| matches!(t, TILE_CAMPUS_COBBLE | TILE_CAMPUS_COBBLE_ALT | TILE_CAMPUS_COBBLE_DARK | TILE_PLAZA_TILE | TILE_PLAZA_TILE_ALT)) > 150,
+        count(&|t| matches!(
+            t,
+            TILE_CAMPUS_COBBLE
+                | TILE_CAMPUS_COBBLE_ALT
+                | TILE_CAMPUS_COBBLE_DARK
+                | TILE_PLAZA_TILE
+                | TILE_PLAZA_TILE_ALT
+        )) > 150,
         "the campus town should be a paved settlement"
     );
 
@@ -799,7 +833,8 @@ fn dump_world_preview() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0x5eed_1234);
-    let out = std::env::var("FILEQUEST_WORLD_DUMP").unwrap_or_else(|_| "world-dump.json".to_string());
+    let out =
+        std::env::var("FILEQUEST_WORLD_DUMP").unwrap_or_else(|_| "world-dump.json".to_string());
     let plans: Vec<RegionPlan> = (0..MAX_BUILDINGS)
         .map(|i| {
             let name = format!("Subject {:02}", i);
@@ -826,7 +861,10 @@ fn dump_world_preview() {
     let (tiles, objects) = generate_overworld(seed, "Campus", &plans, 10, &[]);
     let mut json = String::new();
     json.push_str("{\n");
-    json.push_str(&format!("  \"width\": {},\n  \"height\": {},\n", OVERWORLD_WIDTH, OVERWORLD_HEIGHT));
+    json.push_str(&format!(
+        "  \"width\": {},\n  \"height\": {},\n",
+        OVERWORLD_WIDTH, OVERWORLD_HEIGHT
+    ));
     json.push_str("  \"tiles\": [");
     for (i, t) in tiles.iter().enumerate() {
         if i > 0 {
@@ -897,7 +935,12 @@ fn blocked_tiles(objects: &[ObjectSpec]) -> HashSet<(i32, i32)> {
 }
 
 /// BFS over walkable, unblocked tiles from the player spawn.
-fn reachable_from_spawn(tiles: &[u8], objects: &[ObjectSpec], w: i32, h: i32) -> HashSet<(i32, i32)> {
+fn reachable_from_spawn(
+    tiles: &[u8],
+    objects: &[ObjectSpec],
+    w: i32,
+    h: i32,
+) -> HashSet<(i32, i32)> {
     let blocked = blocked_tiles(objects);
     let mut seen: HashSet<(i32, i32)> = HashSet::new();
     let start = PLAYER_SPAWN;
