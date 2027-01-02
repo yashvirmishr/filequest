@@ -30,6 +30,41 @@ const TILE_COLORS = [
   "#4a3a52", // 20 wall_art
   "#e4ce a2".replace(" ", ""), // 21 rug_cream
   "#c48a5a", // 22 plank_floor_alt
+  // ---- World Gen 2.0 biome ground (terrain.png frames 23..56) ----
+  "#7fbe68", // 23 meadow_grass
+  "#8ecb73", // 24 meadow_grass_alt
+  "#93c96a", // 25 meadow_flowers
+  "#a4d47c", // 26 meadow_flowers_lush
+  "#c7a86c", // 27 meadow_dirt
+  "#bb9b62", // 28 meadow_dirt_alt
+  "#b8862f", // 29 autumn_grass
+  "#c29441", // 30 autumn_grass_alt
+  "#c96a2e", // 31 autumn_leaves
+  "#d47d35", // 32 autumn_leaves_alt
+  "#9a6a3c", // 33 autumn_dirt
+  "#a67443", // 34 autumn_path
+  "#4f9c8a", // 35 lakeside_grass
+  "#5aab97", // 36 lakeside_grass_alt
+  "#66b3a0", // 37 lakeside_flowers
+  "#e3d3a4", // 38 lakeside_sand
+  "#eddfb6", // 39 lakeside_sand_alt
+  "#8d9a9e", // 40 lakeside_cobble
+  "#e7eef5", // 41 snow_ground
+  "#f2f7fb", // 42 snow_ground_alt
+  "#dbe6ef", // 43 snow_plain
+  "#eef4f8", // 44 snow_sprigs
+  "#a9d8ea", // 45 snow_ice
+  "#b9c4cc", // 46 snow_cobble
+  "#c8d3da", // 47 snow_cobble_alt
+  "#a9a49b", // 48 campus_cobble
+  "#b4afa6", // 49 campus_cobble_alt
+  "#c9c2b4", // 50 plaza_tile
+  "#d6cfc0", // 51 plaza_tile_alt
+  "#8e8a83", // 52 campus_cobble_dark
+  "#9aa093", // 53 stone_grass_edge
+  "#d7c69c", // 54 sand_grass_edge
+  "#b8a06a", // 55 bridge_h
+  "#a8905a", // 56 bridge_v
 ];
 
 const OBJECT_COLORS: Record<string, string> = {
