@@ -72,6 +72,9 @@ const DIR_ANIM = {
 
 type DirectionName = keyof typeof DIR_ANIM;
 
+/** The four ambient weather kinds an overworld region can have. */
+type AmbientKind = "autumn" | "snowfield" | "lakeside" | "meadow";
+
 /**
  * A walking villager. Every villager strolls around its home area and drifts
  * toward the player when close. The Janitor and Clerk also walk to a work
@@ -109,19 +112,6 @@ interface MoveKeys {
   down: Phaser.Input.Keyboard.Key;
   left: Phaser.Input.Keyboard.Key;
   right: Phaser.Input.Keyboard.Key;
-}
-
-/**
- * Coarse biome tint for the overworld tiles, mirrored from
- * `src-tauri/src/world.rs::biome_for_tile` (docs/research/D09, D12).
- * Phaser tint multiplies the tile sprite, so each biome reads as its own
- * climate even though the ground sprites share the grass family.
- */
-function overworldBiomeTint(x: number, y: number): number {
-  if (y <= 15) return x < 36 ? 0xffc98a : 0xd8e7ff; // Autumn Woods / Snowfield
-  if (x >= 50 && y <= 22) return 0xd8e7ff;
-  if (y <= 42) return x <= 26 ? 0xa6e2de : 0xffffff; // Lakeside / Meadow
-  return 0xffffff;
 }
 
 export class WorldScene extends Phaser.Scene {
@@ -174,6 +164,10 @@ export class WorldScene extends Phaser.Scene {
   private motes: Phaser.GameObjects.Rectangle[] = [];
   /** True when the OS asks for reduced motion (docs/research/D04, D11). */
   private reduceMotion = false;
+  /** World Gen 2.0 biome weather emitters (one per region kind). */
+  private ambientEmitters: Partial<
+    Record<"autumn" | "snowfield" | "lakeside" | "meadow", Phaser.GameObjects.Particles.ParticleEmitter>
+  > = {};
 
   // In-world topic display (§2.6): slot board on the building's knowledge_display.
   private knowledgeDisplay: KnowledgeDisplay | null = null;
@@ -566,6 +560,7 @@ export class WorldScene extends Phaser.Scene {
     this.applyNpcActivity();
     this.renderKnowledgeDisplay(detail);
     this.spawnMotes(detail);
+    this.buildAmbientParticles(detail);
 
     const mapW = detail.map.width * TILE_SIZE;
     const mapH = detail.map.height * TILE_SIZE;
@@ -644,6 +639,7 @@ export class WorldScene extends Phaser.Scene {
       mote.destroy();
     }
     this.motes = [];
+    this.clearAmbientParticles();
     this.cancelClickMove();
     if (this.solids) {
       this.solids.clear(true, true);
@@ -659,6 +655,123 @@ export class WorldScene extends Phaser.Scene {
     this.ambientOverlay = this.add
       .rectangle(mapW / 2, mapH / 2, mapW, mapH, rgb.color, 0.06)
       .setDepth(1000);
+  }
+
+  /**
+   * World Gen 2.0 ambient weather: falling leaves over Autumn Woods, snow over
+   * the Snowfield, fireflies by the Lakeside and drifting pollen over the
+   * Meadow. One emitter per kind, all parked at the camera and only the emitter
+   * matching the region under the camera centre is left emitting — so nothing
+   * is animated outside the view.
+   */
+  private buildAmbientParticles(detail: RegionDetail): void {
+    this.clearAmbientParticles();
+    if (this.reduceMotion) return;
+    if (!detail.region.isOverworld) return;
+    if (!this.textures.exists(ASSET_KEYS.particles)) return;
+
+    // A camera-sized rectangle: the emitter is parked on the camera's world
+    // origin each frame, so particles spawn across the visible view only.
+    const zone = {
+      type: "random" as const,
+      source: {
+        getRandomPoint: (point: Phaser.Types.Math.Vector2Like) => {
+          point.x = Math.random() * 1400;
+          point.y = Math.random() * 900;
+        },
+      },
+    };
+    const mk = (config: Phaser.Types.GameObjects.Particles.ParticleEmitterConfig) =>
+      this.add.particles(0, 0, ASSET_KEYS.particles, { ...config, emitZone: zone }).setDepth(985);
+
+    this.ambientEmitters = {
+      autumn: mk({
+        frame: ["leaf_autumn_0", "leaf_autumn_1", "leaf_autumn_2", "leaf_autumn_3"],
+        lifespan: 4600,
+        frequency: 240,
+        quantity: 1,
+        speedX: { min: -22, max: -2 },
+        speedY: { min: 10, max: 28 },
+        rotate: { min: 0, max: 360 },
+        alpha: { start: 0.95, end: 0 },
+        scale: { min: 0.55, max: 1 },
+      }),
+      snowfield: mk({
+        frame: ["snow_0", "snow_1", "snow_2"],
+        lifespan: 5600,
+        frequency: 110,
+        quantity: 1,
+        speedX: { min: -8, max: 8 },
+        speedY: { min: 14, max: 36 },
+        alpha: { start: 0.9, end: 0 },
+        scale: { min: 0.45, max: 0.95 },
+      }),
+      lakeside: mk({
+        frame: ["firefly_0", "firefly_1", "firefly_2"],
+        lifespan: 3000,
+        frequency: 380,
+        quantity: 1,
+        speedX: { min: -10, max: 10 },
+        speedY: { min: -12, max: 4 },
+        alpha: { start: 0.85, end: 0 },
+        scale: { min: 0.5, max: 0.9 },
+      }),
+      meadow: mk({
+        frame: ["sparkle_0", "sparkle_1"],
+        lifespan: 3600,
+        frequency: 300,
+        quantity: 1,
+        speedX: { min: -6, max: 6 },
+        speedY: { min: -14, max: -2 },
+        alpha: { start: 0.65, end: 0 },
+        scale: { min: 0.35, max: 0.7 },
+      }),
+    };
+    for (const emitter of Object.values(this.ambientEmitters)) {
+      emitter?.stop();
+    }
+  }
+
+  private clearAmbientParticles(): void {
+    for (const emitter of Object.values(this.ambientEmitters)) {
+      emitter?.destroy();
+    }
+    this.ambientEmitters = {};
+  }
+
+  /** Which ambient weather a tile id implies (campus paving and paths have none). */
+  private ambientKindForTile(id: number): AmbientKind | null {
+    if (id >= 23 && id <= 28) return "meadow";
+    if (id >= 29 && id <= 34) return "autumn";
+    if (id >= 35 && id <= 40) return "lakeside";
+    if (id >= 41 && id <= 47) return "snowfield";
+    return null;
+  }
+
+  /** Keep the emitter matching the region under the camera centre running. */
+  private updateAmbientParticles(): void {
+    const kinds = Object.keys(this.ambientEmitters) as AmbientKind[];
+    if (kinds.length === 0) return;
+    const detail = this.detail;
+    if (!detail || !detail.region.isOverworld) return;
+    const view = this.cameras.main.worldView;
+    const { width, height, tileData } = detail.map;
+    const tx = width > 0 ? Math.floor((view.x + view.width / 2) / TILE_SIZE) : -1;
+    const ty = height > 0 ? Math.floor((view.y + view.height / 2) / TILE_SIZE) : -1;
+    let kind: AmbientKind | null = null;
+    if (tx >= 0 && ty >= 0 && tx < width && ty < height) {
+      kind = this.ambientKindForTile(tileData[ty * width + tx] ?? 0);
+    }
+    for (const k of kinds) {
+      const emitter = this.ambientEmitters[k];
+      if (!emitter) continue;
+      if (k === kind) {
+        emitter.setPosition(view.x, view.y);
+        emitter.start();
+      } else if (emitter.emitting) {
+        emitter.stop();
+      }
+    }
   }
 
   /** Warm motes drifting over the overworld. Purely cosmetic; interiors stay calm. */
@@ -714,12 +827,8 @@ export class WorldScene extends Phaser.Scene {
       if (layer) {
         layer.setDepth(-100);
         layer.setCollision([...NON_WALKABLE_TILE_IDS]);
-        if (detail.region.isOverworld) {
-          layer.forEachTile((tile) => {
-            const tint = overworldBiomeTint(tile.x, tile.y);
-            if (tint !== 0xffffff) tile.tint = tint;
-          });
-        }
+        // World Gen 2.0: each region has its own ground tile family now, so the
+        // old per-tile biome tint is gone — the artwork carries the climate.
         this.tileLayer = layer;
         this.tileCollider = this.physics.add.collider(this.player, layer);
       }
@@ -789,10 +898,14 @@ export class WorldScene extends Phaser.Scene {
         const frame = this.safeFrame(ASSET_KEYS.objects, desiredFrame, fallbackFrame);
         const x = (obj.positionX + 0.5) * TILE_SIZE;
         const y = (obj.positionY + 1) * TILE_SIZE;
-        const sprite = this.add
-          .sprite(x, y, ASSET_KEYS.objects, frame)
-          .setOrigin(0.5, 1)
-          .setDepth(y - 1);
+        // World Gen 2.0: `variant` can name a frame in the props atlas (a tree,
+        // a lantern, a fountain…). When it does, that artwork replaces the
+        // generic 16x16 objects.png glyph. Depth still keys off the object's
+        // feet (`y`), so a tall tree sorts correctly against the player.
+        const prop = this.propFrame(obj.variant);
+        const sprite = prop
+          ? this.add.sprite(x, y, ASSET_KEYS.props, prop).setOrigin(0.5, 1).setDepth(y - 1)
+          : this.add.sprite(x, y, ASSET_KEYS.objects, frame).setOrigin(0.5, 1).setDepth(y - 1);
         if (
           obj.objectType === "book" &&
           obj.linkedEntryId != null &&
@@ -1188,6 +1301,25 @@ export class WorldScene extends Phaser.Scene {
     return 0;
   }
 
+  /**
+   * Resolve an object `variant` to a frame name in the props atlas, or null
+   * when the variant is not a prop (legacy `biome:…` / theme variants fall back
+   * to the 16x16 objects.png sheet).
+   */
+  private propFrame(name: string | null | undefined): string | null {
+    if (!name) return null;
+    if (!this.textures.exists(ASSET_KEYS.props)) return null;
+    let available = this.frameCache.get(ASSET_KEYS.props);
+    if (!available) {
+      available = new Set<string>();
+      const texture = this.textures.get(ASSET_KEYS.props);
+      const frames = (texture?.frames ?? {}) as Record<string, Phaser.Textures.Frame>;
+      for (const key of Object.keys(frames)) available.add(key);
+      this.frameCache.set(ASSET_KEYS.props, available);
+    }
+    return available.has(name) ? name : null;
+  }
+
   // ---------------------------------------------------------------------------
   // Spawn / teleport
   // ---------------------------------------------------------------------------
@@ -1312,6 +1444,9 @@ export class WorldScene extends Phaser.Scene {
 
     // Villagers stroll about and drift toward the player when close.
     this.updateNpcs(time, delta);
+
+    // Regional weather (leaves / snow / fireflies / pollen) follows the camera.
+    this.updateAmbientParticles();
 
     // Interaction target + pulsing marker.
     if (this.inputEnabled) {

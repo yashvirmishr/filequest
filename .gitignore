@@ -18,3 +18,7 @@ Thumbs.db
 *.db-wal
 .env
 .env.*
+# local world-preview dumps (tools/preview_world.mjs)
+world-dump.json
+# ad-hoc verification build dirs
+src-tauri/target-verify/

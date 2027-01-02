@@ -3,11 +3,11 @@
     "id": "terrain",
     "file": "assets/tiles/terrain.png",
     "category": "tiles",
-    "width": 368,
+    "width": 912,
     "height": 16,
     "frameWidth": 16,
     "frameHeight": 16,
-    "frames": 23,
+    "frames": 57,
     "frameNames": [
       "grass",
       "grass_alt",
@@ -31,8 +31,51 @@
       "rug_teal",
       "wall_art",
       "rug_cream",
-      "plank_floor_alt"
+      "plank_floor_alt",
+      "meadow_grass",
+      "meadow_grass_alt",
+      "meadow_flowers",
+      "meadow_flowers_lush",
+      "meadow_dirt",
+      "meadow_dirt_alt",
+      "autumn_grass",
+      "autumn_grass_alt",
+      "autumn_leaves",
+      "autumn_leaves_alt",
+      "autumn_dirt",
+      "autumn_path",
+      "lakeside_grass",
+      "lakeside_grass_alt",
+      "lakeside_flowers",
+      "lakeside_sand",
+      "lakeside_sand_alt",
+      "lakeside_cobble",
+      "snow_ground",
+      "snow_ground_alt",
+      "snow_plain",
+      "snow_sprigs",
+      "snow_ice",
+      "snow_cobble",
+      "snow_cobble_alt",
+      "campus_cobble",
+      "campus_cobble_alt",
+      "plaza_tile",
+      "plaza_tile_alt",
+      "campus_cobble_dark",
+      "stone_grass_edge",
+      "sand_grass_edge",
+      "bridge_h",
+      "bridge_v"
     ],
+    "tileset": "terrain",
+    "biomes": [
+      "campus",
+      "meadow",
+      "autumn",
+      "lakeside",
+      "snowfield"
+    ],
+    "animation": null,
     "collision": {
       "shape": "none",
       "width": 0,
@@ -40,8 +83,138 @@
       "offsetX": 0,
       "offsetY": 0
     },
-    "source": "Kenney CC0 tiny-town tilemap_packed.png frames 0,2,40,48,72; Kenney CC0 micro-roguelike tilemap_colored reference frames 30,31 (water palette reference); frames 2,3,15 (path variants), 4 (water), 6 (plank floor), 9 (window wall), 10 (doorway), 11 (carpet), 12 (void), 13 (grass tufts), 14 (grass pebbles) composed by tools/process_assets.mjs from tiny-town palette",
-    "licence": "CC0-1.0"
+    "source": "Kenney CC0 tiny-town tilemap_packed.png frames 0,2,40,48,72; Kenney CC0 micro-roguelike tilemap_colored reference frames 30,31 (water palette reference); frames 2,3,15 (path variants), 4 (water), 6 (plank floor), 9 (window wall), 10 (doorway), 11 (carpet), 12 (void), 13 (grass tufts), 14 (grass pebbles) composed by tools/process_assets.mjs from tiny-town palette; world-gen-2 appended frames 23-56 cropped, alpha-cut, palette-quantised and packed by tools/extract_world_assets.mjs from: ai:unrecorded-tool unrecorded-date raw:Colourful 16-Bit Terrain Tileset.png (frames: 23:meadow_grass, 24:meadow_grass_alt, 25:meadow_flowers, 26:meadow_flowers_lush, 27:meadow_dirt, 28:meadow_dirt_alt, 48:campus_cobble, 49:campus_cobble_alt, 53:stone_grass_edge, 54:sand_grass_edge); ai:unrecorded-tool unrecorded-date raw:Autumn Forest Pixel Art Tileset.png (frames: 29:autumn_grass, 30:autumn_grass_alt, 31:autumn_leaves, 32:autumn_leaves_alt, 33:autumn_dirt, 34:autumn_path); ai:unrecorded-tool unrecorded-date raw:Lakeside Fantasy Pixel Art Tileset.png (frames: 35:lakeside_grass, 36:lakeside_grass_alt, 37:lakeside_flowers, 38:lakeside_sand, 39:lakeside_sand_alt, 40:lakeside_cobble); ai:unrecorded-tool unrecorded-date raw:Winter Fantasy Pixel Art Asset Sheet.png (frames: 41:snow_ground, 42:snow_ground_alt, 43:snow_plain, 44:snow_sprigs, 45:snow_ice, 46:snow_cobble, 47:snow_cobble_alt); ai:unrecorded-tool unrecorded-date raw:Pastel Meadow RPG Sprite Atlas-2.png (frames: 50:plaza_tile, 51:plaza_tile_alt, 52:campus_cobble_dark); ai:unrecorded-tool unrecorded-date raw:Fantasy Town RPG Tileset Sprite Sheet.png (frames: 55:bridge_h, 56:bridge_v)",
+    "licence": [
+      "CC0-1.0",
+      "Original-CC0"
+    ],
+    "tileRoles": {
+      "shared": {
+        "water": 4,
+        "sand": 5,
+        "grass": 0,
+        "grassAlt": 1,
+        "path": 2,
+        "pathAlt": 3,
+        "pathAlt2": 15,
+        "grassTufts": 13,
+        "grassPebbles": 14,
+        "stoneEdge": 53,
+        "sandEdge": 54,
+        "bridgeH": 55,
+        "bridgeV": 56
+      },
+      "campus": {
+        "grass": [
+          0,
+          1,
+          13,
+          14
+        ],
+        "path": [
+          2,
+          3,
+          15
+        ],
+        "paving": [
+          48,
+          49,
+          50,
+          51,
+          52
+        ],
+        "pavingAccent": [
+          45,
+          47
+        ],
+        "edge": [
+          53,
+          54
+        ]
+      },
+      "meadow": {
+        "grass": [
+          0,
+          1,
+          23,
+          24
+        ],
+        "flowers": [
+          25,
+          26
+        ],
+        "path": [
+          2,
+          3,
+          15,
+          27,
+          28
+        ],
+        "edge": [
+          53,
+          54
+        ]
+      },
+      "autumn": {
+        "grass": [
+          29,
+          30
+        ],
+        "litter": [
+          31,
+          32
+        ],
+        "path": [
+          33,
+          34
+        ],
+        "edge": [
+          53
+        ]
+      },
+      "lakeside": {
+        "grass": [
+          35,
+          36
+        ],
+        "flowers": [
+          37
+        ],
+        "sand": [
+          5,
+          38,
+          39
+        ],
+        "cobble": [
+          40
+        ],
+        "edge": [
+          54
+        ],
+        "bridge": [
+          55,
+          56
+        ]
+      },
+      "snowfield": {
+        "snow": [
+          41,
+          42,
+          43,
+          44
+        ],
+        "ice": [
+          45
+        ],
+        "cobble": [
+          46,
+          47
+        ],
+        "edge": [
+          53
+        ]
+      }
+    }
   },
   {
     "id": "water",
@@ -58,6 +231,20 @@
       "shimmer_2",
       "shimmer_3"
     ],
+    "tileset": "water",
+    "biomes": [
+      "*"
+    ],
+    "animation": {
+      "frameRate": 5,
+      "repeat": -1,
+      "frames": [
+        0,
+        1,
+        2,
+        3
+      ]
+    },
     "animated": {
       "frames": 4,
       "fps": 5
@@ -81,13 +268,6 @@
     "frameWidth": 16,
     "frameHeight": 24,
     "frames": 16,
-    "collision": {
-      "shape": "box",
-      "width": 12,
-      "height": 10,
-      "offsetX": 2,
-      "offsetY": 14
-    },
     "frameNames": [
       "down_idle",
       "down_step_left",
@@ -106,6 +286,18 @@
       "up_idle_2",
       "up_step_right"
     ],
+    "tileset": "player",
+    "biomes": [
+      "*"
+    ],
+    "animation": null,
+    "collision": {
+      "shape": "box",
+      "width": 12,
+      "height": 10,
+      "offsetX": 2,
+      "offsetY": 14
+    },
     "source": "composed by tools/process_assets.mjs (4-direction top-down adventurer, right derived by horizontal flip of left; walk frames use 1px arm swing + 2px leg stride and 1px body bob)",
     "licence": "CC0-1.0"
   },
@@ -113,11 +305,34 @@
     "id": "buildings",
     "file": "assets/sprites/buildings.png",
     "category": "building",
-    "width": 288,
+    "width": 768,
     "height": 48,
     "frameWidth": 48,
     "frameHeight": 48,
-    "frames": 6,
+    "frames": 16,
+    "frameNames": [
+      "observatory",
+      "laboratory",
+      "archive",
+      "district",
+      "garden",
+      "village",
+      "academy",
+      "hall",
+      "sanctum",
+      "observatory_dome",
+      "alchemy",
+      "shop",
+      "market",
+      "cottage",
+      "inn",
+      "greenhouse"
+    ],
+    "tileset": "buildings",
+    "biomes": [
+      "campus"
+    ],
+    "animation": null,
     "collision": {
       "shape": "box",
       "width": 44,
@@ -125,16 +340,11 @@
       "offsetX": 2,
       "offsetY": 20
     },
-    "frameNames": [
-      "observatory",
-      "laboratory",
-      "archive",
-      "district",
-      "garden",
-      "village"
-    ],
-    "source": "composed by tools/process_assets.mjs in tiny-town palette (observatory, laboratory, archive, district, garden, village; olive/amber/stone pixel forms inspired by tiny-town building tiles 53-83)",
-    "licence": "CC0-1.0"
+    "source": "composed by tools/process_assets.mjs in tiny-town palette (observatory, laboratory, archive, district, garden, village; olive/amber/stone pixel forms inspired by tiny-town building tiles 53-83); world-gen-2 appended frames 6-15 (48x48, bottom-centre fitted) cropped and palette-quantised by tools/extract_world_assets.mjs from: ai:unrecorded-tool unrecorded-date raw:Fantasy Town Building Sprite Sheet.png (frames: 6:academy, 7:hall, 8:sanctum, 9:observatory_dome, 10:alchemy, 11:shop, 12:market, 13:cottage, 14:inn, 15:greenhouse)",
+    "licence": [
+      "CC0-1.0",
+      "Original-CC0"
+    ]
   },
   {
     "id": "objects",
@@ -145,13 +355,6 @@
     "frameWidth": 16,
     "frameHeight": 16,
     "frames": 28,
-    "collision": {
-      "shape": "box",
-      "width": 12,
-      "height": 10,
-      "offsetX": 2,
-      "offsetY": 5
-    },
     "frameNames": [
       "building",
       "cabinet",
@@ -182,7 +385,1006 @@
       "shelf_decor",
       "stool"
     ],
+    "tileset": "objects",
+    "biomes": [
+      "*"
+    ],
+    "animation": null,
+    "collision": {
+      "shape": "box",
+      "width": 12,
+      "height": 10,
+      "offsetX": 2,
+      "offsetY": 5
+    },
     "source": "Kenney CC0 tiny-town tilemap_packed.png frames 4 (tree), 5 (bush), 71 (noticeboard), 83 (sign); Kenney CC0 tiny-dungeon tilemap_packed.png frames 75 (cabinet), 65 (computer); Kenney CC0 roguelike-rpg-pack roguelikeSheet_transparent.png frames 750 (rock), 543 (flower), 82 (bench); frames 0,2,5,9,10,14,15,16,17 composed by tools/process_assets.mjs",
     "licence": "CC0-1.0"
+  },
+  {
+    "id": "props",
+    "file": "assets/sprites/props.png",
+    "atlas": "assets/sprites/props.json",
+    "category": "prop",
+    "width": 512,
+    "height": 184,
+    "frameWidth": 0,
+    "frameHeight": 0,
+    "frames": 98,
+    "frameNames": [
+      "tree_oak",
+      "tree_oak2",
+      "tree_round",
+      "tree_round2",
+      "tree_apple",
+      "tree_cherry",
+      "tree_big",
+      "tree_willow",
+      "tree_pine",
+      "tree_pine2",
+      "tree_purple",
+      "tree_sapling",
+      "tree_autumn_orange",
+      "tree_autumn_red",
+      "tree_autumn_green",
+      "tree_autumn_yellow",
+      "tree_autumn_tall",
+      "tree_autumn_big",
+      "tree_ancient",
+      "tree_lake_cherry",
+      "tree_lake_pine",
+      "tree_lake",
+      "tree_snow_pine",
+      "tree_snow_pine2",
+      "tree_snow_pine3",
+      "tree_snow_fir",
+      "bush_green",
+      "bush_flower",
+      "bush_berry",
+      "bush_meadow",
+      "bush_meadow2",
+      "bush_autumn",
+      "bush_autumn2",
+      "bush_autumn_red",
+      "bush_lake",
+      "snow_mound",
+      "snow_mound2",
+      "reed",
+      "reed_cattail",
+      "grass_tuft",
+      "mushroom_red",
+      "mushroom_brown",
+      "fern",
+      "rock_gray",
+      "rock_big",
+      "rock_small",
+      "rock_autumn",
+      "rock_mossy",
+      "rock_snow",
+      "rock_lake",
+      "log",
+      "stump",
+      "log_big",
+      "log_fallen",
+      "stone_pillar",
+      "lantern_pillar",
+      "flower_white",
+      "flower_yellow",
+      "flower_pink",
+      "flower_blue",
+      "flower_red",
+      "lamp_post",
+      "lamp_post_tall",
+      "lantern_post",
+      "lantern_warm",
+      "lantern_snow",
+      "bench",
+      "bench_alt",
+      "bench_lake",
+      "signpost",
+      "signpost_alt",
+      "mailbox",
+      "mailbox_red",
+      "notice_board",
+      "fountain",
+      "fountain_frozen",
+      "fountain_crystal",
+      "statue",
+      "statue_alt",
+      "crate",
+      "barrel",
+      "barrel_alt",
+      "fence_wood",
+      "fence_stone",
+      "fence_wood_long",
+      "gate_garden",
+      "banner",
+      "banner_blue",
+      "gate_wood",
+      "gate_stone",
+      "stall_market",
+      "planter_flowers",
+      "well",
+      "pavilion_green",
+      "gazebo_lake",
+      "ruin_stone",
+      "tree_autumn_small",
+      "snowman"
+    ],
+    "tileset": "props",
+    "biomes": [
+      "*"
+    ],
+    "animation": null,
+    "anchor": "bottom-centre",
+    "propSpecs": {
+      "tree_oak": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 46
+      },
+      "tree_oak2": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 48
+      },
+      "tree_round": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 44
+      },
+      "tree_round2": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 44
+      },
+      "tree_apple": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 34
+      },
+      "tree_cherry": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 38
+      },
+      "tree_big": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 48
+      },
+      "tree_willow": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 46
+      },
+      "tree_pine": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 44
+      },
+      "tree_pine2": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 48
+      },
+      "tree_purple": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 38
+      },
+      "tree_sapling": {
+        "solid": false,
+        "foot": null,
+        "h": 16
+      },
+      "tree_autumn_orange": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 40
+      },
+      "tree_autumn_red": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 40
+      },
+      "tree_autumn_green": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 40
+      },
+      "tree_autumn_yellow": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 40
+      },
+      "tree_autumn_tall": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 46
+      },
+      "tree_autumn_big": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 48
+      },
+      "tree_ancient": {
+        "solid": true,
+        "foot": [
+          3,
+          2
+        ],
+        "h": 64,
+        "w": 64
+      },
+      "tree_lake_cherry": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 36
+      },
+      "tree_lake_pine": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 40
+      },
+      "tree_lake": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 38
+      },
+      "tree_snow_pine": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 48
+      },
+      "tree_snow_pine2": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 32
+      },
+      "tree_snow_pine3": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 32
+      },
+      "tree_snow_fir": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 36
+      },
+      "bush_green": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 13
+      },
+      "bush_flower": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 14
+      },
+      "bush_berry": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 14
+      },
+      "bush_meadow": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 14
+      },
+      "bush_meadow2": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 12
+      },
+      "bush_autumn": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 16
+      },
+      "bush_autumn2": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 16
+      },
+      "bush_autumn_red": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 13
+      },
+      "bush_lake": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 13
+      },
+      "snow_mound": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 12
+      },
+      "snow_mound2": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 12
+      },
+      "reed": {
+        "solid": false,
+        "foot": null,
+        "h": 16
+      },
+      "reed_cattail": {
+        "solid": false,
+        "foot": null,
+        "h": 18
+      },
+      "grass_tuft": {
+        "solid": false,
+        "foot": null,
+        "h": 16
+      },
+      "mushroom_red": {
+        "solid": false,
+        "foot": null,
+        "h": 9
+      },
+      "mushroom_brown": {
+        "solid": false,
+        "foot": null,
+        "h": 8
+      },
+      "fern": {
+        "solid": false,
+        "foot": null,
+        "h": 14
+      },
+      "rock_gray": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 12
+      },
+      "rock_big": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 14
+      },
+      "rock_small": {
+        "solid": false,
+        "foot": null,
+        "h": 8
+      },
+      "rock_autumn": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 12
+      },
+      "rock_mossy": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 22
+      },
+      "rock_snow": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 12
+      },
+      "rock_lake": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 12
+      },
+      "log": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 12
+      },
+      "stump": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 14
+      },
+      "log_big": {
+        "solid": true,
+        "foot": [
+          2,
+          1
+        ],
+        "h": 14
+      },
+      "log_fallen": {
+        "solid": false,
+        "foot": null,
+        "h": 10
+      },
+      "stone_pillar": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 34
+      },
+      "lantern_pillar": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 34
+      },
+      "flower_white": {
+        "solid": false,
+        "foot": null,
+        "h": 9
+      },
+      "flower_yellow": {
+        "solid": false,
+        "foot": null,
+        "h": 10
+      },
+      "flower_pink": {
+        "solid": false,
+        "foot": null,
+        "h": 9
+      },
+      "flower_blue": {
+        "solid": false,
+        "foot": null,
+        "h": 10
+      },
+      "flower_red": {
+        "solid": false,
+        "foot": null,
+        "h": 9
+      },
+      "lamp_post": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 28
+      },
+      "lamp_post_tall": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 32
+      },
+      "lantern_post": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 26
+      },
+      "lantern_warm": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 26
+      },
+      "lantern_snow": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 28
+      },
+      "bench": {
+        "solid": true,
+        "foot": [
+          2,
+          1
+        ],
+        "h": 14
+      },
+      "bench_alt": {
+        "solid": true,
+        "foot": [
+          2,
+          1
+        ],
+        "h": 14
+      },
+      "bench_lake": {
+        "solid": true,
+        "foot": [
+          2,
+          1
+        ],
+        "h": 12
+      },
+      "signpost": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 18
+      },
+      "signpost_alt": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 18
+      },
+      "mailbox": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 16
+      },
+      "mailbox_red": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 16
+      },
+      "notice_board": {
+        "solid": true,
+        "foot": [
+          2,
+          1
+        ],
+        "h": 30
+      },
+      "fountain": {
+        "solid": true,
+        "foot": [
+          3,
+          2
+        ],
+        "h": 36
+      },
+      "fountain_frozen": {
+        "solid": true,
+        "foot": [
+          3,
+          2
+        ],
+        "h": 34
+      },
+      "fountain_crystal": {
+        "solid": true,
+        "foot": [
+          3,
+          2
+        ],
+        "h": 48,
+        "w": 56
+      },
+      "statue": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 30
+      },
+      "statue_alt": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 30
+      },
+      "crate": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 12
+      },
+      "barrel": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 14
+      },
+      "barrel_alt": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 16
+      },
+      "fence_wood": {
+        "solid": true,
+        "foot": [
+          2,
+          1
+        ],
+        "h": 12
+      },
+      "fence_stone": {
+        "solid": true,
+        "foot": [
+          2,
+          1
+        ],
+        "h": 12
+      },
+      "fence_wood_long": {
+        "solid": true,
+        "foot": [
+          2,
+          1
+        ],
+        "h": 12
+      },
+      "gate_garden": {
+        "solid": true,
+        "foot": [
+          3,
+          1
+        ],
+        "h": 32
+      },
+      "banner": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 32
+      },
+      "banner_blue": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 22
+      },
+      "gate_wood": {
+        "solid": true,
+        "foot": [
+          3,
+          1
+        ],
+        "h": 30
+      },
+      "gate_stone": {
+        "solid": true,
+        "foot": [
+          3,
+          1
+        ],
+        "h": 34
+      },
+      "stall_market": {
+        "solid": true,
+        "foot": [
+          2,
+          1
+        ],
+        "h": 36
+      },
+      "planter_flowers": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 12
+      },
+      "well": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 26
+      },
+      "pavilion_green": {
+        "solid": true,
+        "foot": [
+          3,
+          2
+        ],
+        "h": 48,
+        "w": 56
+      },
+      "gazebo_lake": {
+        "solid": true,
+        "foot": [
+          3,
+          2
+        ],
+        "h": 44,
+        "w": 52
+      },
+      "ruin_stone": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 30
+      },
+      "tree_autumn_small": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 24
+      },
+      "snowman": {
+        "solid": true,
+        "foot": [
+          1,
+          1
+        ],
+        "h": 20
+      }
+    },
+    "collision": {
+      "shape": "none",
+      "width": 0,
+      "height": 0,
+      "offsetX": 0,
+      "offsetY": 0
+    },
+    "source": "cropped from raw AI sheets, alpha-cut, scale-normalised to logical pixel heights and palette-quantised by tools/extract_world_assets.mjs from: ai:unrecorded-tool unrecorded-date raw:Pixel Art Meadow Tileset Collection-1.png (frames: tree_oak, tree_round, tree_round2, bush_meadow, bush_meadow2, grass_tuft, fern, rock_gray, rock_big, rock_small, log, stump, bench, bench_alt, crate, fence_wood, fence_stone, banner, planter_flowers, pavilion_green, ruin_stone); ai:unrecorded-tool unrecorded-date raw:Enchanted Forest Sprite Sheet-1.png (frames: tree_oak2, tree_apple, tree_cherry, tree_big, tree_willow, tree_pine, tree_pine2, tree_purple, tree_sapling, tree_snow_pine2, tree_snow_pine3, bush_green, bush_flower, bush_berry, reed, mushroom_red, mushroom_brown, flower_white, flower_yellow, flower_pink); ai:unrecorded-tool unrecorded-date raw:Autumn Forest Pixel Art Tileset.png (frames: tree_autumn_orange, tree_autumn_red, tree_autumn_green, tree_autumn_yellow, tree_autumn_tall, tree_autumn_big, tree_ancient, bush_autumn, bush_autumn2, bush_autumn_red, rock_autumn, rock_mossy, log_big, log_fallen, stone_pillar, lantern_pillar, lantern_warm, fence_wood_long, tree_autumn_small); ai:unrecorded-tool unrecorded-date raw:Lakeside Fantasy Pixel Art Tileset.png (frames: tree_lake_cherry, tree_lake_pine, tree_lake, bush_lake, rock_lake, lantern_post, bench_lake, fountain, gate_garden, gazebo_lake); ai:unrecorded-tool unrecorded-date raw:Winter Fantasy Pixel Art Asset Sheet.png (frames: tree_snow_pine, tree_snow_fir, snow_mound, snow_mound2, rock_snow, lantern_snow, fountain_frozen, snowman); ai:unrecorded-tool unrecorded-date raw:Pixel Art Woodland Asset Sheet-2.png (frames: reed_cattail, flower_blue, flower_red); ai:unrecorded-tool unrecorded-date raw:Fantasy Town RPG Tileset Sprite Sheet.png (frames: lamp_post, lamp_post_tall, signpost, signpost_alt, mailbox, mailbox_red, notice_board, statue, statue_alt, barrel, barrel_alt, banner_blue, gate_wood, gate_stone, stall_market, well); ai:unrecorded-tool unrecorded-date raw:Fantasy Academy Landmark Sprite Sheet.png (frames: fountain_crystal)",
+    "licence": "Original-CC0"
+  },
+  {
+    "id": "particles",
+    "file": "assets/sprites/particles.png",
+    "atlas": "assets/sprites/particles.json",
+    "category": "particles",
+    "width": 256,
+    "height": 12,
+    "frameWidth": 12,
+    "frameHeight": 12,
+    "frames": 14,
+    "frameNames": [
+      "firefly_0",
+      "firefly_1",
+      "firefly_2",
+      "leaf_autumn_0",
+      "leaf_autumn_1",
+      "leaf_autumn_2",
+      "leaf_autumn_3",
+      "leaf_green_0",
+      "leaf_green_1",
+      "snow_0",
+      "snow_1",
+      "snow_2",
+      "sparkle_0",
+      "sparkle_1"
+    ],
+    "tileset": "particles",
+    "biomes": [
+      "*"
+    ],
+    "animation": null,
+    "groups": {
+      "firefly": [
+        "firefly_0",
+        "firefly_1",
+        "firefly_2"
+      ],
+      "leaf_autumn": [
+        "leaf_autumn_0",
+        "leaf_autumn_1",
+        "leaf_autumn_2",
+        "leaf_autumn_3"
+      ],
+      "leaf_green": [
+        "leaf_green_0",
+        "leaf_green_1"
+      ],
+      "snow": [
+        "snow_0",
+        "snow_1",
+        "snow_2"
+      ],
+      "sparkle": [
+        "sparkle_0",
+        "sparkle_1"
+      ]
+    },
+    "anchor": "centre",
+    "collision": {
+      "shape": "none",
+      "width": 0,
+      "height": 0,
+      "offsetX": 0,
+      "offsetY": 0
+    },
+    "source": "ambient particle sprites (fireflies, leaves, petals, snow, sparkles) cropped and quantised by tools/extract_world_assets.mjs from: ai:unrecorded-tool unrecorded-date raw:Pixel Art RPG Environmental Sprite Sheet.png (frames: firefly_0, firefly_1, firefly_2, leaf_autumn_0, leaf_autumn_1, leaf_autumn_2, leaf_autumn_3, leaf_green_0, leaf_green_1, snow_0, snow_1, snow_2, sparkle_0, sparkle_1)",
+    "licence": "Original-CC0"
+  },
+  {
+    "id": "waterfall",
+    "file": "assets/sprites/waterfall.png",
+    "atlas": "assets/sprites/waterfall.json",
+    "category": "prop",
+    "width": 512,
+    "height": 76,
+    "frameWidth": 56,
+    "frameHeight": 72,
+    "frames": 5,
+    "frameNames": [
+      "fall_0",
+      "fall_1",
+      "fall_2",
+      "fall_3",
+      "fall_4"
+    ],
+    "tileset": "waterfall",
+    "biomes": [
+      "lakeside",
+      "autumn",
+      "meadow"
+    ],
+    "animation": {
+      "frameRate": 6,
+      "repeat": -1,
+      "frames": [
+        0,
+        1,
+        2,
+        3,
+        4
+      ]
+    },
+    "anchor": "bottom-centre",
+    "collision": {
+      "shape": "none",
+      "width": 0,
+      "height": 0,
+      "offsetX": 0,
+      "offsetY": 0
+    },
+    "source": "5-frame animated cliff waterfall cropped from: ai:unrecorded-tool unrecorded-date raw:Pixel Art RPG Environmental Sprite Sheet.png (frames: fall_0, fall_1, fall_2, fall_3, fall_4)",
+    "licence": "Original-CC0"
   }
 ]

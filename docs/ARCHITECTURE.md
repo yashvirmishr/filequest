@@ -79,8 +79,55 @@ Key types (see files for the full definitions):
 | 13 | grass with tufts | yes |
 | 14 | grass with pebbles | yes |
 | 15 | path_alt2 (worn stone) | yes |
+| 16 | checker floor (interior) | yes |
+| 17 | plank floor dark (interior) | yes |
+| 18 | rug red (interior) | yes |
+| 19 | rug teal (interior) | yes |
+| 20 | wall art (interior) | yes |
+| 21 | rug cream (interior) | yes |
+| 22 | plank floor alt (interior) | yes |
+| 23 | meadow_grass | yes |
+| 24 | meadow_grass_alt | yes |
+| 25 | meadow_flowers | yes |
+| 26 | meadow_flowers_lush | yes |
+| 27 | meadow_dirt (Meadow road) | yes |
+| 28 | meadow_dirt_alt (Meadow road) | yes |
+| 29 | autumn_grass | yes |
+| 30 | autumn_grass_alt | yes |
+| 31 | autumn_leaves | yes |
+| 32 | autumn_leaves_alt | yes |
+| 33 | autumn_dirt (Autumn road) | yes |
+| 34 | autumn_path (Autumn road) | yes |
+| 35 | lakeside_grass | yes |
+| 36 | lakeside_grass_alt | yes |
+| 37 | lakeside_flowers | yes |
+| 38 | lakeside_sand (Lakeside shore) | yes |
+| 39 | lakeside_sand_alt (Lakeside shore) | yes |
+| 40 | lakeside_cobble (Lakeside road) | yes |
+| 41 | snow_ground | yes |
+| 42 | snow_ground_alt | yes |
+| 43 | snow_plain (Snowfield shore) | yes |
+| 44 | snow_sprigs | yes |
+| 45 | snow_ice (frozen lake, walkable) | yes |
+| 46 | snow_cobble (Snowfield road) | yes |
+| 47 | snow_cobble_alt (Snowfield road) | yes |
+| 48 | campus_cobble | yes |
+| 49 | campus_cobble_alt | yes |
+| 50 | plaza_tile | yes |
+| 51 | plaza_tile_alt | yes |
+| 52 | campus_cobble_dark (inlaid street) | yes |
+| 53 | stone_grass_edge | yes |
+| 54 | sand_grass_edge | yes |
+| 55 | bridge_h | yes |
+| 56 | bridge_v | yes |
 
 `water.png` is a separate 4-frame 16×16 sheet animated over water tile 4.
+
+The tile registry is **append-only**: `MAX_TILE_ID` (56) must equal the last frame index in
+`terrain.png`, and both sides of the mirror (`src-tauri/src/world/tiles.rs`
+`NON_WALKABLE_TILE_IDS` and `src/game/tiles.ts` `NON_WALKABLE_TILE_IDS`) must list the same
+blocking ids. World Gen 2.0 ids 23..56 are the per-region ground families (meadow, autumn,
+lakeside, snowfield), campus paving, terrain transitions and bridges.
 
 ### Object types & interaction types
 
@@ -268,11 +315,19 @@ Source packs (CC0, Kenney): `assets_raw/kenney/{tiny-town,tiny-dungeon,roguelike
 
 | File | Sheet layout | Frame meaning |
 |---|---|---|
-| `public/assets/tiles/terrain.png` | 16×16 tiles, 13 frames in 1 row (208×16) — or 8×2 grid | frame id == `WorldMapData.tileData` value (0..12) |
+| `public/assets/tiles/terrain.png` | 16×16 tiles, 57 frames in 1 row (912×16) | frame id == `WorldMapData.tileData` value (0..56) |
 | `public/assets/sprites/player.png` | 16×24 frames, 4 cols × 4 rows: rows = down, left, right, up; cols = walk frames | top-down character with idle + 3 walk frames |
-| `public/assets/sprites/buildings.png` | 48×48 frames, 6 frames in 1 row (288×48) | order: observatory, laboratory, archive, district, garden, village |
-| `public/assets/sprites/objects.png` | 16×16 frames, one row (or grid), index == `OBJECT_FRAMES[type]` (0..13) | building, cabinet, book, noticeboard, computer, portal, tree, bush, rock, lantern, fountain, sign, flower, bench |
-| `public/assets/manifest.json` | — | array of `{ id, file, category, width, height, frameWidth, frameHeight, frames, collision, source, licence }` |
+| `public/assets/sprites/buildings.png` | 48×48 frames, 16 frames in 1 row | order: observatory, laboratory, archive, district, garden, village, … (see `BUILDING_FRAMES`) |
+| `public/assets/sprites/objects.png` | 16×16 frames, index == `OBJECT_FRAMES[type]` (0..27) | building, cabinet, book, noticeboard, computer, portal, tree, bush, rock, lantern, fountain, sign, flower, bench, npc, study_desk, shrine, cabinet_virtual, table, chair, plant, lamp, bed, counter, wardrobe, painting, shelf_decor, stool |
+| `public/assets/sprites/props.png` + `props.json` | TexturePacker **hash atlas**, per-frame sizes | World Gen 2.0 world props. An object whose `variant` equals an atlas frame name (`tree_oak`, `lamp_post`, `fountain`, …) renders that frame instead of the 16×16 glyph |
+| `public/assets/sprites/particles.png` + `particles.json` | 12×12 atlas | ambient particle sprites (fireflies, autumn leaves, snow, sparkles) |
+| `public/assets/sprites/waterfall.png` + `waterfall.json` | 56×72 × 5 frames | animated waterfall landmark |
+| `public/assets/manifest.json` | — | array of `{ id, file, category, width, height, frameWidth, frameHeight, frames, frameNames, tileset, biomes, animation, collision, source, licence }` |
+
+`tools/validate_assets.mjs` checks every manifest entry (file exists, declared dimensions match the
+PNG, `frames * frameWidth == width`, valid licence enum, known biome keys). Raw source sheets for
+the World Gen 2.0 art live in `assets_raw/New Generated/` and are cut by
+`tools/extract_world_assets.mjs` (config: `tools/world_assets.config.mjs`).
 
 - **No anti-aliasing, nearest-neighbour only, 16px grid aligned, transparent PNGs.**
 - `collision`: `{ shape: "none" | "box", width, height, offsetX, offsetY }` in source pixels.

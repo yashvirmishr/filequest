@@ -1,18 +1,43 @@
 # World Generation
 
-Every folder in your chosen directory becomes a place you can walk through. The whole world is generated in Rust (`src-tauri/src/world.rs`) from a deterministic seed and stored in SQLite, so restarting the app shows the exact same map.
+Every folder in your chosen directory becomes a place you can walk through. The whole world is generated in Rust (`src-tauri/src/world/`) from a deterministic seed and stored in SQLite, so restarting the app shows the exact same map.
 
-## Overworld (40 × 28 tiles)
+## Overworld (72 × 52 tiles) — World Gen 2.0
 
-- Outer 2-tile water border and a forest edge just inside it.
-- Four seeded **biome** bands: `meadow` (centre/south-east), `autumn-woods` (north-west), `lakeside` (west/south-west around the pond) and `snowfield` (north-east). The north band is split along a seeded wavy line, so the same root always yields the same layout.
-- Biome-themed ground tiles and scatter (flowers, bushes) plus an edge ring of trees, bushes and rocks. Blocking decoration only ever sits on the outermost walkable ring, so it can never seal off the interior.
-- Dirt roads with three path variants linking the plaza to every building entrance.
-- A central plaza with the **noticeboard**, the **search terminal (computer)**, the fountain, the **Archivist NPC** and signposts.
-- Two ponds, scattered trees, bushes, rocks, flowers, lamps and district dressing themed to the nearby building.
-- **Four knowledge-gated district plots** (see below) reserved before any dressing so they never collide with buildings, ponds or decorations.
-- One **building** per top-level folder (up to 12). Each building is 3×3 tiles; its entrance tile triggers `enter_region`. Extra top-level folders beyond 12 remain reachable from the noticeboard and the browser panel.
+The overworld is a central **Campus Town** hub with four explorable regions around it.
+
+| Region | Position | Ground family | Identity |
+|---|---|---|---|
+| Autumn Woods | north-west | `autumn_*` | Dense maple forest, leaf litter, a grove of half-buried ruins |
+| Snowfield | north-east | `snow_*` | Packed snow, a walkable frozen lake, frosted pines, a frost monument |
+| Lakeside | south-west | `lakeside_*` | A large lake with a sand bank, a wooden pavilion and gazebo |
+| Meadow Commons | south-east | `meadow_*` | Open grassland, wildflower drifts, a small pond, a green pavilion |
+
+The four regions meet at the campus in the middle. Their borders are **warped**: the tile is pushed
+around by a low-frequency value-noise field before it is classified, so region edges wander and
+interlock instead of following straight lines. The same root always yields the same layout.
+
+- **Campus Town**: a paved plaza (fountain, noticeboard, search terminal, market stall, benches,
+  lanterns, sign) ringed by up to **16 building slots** — a north and south row plus a column on
+  each side. Inlaid streets join every entrance to the plaza, and stone / wooden **gates** mark the
+  way out to each region.
+- **Water**: the Lakeside lake with an organic shoreline, the Snowfield frozen lake (walkable ice),
+  a small meadow pond, and a **river** that drains the frozen lake down to the southern coast.
+  Regional trails paint a **bridge** wherever they cross water, so both banks stay connected.
+- **Regional trails** run from the plaza out to each knowledge district and to the Lakeside
+  pavilion, so every region is reachable on foot.
+- **Biome dressing**: trees, undergrowth (flowers, ferns, mushrooms, reeds, snow mounds) and rocks
+  placed from a coarse *forest-density* noise field — Autumn Woods is a real forest, the Snowfield
+  is dotted with frosted pines, the Meadow stays open. Blocking props never land on a road.
+- **Four knowledge-gated district plots** (see below) stay at fixed coordinates so they never
+  collide with buildings, ponds or decorations.
+- One **building** per top-level folder (up to 16). Each building is 3×3 tiles; its entrance tile
+  triggers `enter_region`. Extra top-level folders beyond 16 remain reachable from the noticeboard
+  and the browser panel.
 - A readable signpost beside every building.
+- **Navigation is validated**: a breadth-first search from the spawn tile must reach every building
+  entrance, every district plot and every region — the test suite asserts this for several seeds
+  and knowledge counts.
 
 ## Knowledge-gated districts
 
