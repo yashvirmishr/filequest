@@ -11,10 +11,31 @@ Version: **0.5.0-dev** · Stack: Tauri 2 · Rust · React 19 · TypeScript · Vi
 ## Features
 
 ### World
-- Deterministic, persistent overworld (40×28 tiles) with subject buildings for each top-level folder and interiors per region (28×20).
-- 16×16 tile grid, 4-direction player animation, tile + object collision, camera follow with adaptive zoom, fade zone transitions.
-- Rich terrain: three grass variants (plain, tufts, pebbles), three path variants, two ponds, forest edge, animated water, flowers, lamps and other decorations. Building name plaques label the campus.
-- Themed regions: each interior has its own floor pattern, rug shape and wall furniture (star lanterns and meteorites in observatories, herb planters in laboratories, reading lamps in archives, flower beds in gardens).
+- **World Gen 2.0**: a 72×52 overworld built as a central **Campus Town** hub with four explorable
+  regions around it — **Autumn Woods** (north-west), **Snowfield** (north-east), **Lakeside**
+  (south-west) and **Meadow Commons** (south-east). Region borders wander organically instead of
+  following straight lines, and each region has its own ground tile family.
+- **Campus Town**: a paved plaza with a fountain, noticeboard, search terminal, market stall,
+  benches and lanterns, ringed by up to 16 building slots (one per top-level folder), joined by
+  inlaid streets and marked by stone and wooden gates onto each region.
+- **Geography**: a large Lakeside lake with a sand bank, a walkable frozen lake in the Snowfield,
+  a meadow pond, and a river that drains the frozen lake down to the southern coast — bridged
+  wherever a regional trail crosses it. Wooden structures (pavilion, gazebo, ruins, monument,
+  well) mark each region.
+- **Biome dressing**: trees, undergrowth and rocks placed from a forest-density field, so Autumn
+  Woods is a dense maple forest, the Snowfield holds frosted pines, and the Meadows stay open.
+  Every prop is drawn from a per-prop atlas (tall trees, lanterns, fountains…), depth-sorted so
+  the player walks behind a trunk and in front of a fence.
+- **Ambient weather**: falling leaves in Autumn Woods, snow in the Snowfield, fireflies by the
+  Lakeside, drifting pollen over the Meadow — one emitter per region, only the region under the
+  camera emits, and it is disabled under reduced-motion.
+- Deterministic and persistent: the same folder always produces the same world, an older layout
+  is rebuilt once without losing region ids, discovered regions or learning data.
+- 16×16 tile grid, 4-direction player animation, tile + object collision, camera follow with
+  adaptive zoom, fade zone transitions. Building name plaques label the campus.
+- Themed interiors: each region's interior has its own floor pattern, rug shape and wall
+  furniture (star lanterns and meteorites in observatories, herb planters in laboratories,
+  reading lamps in archives, flower beds in gardens).
 - Interact with doors, shelves, books, noticeboard, search terminal, and the Archivist NPC (`WASD`/arrows, `E`, `TAB`, `M`, `ESC`). Click or tap the ground to walk there; click a building to walk to it and enter.
 - Highlight-in-world: search results can jump you to the right region and pulse the matching object.
 - Zone title card announces each region as you enter; lanterns flicker and warm motes drift over the campus.

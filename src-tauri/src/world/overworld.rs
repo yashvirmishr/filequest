@@ -637,13 +637,13 @@ fn paint_trail(
     let (x0, y0) = from;
     let (x1, y1) = to;
 
-    let mut paints: Vec<(i32, i32)> = Vec::new();
+    let mut paints: Vec<(i32, i32, bool)> = Vec::new();
     if (x1 - x0).abs() >= (y1 - y0).abs() {
         let step = if x1 >= x0 { 1 } else { -1 };
         let mut x = x0;
         loop {
             let wob = (value_noise(seed, "trail-v", x, y0, 5.0) - 0.5) * 2.4;
-            paints.push((x, (y0 as f32 + wob).round() as i32));
+            paints.push((x, (y0 as f32 + wob).round() as i32, true));
             if x == x1 {
                 break;
             }
@@ -652,7 +652,7 @@ fn paint_trail(
         let step = if y1 >= y0 { 1 } else { -1 };
         let mut y = y0;
         loop {
-            paints.push((x1, y));
+            paints.push((x1, y, false));
             if y == y1 {
                 break;
             }
@@ -663,7 +663,7 @@ fn paint_trail(
         let mut y = y0;
         loop {
             let wob = (value_noise(seed, "trail-h", x0, y, 5.0) - 0.5) * 2.4;
-            paints.push(((x0 as f32 + wob).round() as i32, y));
+            paints.push(((x0 as f32 + wob).round() as i32, y, false));
             if y == y1 {
                 break;
             }
@@ -672,7 +672,7 @@ fn paint_trail(
         let step = if x1 >= x0 { 1 } else { -1 };
         let mut x = x0;
         loop {
-            paints.push((x, y1));
+            paints.push((x, y1, true));
             if x == x1 {
                 break;
             }
@@ -680,7 +680,7 @@ fn paint_trail(
         }
     }
 
-    for (px, py) in paints {
+    for (px, py, horizontal) in paints {
         if !in_bounds(px, py, w, h) {
             continue;
         }
@@ -693,8 +693,8 @@ fn paint_trail(
         let i = idx(px, py, w);
         let current = tiles[i];
         if current == TILE_WATER {
-            // Bridges: horizontal deck when the trail runs east-west.
-            tiles[i] = TILE_BRIDGE_H;
+            // Bridges match the direction the trail is running.
+            tiles[i] = if horizontal { TILE_BRIDGE_H } else { TILE_BRIDGE_V };
         } else if is_natural_ground(current) {
             let biome = biome_for_tile(px, py, seed);
             tiles[i] = biome_path_tile(biome, rng);
