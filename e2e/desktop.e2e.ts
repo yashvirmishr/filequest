@@ -122,6 +122,24 @@ test.afterAll(async () => {
   if (workDir) rmSync(workDir, { recursive: true, force: true });
 });
 
+async function closeOverlays(): Promise<void> {
+  for (let i = 0; i < 4; i += 1) {
+    if ((await page!.getByRole("dialog").count()) === 0) return;
+    await page!.keyboard.press("Escape");
+    await page!.waitForTimeout(150);
+  }
+}
+
+async function openPause(): Promise<void> {
+  await closeOverlays();
+  await page!.getByRole("button", { name: "Menu" }).click();
+  await expect(page!.getByRole("dialog", { name: "Paused" })).toBeVisible({ timeout: 10_000 });
+}
+
+test.beforeEach(async () => {
+  await closeOverlays();
+});
+
 test("a real folder scans into a playable village", async () => {
   const body = (await page!.locator("body").innerText()).replace(/\s+/g, " ");
   expect(body).toContain("School");
@@ -134,24 +152,34 @@ test("a real folder scans into a playable village", async () => {
 });
 
 test("search opens a real note from the scanned folder", async () => {
-  await page!.keyboard.press("Tab");
-  const search = page!.getByPlaceholder(/search/i).first();
-  await search.waitFor({ timeout: 10_000 });
-  await search.fill("Photosynthesis");
-  await expect(page!.getByText(/Photosynthesis/i).first()).toBeVisible({ timeout: 15_000 });
+  await openPause();
+  const pause = page!.getByRole("dialog", { name: "Paused" });
+  await pause.getByRole("button", { name: /Search/ }).click();
+
+  const search = page!.getByRole("dialog", { name: "Search the archive" });
+  const input = search.getByPlaceholder(/Search file and folder names/i);
+  await input.waitFor({ timeout: 10_000 });
+  await input.fill("plant_notes");
+
+  const option = page.getByRole("option").filter({ hasText: "plant_notes.txt" }).first();
+  await option.waitFor({ timeout: 15_000 });
+  await option.click();
+
+  const preview = page.getByRole("dialog", { name: /^Preview / });
+  await expect(preview.getByText(/Photosynthesis/i).first()).toBeVisible({ timeout: 15_000 });
 });
 
 test("the tutorial and journal open from the real world", async () => {
-  await page!.keyboard.press("Escape");
-  await page!.waitForTimeout(400);
-  await page!.keyboard.press("Escape");
-  await page!.waitForTimeout(400);
-  // The pause menu is the real app's hub: journal + data links live there.
-  const menuBtn = page!.getByRole("button", { name: /Menu/i }).first();
-  if (await menuBtn.count()) {
-    await menuBtn.click();
-  } else {
-    await page!.keyboard.press("Escape");
-  }
-  await page!.getByRole("button", { name: /Journal/i }).first().waitFor({ timeout: 10_000 });
+  await openPause();
+  const pause = page!.getByRole("dialog", { name: "Paused" });
+  await pause.getByRole("button", { name: /Replay tutorial/ }).click();
+
+  const tutorial = page.getByRole("dialog", { name: /Archivist tutorial/i });
+  await expect(tutorial).toBeVisible({ timeout: 10_000 });
+  await tutorial.getByRole("button", { name: "Skip" }).click();
+
+  // Replay keeps the pause menu open; the journal lives in it.
+  await expect(page.getByRole("dialog", { name: "Paused" })).toBeVisible();
+  await page.getByRole("dialog", { name: "Paused" }).getByRole("button", { name: /Journal/ }).click();
+  await expect(page.getByRole("dialog", { name: "Knowledge Journal" })).toBeVisible({ timeout: 15_000 });
 });
