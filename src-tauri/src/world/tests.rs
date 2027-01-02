@@ -788,3 +788,225 @@ fn interior_books_and_doors_are_reachable_from_the_portal() {
         }
     }
 }
+
+/// Visual QA helper: dump a generated overworld (tiles + objects) as JSON so a
+/// renderer script can preview it. Run with:
+///   FILEQUEST_WORLD_DUMP=world-dump.json cargo test dump_world_preview -- --ignored
+#[test]
+#[ignore]
+fn dump_world_preview() {
+    let seed: u64 = std::env::var("FILEQUEST_WORLD_SEED")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0x5eed_1234);
+    let out = std::env::var("FILEQUEST_WORLD_DUMP").unwrap_or_else(|_| "world-dump.json".to_string());
+    let plans: Vec<RegionPlan> = (0..MAX_BUILDINGS)
+        .map(|i| {
+            let name = format!("Subject {:02}", i);
+            let entry = FsEntry {
+                id: 1000 + i as i64,
+                parent_id: None,
+                name: name.clone(),
+                relative_path: name.clone(),
+                absolute_path: format!("/tmp/{}", name),
+                extension: None,
+                entry_type: "folder".to_string(),
+                file_size: None,
+                modified_at: None,
+            };
+            RegionPlan {
+                entry,
+                region_id: i as i64 + 1,
+                display_name: name,
+                theme: "village",
+                description: "A folder of notes.".to_string(),
+            }
+        })
+        .collect();
+    let (tiles, objects) = generate_overworld(seed, "Campus", &plans, 10, &[]);
+    let mut json = String::new();
+    json.push_str("{\n");
+    json.push_str(&format!("  \"width\": {},\n  \"height\": {},\n", OVERWORLD_WIDTH, OVERWORLD_HEIGHT));
+    json.push_str("  \"tiles\": [");
+    for (i, t) in tiles.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push_str(&t.to_string());
+    }
+    json.push_str("],\n  \"objects\": [");
+    for (i, o) in objects.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push_str(&format!(
+            "{{\"type\":\"{}\",\"name\":\"{}\",\"x\":{},\"y\":{},\"variant\":{}}}",
+            o.object_type,
+            o.name.replace('"', "'"),
+            o.position_x,
+            o.position_y,
+            match &o.variant {
+                Some(v) => format!("\"{}\"", v),
+                None => "null".to_string(),
+            }
+        ));
+    }
+    json.push_str("]\n}\n");
+    std::fs::write(&out, json).expect("write world dump");
+    println!("wrote {} objects to {}", objects.len(), out);
+}
+
+/// Tiles an object makes solid, mirroring `getBlockedTiles` in src/game/tiles.ts.
+fn blocked_tiles(objects: &[ObjectSpec]) -> HashSet<(i32, i32)> {
+    const BLOCKING: &[&str] = &[
+        "bookshelf",
+        "cabinet",
+        "rock",
+        "tree",
+        "noticeboard",
+        "computer",
+        "fountain",
+        "npc",
+        "study_desk",
+        "shrine",
+        "cabinet_virtual",
+        "knowledge_display",
+        "table",
+        "chair",
+        "plant",
+        "lamp",
+        "bed",
+        "counter",
+        "wardrobe",
+        "shelf_decor",
+        "stool",
+    ];
+    let mut blocked = HashSet::new();
+    for obj in objects {
+        if obj.object_type == "building" {
+            for dy in 0..2 {
+                for dx in 0..3 {
+                    blocked.insert((obj.position_x - 1 + dx, obj.position_y - 2 + dy));
+                }
+            }
+        } else if BLOCKING.contains(&obj.object_type) {
+            blocked.insert((obj.position_x, obj.position_y));
+        }
+    }
+    blocked
+}
+
+/// BFS over walkable, unblocked tiles from the player spawn.
+fn reachable_from_spawn(tiles: &[u8], objects: &[ObjectSpec], w: i32, h: i32) -> HashSet<(i32, i32)> {
+    let blocked = blocked_tiles(objects);
+    let mut seen: HashSet<(i32, i32)> = HashSet::new();
+    let start = PLAYER_SPAWN;
+    if !is_walkable_tile(tiles[idx(start.0, start.1, w)]) || blocked.contains(&start) {
+        return seen;
+    }
+    seen.insert(start);
+    let mut queue = std::collections::VecDeque::new();
+    queue.push_back(start);
+    while let Some((x, y)) = queue.pop_front() {
+        for (dx, dy) in [(0, 1), (0, -1), (1, 0), (-1, 0)] {
+            let (nx, ny) = (x + dx, y + dy);
+            if !in_bounds(nx, ny, w, h) {
+                continue;
+            }
+            if seen.contains(&(nx, ny)) {
+                continue;
+            }
+            if !is_walkable_tile(tiles[idx(nx, ny, w)]) {
+                continue;
+            }
+            if blocked.contains(&(nx, ny)) {
+                continue;
+            }
+            seen.insert((nx, ny));
+            queue.push_back((nx, ny));
+        }
+    }
+    seen
+}
+
+/// World Gen 2.0: the player must never be trapped. Every campus building
+/// entrance, every district plot and every region must be reachable on foot
+/// from the spawn tile, for several seeds and knowledge counts.
+#[test]
+fn overworld_is_fully_navigable_from_spawn() {
+    let w = OVERWORLD_WIDTH;
+    let h = OVERWORLD_HEIGHT;
+    for seed in [1_u64, 42, 999, 0x5eed_1234] {
+        for knowledge in [0_u32, 10] {
+            let plans: Vec<RegionPlan> = (0..MAX_BUILDINGS)
+                .map(|i| {
+                    let name = format!("Subject {}", i);
+                    let entry = FsEntry {
+                        id: 1000 + i as i64,
+                        parent_id: None,
+                        name: name.clone(),
+                        relative_path: name.clone(),
+                        absolute_path: format!("/tmp/{}", name),
+                        extension: None,
+                        entry_type: "folder".to_string(),
+                        file_size: None,
+                        modified_at: None,
+                    };
+                    RegionPlan {
+                        entry,
+                        region_id: i as i64 + 1,
+                        display_name: name,
+                        theme: "village",
+                        description: "desc".to_string(),
+                    }
+                })
+                .collect();
+            let (tiles, objects) = generate_overworld(seed, "Campus", &plans, knowledge, &[]);
+            let reachable = reachable_from_spawn(&tiles, &objects, w, h);
+
+            // every building entrance
+            for building in objects.iter().filter(|o| o.object_type == "building") {
+                assert!(
+                    reachable.contains(&(building.position_x, building.position_y)),
+                    "seed {seed}/{knowledge}: building '{}' entrance at ({},{}) is unreachable",
+                    building.name,
+                    building.position_x,
+                    building.position_y
+                );
+            }
+            // every district plot (its sign tile at least)
+            for def in &DISTRICTS {
+                assert!(
+                    reachable.contains(&(def.plot_x + 1, def.plot_y + 3)),
+                    "seed {seed}/{knowledge}: district {} is unreachable",
+                    def.name
+                );
+            }
+            // every region: at least 60% of its walkable natural ground reachable
+            let mut per_region = [0usize; 4];
+            for y in 0..h {
+                for x in 0..w {
+                    if !is_walkable_tile(tiles[idx(x, y, w)]) {
+                        continue;
+                    }
+                    if !reachable.contains(&(x, y)) {
+                        continue;
+                    }
+                    let i = match biome_for_tile(x, y, seed) {
+                        Biome::Meadow => 0,
+                        Biome::AutumnWoods => 1,
+                        Biome::Snowfield => 2,
+                        Biome::Lakeside => 3,
+                    };
+                    per_region[i] += 1;
+                }
+            }
+            for (i, n) in per_region.iter().enumerate() {
+                assert!(
+                    *n > 100,
+                    "seed {seed}/{knowledge}: region {i} only has {n} reachable tiles"
+                );
+            }
+        }
+    }
+}

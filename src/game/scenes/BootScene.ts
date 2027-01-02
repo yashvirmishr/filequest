@@ -2,10 +2,10 @@ import Phaser from "phaser";
 import { ASSET_KEYS } from "../../contracts/game";
 
 /** Width/height (in frames) needed by the rest of the game. */
-const TERRAIN_FRAMES = 16;
+const TERRAIN_FRAMES = 57; // 0..22 legacy + 23..56 World Gen 2.0 biome tiles
 const PLAYER_FRAMES = 16; // 4 columns x 4 rows
-const BUILDING_FRAMES_COUNT = 6;
-const OBJECT_FRAMES_COUNT = 18;
+const BUILDING_FRAMES_COUNT = 16;
+const OBJECT_FRAMES_COUNT = 28;
 
 const TILE_COLORS: Record<number, string> = {
   0: "#6b9e5e", // grass
@@ -85,13 +85,47 @@ export class BootScene extends Phaser.Scene {
       frameWidth: 16,
       frameHeight: 16,
     });
+    // World Gen 2.0 atlases. The props atlas is a TexturePacker hash atlas with
+    // per-frame sizes (a tree is 48px tall, a flower 10px), so objects are
+    // placed by frame *name* rather than by a fixed grid index.
+    this.load.atlas(
+      ASSET_KEYS.props,
+      "/assets/sprites/props.png",
+      "/assets/sprites/props.json",
+    );
+    this.load.atlas(
+      ASSET_KEYS.particles,
+      "/assets/sprites/particles.png",
+      "/assets/sprites/particles.json",
+    );
+    this.load.spritesheet(ASSET_KEYS.waterfall, "/assets/sprites/waterfall.png", {
+      frameWidth: 56,
+      frameHeight: 72,
+    });
   }
 
   create(): void {
     this.ensureFallbackAssets();
     this.createPlayerAnimations();
     this.createWaterAnimation();
+    this.createWaterfallAnimation();
     this.scene.start("World");
+  }
+
+  /** The waterfall landmark loops down its 5 frames. */
+  private createWaterfallAnimation(): void {
+    if (!this.textures.exists(ASSET_KEYS.waterfall)) return;
+    if (this.anims.exists("waterfall-flow")) return;
+    const frames: Phaser.Types.Animations.AnimationFrame[] = [];
+    for (let i = 0; i < 5; i++) {
+      frames.push({ key: ASSET_KEYS.waterfall, frame: i });
+    }
+    this.anims.create({
+      key: "waterfall-flow",
+      frames,
+      frameRate: 6,
+      repeat: -1,
+    });
   }
 
   private textureHasFrame(key: string, frameIndex: number): boolean {
